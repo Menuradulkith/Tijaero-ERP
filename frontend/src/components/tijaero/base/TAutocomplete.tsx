@@ -28,6 +28,7 @@ import {
   Typography,
   Chip,
 } from "@mui/material";
+import { useFilterDraft } from "./filterDraft";
 
 export interface TAutocompleteProps<T> {
   /** Input label */
@@ -82,8 +83,8 @@ export interface TAutocompleteProps<T> {
 
 export function TAutocomplete<T>({
   label,
-  value,
-  onChange,
+  value: appliedValue,
+  onChange: applyValue,
   options,
   getOptionLabel,
   getOptionSecondary,
@@ -105,6 +106,7 @@ export function TAutocomplete<T>({
   noOptionsText = "No options",
   loadingText = "Loading...",
 }: TAutocompleteProps<T>) {
+  const [value, onChange] = useFilterDraft(appliedValue, applyValue);
   const showError = typeof error === "string" ? error : undefined;
 
   // Default option label getter

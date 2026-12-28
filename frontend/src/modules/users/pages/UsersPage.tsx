@@ -4,7 +4,6 @@
 
 import HistoryIcon from "@mui/icons-material/History";
 import PersonIcon from "@mui/icons-material/Person";
-import SearchIcon from "@mui/icons-material/Search";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
@@ -15,14 +14,11 @@ import { fetchAllPages } from "@/utils/fetchAllPages";
 import {
   Alert,
   Autocomplete,
-  Avatar,
   Box,
   Button,
   Checkbox,
   FormControlLabel,
   IconButton,
-  InputAdornment,
-  Paper,
   Switch,
   TextField,
   Tooltip,
@@ -53,11 +49,12 @@ import {
     TAutocomplete,
     type TFilterStatusOption,
     TDataGrid,
-    SelectableListItem,
     type TDataGridColumn,
     TPhoneField,
     normalizePhone,
     isValidPhone,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { usePermission } from "@/auth/components/PermissionGuard";
@@ -1201,59 +1198,24 @@ export default function UsersPage() {
             Back to Users
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Username, name, or email"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterRole)} onClear={handleClearFilters}>
+            <TSearchField label="Search username, name or email" value={searchQuery} onChange={setSearchQuery} />
+            <TStatusFilter label="Status" options={USER_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+            <TAutocomplete<Branch>
+              label="Branch"
+              options={branches}
+              value={filterBranch}
+              onChange={(value) => setFilterBranch(value as Branch | null)}
+              getOptionLabel={(b) => b.branch_name}
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TStatusFilter
-                options={USER_STATUS_OPTIONS}
-                value={filterStatus}
-                onChange={setFilterStatus}
-                label=""
-                placeholder="All Status"
-                size="small"
-              />
-            </Box>
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TAutocomplete<Branch>
-                label=""
-                placeholder="All Branches"
-                options={branches}
-                value={filterBranch}
-                onChange={(value) => setFilterBranch(value as Branch | null)}
-                getOptionLabel={(b) => b.branch_name}
-                size="small"
-              />
-            </Box>
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TAutocomplete<Group>
-                label=""
-                placeholder="All Roles"
-                options={groups}
-                value={filterRole}
-                onChange={(value) => setFilterRole(value as Group | null)}
-                getOptionLabel={(g) => g.name}
-                size="small"
-              />
-            </Box>
-            {(searchQuery || filterStatus || filterBranch || filterRole) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+            <TAutocomplete<Group>
+              label="Role"
+              options={groups}
+              value={filterRole}
+              onChange={(value) => setFilterRole(value as Group | null)}
+              getOptionLabel={(g) => g.name}
+            />
+          </TSearchBar>
           )
         }
         onRefresh={loadData}

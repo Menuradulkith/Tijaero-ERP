@@ -60,7 +60,7 @@ def run_due_digests() -> bool:
                 db.query(Notification.id)
                 .filter(
                     Notification.created_date >= start,
-                    Notification.extra_data["digest"].astext == "daily-check",
+                    Notification.extra_data["digest"].as_string() == "daily-check",
                 )
                 .first()
             )

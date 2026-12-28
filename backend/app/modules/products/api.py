@@ -502,16 +502,26 @@ from fastapi.responses import StreamingResponse
 
 # ---- Product types / HS codes: lists users pick from (and add to) on the product form ----
 def _create_lookup(db: Session, model, values: dict, key: str, label: str, user_id: int):
-    """Insert a lookup row; the same value (case/space-insensitive) is a 409 — the DB index backs it."""
+    """Insert a lookup row; the same value (case/space-insensitive) is a 409 — the DB index backs it.
+    An HS code is the same with or without its dots (8471.30.10 = 84713010)."""
     from fastapi import HTTPException
     from sqlalchemy import func
     from sqlalchemy.exc import IntegrityError
     from app.core import timezone as tz
+    from app.core.concurrency import advisory_xact_lock
     from app.modules.products import models
 
     value = values[key]
-    if db.query(model.id).filter(func.lower(func.btrim(getattr(model, key))) == value.strip().lower()).first():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{label} '{value}' already exists.")
+    column = getattr(model, key)
+    if model is models.HsCode:
+        # The unique index compares the text as typed, so creates are serialized for this check.
+        advisory_xact_lock(db, "hs_code_create")
+        same = func.replace(func.btrim(column), ".", "") == value.strip().replace(".", "")
+    else:
+        same = func.lower(func.btrim(column)) == value.strip().lower()
+    existing = db.query(column).filter(same).first()
+    if existing:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{label} '{existing[0].strip()}' already exists.")
     now = tz.now()
     row = model(**values, active=True, created_at=now, updated_at=now, created_by=user_id, updated_by=user_id)
     db.add(row)

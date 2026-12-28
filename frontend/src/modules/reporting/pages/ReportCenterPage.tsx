@@ -14,7 +14,6 @@ import {
   Divider,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   List,
   ListItemButton,
   ListItemText,
@@ -31,14 +30,13 @@ import {
   useTheme,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import SearchIcon from "@mui/icons-material/Search";
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import DownloadIcon from "@mui/icons-material/Download";
 import SaveIcon from "@mui/icons-material/Save";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import { showErrorToast, showSuccessToast, TConfirmDialog, useTConfirmDialog } from "@/components/tijaero";
+import { showErrorToast, showSuccessToast, TConfirmDialog, useTConfirmDialog, TSearchBar, TSearchField } from "@/components/tijaero";
 import { handleApiError } from "@/utils/errorHandling";
 import {
   reportCenterApi,
@@ -296,14 +294,9 @@ export default function ReportCenterPage() {
         {(!narrow || !report) && (
           <Paper variant="outlined" sx={{ position: { md: "sticky" }, top: { md: 80 }, maxHeight: { md: "calc(100vh - 110px)" }, overflow: "auto" }}>
             <Box sx={{ p: 1.5, pb: 0.5 }}>
-              <TextField
-                size="small"
-                fullWidth
-                placeholder="Search reports"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
-              />
+              <TSearchBar canClear={!!search} onClear={() => setSearch("")}>
+                <TSearchField label="Search reports" value={search} onChange={setSearch} />
+              </TSearchBar>
             </Box>
             <List dense disablePadding sx={{ pb: 1 }}>
               {favReports.length > 0 && <ListSubheader disableSticky>Favourites</ListSubheader>}

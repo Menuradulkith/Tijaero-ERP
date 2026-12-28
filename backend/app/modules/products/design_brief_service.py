@@ -18,6 +18,7 @@ from app.modules.materials.models import Material
 from app.modules.products.design_brief_models import ProductDesignBrief, ProductDesignBriefLine
 from app.modules.products.design_brief_schemas import DesignBriefConfirm, DesignBriefReject, DesignBriefSave
 from app.modules.products import doc_history
+from app.modules.products.active import activate_if_complete
 
 
 def _bad_request(detail: str) -> HTTPException:
@@ -59,7 +60,8 @@ class DesignBriefService:
             return None
         from app.auth.models import User
 
-        ids = {i for i in (brief.created_by, brief.updated_by, brief.confirmed_by, brief.rejected_by) if i}
+        submitted_by = getattr(brief, "submitted_by", None)  # BOM Structure only
+        ids = {i for i in (brief.created_by, brief.updated_by, brief.confirmed_by, brief.rejected_by, submitted_by) if i}
         names = {
             u.id: (f"{u.first_name or ''} {u.last_name or ''}".strip() or u.username)
             for u in (db.query(User).filter(User.id.in_(ids)).all() if ids else [])
@@ -68,6 +70,7 @@ class DesignBriefService:
         brief.updated_by_name = names.get(brief.updated_by)
         brief.confirmed_by_name = names.get(brief.confirmed_by)
         brief.rejected_by_name = names.get(brief.rejected_by)
+        brief.submitted_by_name = names.get(submitted_by)
         return brief
 
     # ── reads ──────────────────────────────────────────────────────────────
@@ -166,6 +169,7 @@ class DesignBriefService:
         brief.updated_by = user_id
         brief.updated_at = now
         doc_history.log_status(db, user_id, "product_design_brief", product_id, "draft", "confirmed")
+        activate_if_complete(db, product_id, user_id)
         db.commit()
         return self._attach_names(db, self._brief(db, product_id))
 

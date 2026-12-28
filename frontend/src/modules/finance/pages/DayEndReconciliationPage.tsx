@@ -33,6 +33,7 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TDatePicker,
+  TSearchBar,
 } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { reconciliationApi } from "@/modules/finance/api";
@@ -221,7 +222,7 @@ export default function DayEndReconciliationPage() {
     <MasterDetailLayout
       title="Day-End Reconciliation"
       titleSlot={
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
+        <>
           <Box sx={{ flexShrink: 0 }}>
             <Typography variant="h6" fontWeight={700} sx={{ lineHeight: 1.2 }}>
               Day-End Reconciliation
@@ -230,23 +231,16 @@ export default function DayEndReconciliationPage() {
               Do the day&apos;s cash, bank and entries add up?
             </Typography>
           </Box>
-          <TDatePicker
-            size="small"
-            value={reconDate}
-            onChange={(v) => setReconDate(v ?? "")}
-            inputProps={{ "aria-label": "Date" }}
-            sx={{ width: 150, flexShrink: 0 }}
-          />
-          <Box sx={{ width: 150, flexShrink: 0 }}>
+          <TSearchBar>
+            <TDatePicker label="Date" value={reconDate} onChange={(v) => setReconDate(v ?? "")} />
             <TBranchFilter
+              label="Branch"
               branches={filteredBranches || []}
               value={branchCode || null}
               onChange={(v) => setBranchCode(v ?? "")}
-              label=""
-              size="small"
             />
-          </Box>
-        </Box>
+          </TSearchBar>
+        </>
       }
       onRefresh={() => refetch()}
       isLoading={isFetching}

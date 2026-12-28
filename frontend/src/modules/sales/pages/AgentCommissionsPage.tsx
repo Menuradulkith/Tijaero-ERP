@@ -28,7 +28,7 @@ import { useState } from "react";
 
 import { PERMISSIONS, usePermission } from "@/auth/permissions";
 import { customersApi } from "@/modules/customers/api";
-import { TChip, showSuccessToast, showErrorToast, handleApiError } from "@/components/tijaero";
+import { TChip, showSuccessToast, showErrorToast, handleApiError, TSearchBar, TSearchableSelect } from "@/components/tijaero";
 import { exportToCSV } from "@/utils/csvExport";
 import DownloadIcon from "@mui/icons-material/FileDownload";
 import { commissionsApi, commissionPaymentsApi } from "@/modules/sales/commission-api";
@@ -256,36 +256,32 @@ export default function AgentCommissionsPage() {
       </Box>
 
       {/* Filters */}
-      <Box sx={{ display: "flex", gap: 2, mb: 2, flexWrap: "wrap" }}>
-        <TextField
-          select
-          size="small"
-          label="Agent"
-          value={filterAgent}
-          onChange={(e) => setFilterAgent(e.target.value as any)}
-          sx={{ minWidth: 220 }}
+      <Box sx={{ mb: 2 }}>
+        <TSearchBar
+          canClear={!!filterAgent || filterStatus !== "approved"}
+          onClear={() => {
+            setFilterAgent("");
+            setFilterStatus("approved");
+          }}
         >
-          <MenuItem value="">All Agents</MenuItem>
-          {agents.map((a: any) => (
-            <MenuItem key={a.id} value={a.id}>
-              {a.customer_name}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          select
-          size="small"
-          label="Status"
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value)}
-          sx={{ minWidth: 150 }}
-        >
-          <MenuItem value="">All</MenuItem>
-          <MenuItem value="pending">Pending</MenuItem>
-          <MenuItem value="approved">Approved</MenuItem>
-          <MenuItem value="paid">Paid</MenuItem>
-          <MenuItem value="cancelled">Cancelled</MenuItem>
-        </TextField>
+          <TSearchableSelect
+            label="Agent"
+            value={filterAgent}
+            onChange={(v) => setFilterAgent(v ? Number(v) : "")}
+            options={agents.map((a: any) => ({ value: a.id, label: a.customer_name }))}
+          />
+          <TSearchableSelect
+            label="Status"
+            value={filterStatus}
+            onChange={(v) => setFilterStatus((v as string | null) ?? "")}
+            options={[
+              { value: "pending", label: "Pending" },
+              { value: "approved", label: "Approved" },
+              { value: "paid", label: "Paid" },
+              { value: "cancelled", label: "Cancelled" },
+            ]}
+          />
+        </TSearchBar>
       </Box>
 
       {/* Table */}

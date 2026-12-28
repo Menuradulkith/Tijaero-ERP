@@ -21,7 +21,6 @@ import ThumbDownAltIcon from "@mui/icons-material/ThumbDownAlt";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import {
   Alert,
-  Avatar,
   Box,
   Button,
   Dialog,
@@ -29,7 +28,6 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
-  InputAdornment,
   MenuItem,
   Paper,
   Step,
@@ -44,7 +42,6 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import SearchIcon from "@mui/icons-material/Search";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatDateTimeReadable, todayISO, displayDate } from "@/utils/formatters";
@@ -57,10 +54,7 @@ import {
   EmptyState,
   fmtLKR,
   FormSection,
-  handleApiError,
   MasterDetailLayout,
-  showErrorToast,
-  showSuccessToast,
   showWarningToast,
   TPrintButton,
   TPrintPreviewDialog,
@@ -75,6 +69,8 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TDatePicker,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { usePermission } from "@/auth/permissions";
@@ -1227,74 +1223,41 @@ export default function JournalEntriesPage() {
             Back to Journal Entries
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search entry no or description..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 240, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterType || filterVoucher)} onClear={handleClearFilters}>
+            <TSearchField label="Search entry no or description" value={searchQuery} onChange={setSearchQuery} />
+            <TSearchableSelect
+              label="Status"
+              value={filterStatus}
+              onChange={(val) => setFilterStatus(val as string | null)}
+              options={STATUS_FILTER_OPTIONS.map((s) => ({
+                value: s.value,
+                label: s.label,
+                color: s.color,
+              }))}
+              showAllOption
+              allOptionLabel="All Statuses"
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={filterStatus}
-                onChange={(val) => setFilterStatus(val as string | null)}
-                options={STATUS_FILTER_OPTIONS.map((s) => ({
-                  value: s.value,
-                  label: s.label,
-                  color: s.color,
-                }))}
-                showAllOption
-                allOptionLabel="All Statuses"
-                placeholder="Search status..."
-                size="small"
-                fullWidth
-              />
-            </Box>
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={filterType}
-                onChange={(val) => setFilterType(val as string | null)}
-                options={TYPE_FILTER_OPTIONS.map((t) => ({
-                  value: t.value,
-                  label: t.label,
-                  color: t.color,
-                }))}
-                showAllOption
-                allOptionLabel="All Types"
-                placeholder="Search types..."
-                size="small"
-                fullWidth
-              />
-            </Box>
-            <Box sx={{ width: 190, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={filterVoucher}
-                onChange={(val) => setFilterVoucher(val as string | null)}
-                options={voucherTypes.map((v) => ({ value: v.code, label: v.name }))}
-                showAllOption
-                allOptionLabel="All Sources"
-                placeholder="Search sources..."
-                size="small"
-                fullWidth
-              />
-            </Box>
-            {(searchQuery || filterStatus || filterType || filterVoucher) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+            <TSearchableSelect
+              label="Type"
+              value={filterType}
+              onChange={(val) => setFilterType(val as string | null)}
+              options={TYPE_FILTER_OPTIONS.map((t) => ({
+                value: t.value,
+                label: t.label,
+                color: t.color,
+              }))}
+              showAllOption
+              allOptionLabel="All Types"
+            />
+            <TSearchableSelect
+              label="Source"
+              value={filterVoucher}
+              onChange={(val) => setFilterVoucher(val as string | null)}
+              options={voucherTypes.map((v) => ({ value: v.code, label: v.name }))}
+              showAllOption
+              allOptionLabel="All Sources"
+            />
+          </TSearchBar>
           )
         }
         onRefresh={() => {

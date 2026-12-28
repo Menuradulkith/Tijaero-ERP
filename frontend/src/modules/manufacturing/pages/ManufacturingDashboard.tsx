@@ -16,7 +16,6 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
   Grid,
@@ -26,7 +25,6 @@ import {
   ListItemButton,
   ListItemText,
   Stack,
-  TextField,
   Tooltip,
   Typography,
   alpha,
@@ -52,7 +50,7 @@ import ScheduleIcon from "@mui/icons-material/Schedule";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 
 import { BreakdownDonut, DashboardPanel, KpiSparkCard, type BreakdownSlice } from "@/components/dashboard";
-import { fmtLKR, TPageSkeleton, TStatusChip } from "@/components/tijaero";
+import { fmtLKR, TPageSkeleton, TStatusChip, TSearchBar, TBranchFilter } from "@/components/tijaero";
 import { useReferenceData, BranchRef } from "@/hooks";
 import { planningApi } from "@/modules/manufacturing/api";
 import type { ProductionOrder } from "@/modules/manufacturing/types";
@@ -202,15 +200,11 @@ export default function ManufacturingDashboard() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-          <Autocomplete
-            size="small"
-            options={branches}
-            getOptionLabel={(o: BranchRef) => `${o.branch_code} — ${o.branch_name}`}
-            value={branches.find((b) => b.branch_code === filterBranch) || null}
-            onChange={(_, v) => setFilterBranch(v?.branch_code || null)}
-            sx={{ minWidth: 220, bgcolor: "background.paper", borderRadius: 2 }}
-            renderInput={(p) => <TextField {...p} placeholder="All Branches" size="small" />}
-          />
+          <Box sx={{ width: 260 }}>
+            <TSearchBar>
+              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            </TSearchBar>
+          </Box>
           <Tooltip title="Refresh">
             <IconButton size="small" onClick={() => refetch()} disabled={isFetching}
               sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
@@ -297,7 +291,7 @@ export default function ManufacturingDashboard() {
 
         {/* ─── Order Status Donut ─────────────────────────────── */}
         <Grid item xs={12} lg={4}>
-          <DashboardPanel title="Order Status" subtitle={`${stats.active_boms} active BOMs · ${stats.active_work_centers} work centers`}>
+          <DashboardPanel title="Order Status" subtitle={`${stats.active_work_centers} work centers`}>
             <BreakdownDonut
               data={statusSlices}
               centerLabel="Open"

@@ -18,8 +18,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import BlockIcon from "@mui/icons-material/Block";
 import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
 import ReplayIcon from "@mui/icons-material/Replay";
-import SearchIcon from "@mui/icons-material/Search";
-import { Alert, Box, Button, InputAdornment, TextField } from "@mui/material";
+import { Alert, Box, Button, TextField } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
@@ -41,6 +40,8 @@ import {
   TStatusChip,
   useConfirmDialog,
   useRecordParam,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { usePermission } from "@/auth/permissions";
@@ -305,50 +306,22 @@ export default function PostingFailuresPage() {
               Back to Posting Failures
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search failures..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(filterSet)} onClear={() => {
+              setSearch("");
+              setBranch(null);
+              setStatus("pending");
+            }}>
+              <TSearchField label="Search failures" value={search} onChange={setSearch} />
+              <TBranchFilter label="Branch" branches={filteredBranches} value={branch} onChange={setBranch} />
+              <TSearchableSelect
+                label="Status"
+                value={status === "all" ? null : status}
+                onChange={(v) => setStatus(((v as string | null) ?? "all") as StatusFilter)}
+                options={STATUS_OPTIONS}
+                showAllOption
+                allOptionLabel="All Statuses"
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TBranchFilter branches={filteredBranches} value={branch} onChange={setBranch} label="" size="small" />
-              </Box>
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TSearchableSelect
-                  label=""
-                  value={status === "all" ? null : status}
-                  onChange={(v) => setStatus(((v as string | null) ?? "all") as StatusFilter)}
-                  options={STATUS_OPTIONS}
-                  showAllOption
-                  allOptionLabel="All Statuses"
-                  placeholder="Search status..."
-                  size="small"
-                />
-              </Box>
-              {filterSet && (
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setSearch("");
-                    setBranch(null);
-                    setStatus("pending");
-                  }}
-                  sx={{ textTransform: "none" }}
-                >
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
           )
         }
         headerActions={

@@ -1,20 +1,23 @@
 /**
- * ProductBomStructure - the "BOM Structure" tab of a product: the steps the product goes through in
- * the company until it is packed (e.g. Cutting → Sewing → Finishing → Packing), each with the Item
- * Catalog materials used in that step (quantity per product, scrap %). Kept on the product page,
- * separate from Manufacturing BOMs.
+ * ProductBomStructure - the "BOM Structure" tab of a product, as a tree table: the root BOM is the
+ * finished (packed) product and each BOM under it is a stage made for the BOM above it, with the
+ * Design Detail items it uses. Kept on the product page, separate from Manufacturing BOMs.
  *
- * - Steps are cards in order (move up / down); each step lists its materials.
- * - Each step is also a routing operation (Op 10, 20...): Manufacturing work center, setup time per
- *   batch, run time per unit, workers, move/wait time and, for an outside center, its cost per unit.
- * - Materials can only be items of the confirmed Design Detail (tags, stickers, bags...): add them one
- *   by one or all at once, with their Quantity (M) as the starting quantity. The API enforces this too.
- * - Multi-level: a material that is another product with its own BOM Structure shows it nested.
- * - Lifecycle (enforced by the API): Draft → Confirm (locked for good) | Reject (reason).
+ * - Every BOM row can take items and more BOMs, so stages nest step by step. One root BOM only.
+ * - Each BOM is also a routing operation: Manufacturing work center in the row; setup, run time,
+ *   workers, move/wait time, outside cost and instructions under "Details". Items: scrap % and notes.
+ * - Quantities are per one of the BOM above; the total per product is shown when it differs.
+ * - Items come only from the confirmed Design Detail and are used once. The API enforces this too.
+ * - Multi-level: an item that is another product with its own BOM Structure shows it nested.
+ * - Users who may see cost prices also get each item's price (its preferred supplier's) and the
+ *   product's pre-costing. The printed BOM is for the factory: approved BOMs only, no prices.
+ * - Lifecycle (enforced by the API): Draft → Pending approval (locked) → Approved (locked for good) |
+ *   Rejected (reason; editable again). Whoever sent it cannot approve it.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Chip,
@@ -23,6 +26,12 @@ import {
   InputAdornment,
   MenuItem,
   Paper,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
   TextField,
   Tooltip,
   Typography,
@@ -31,38 +40,54 @@ import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import ApproveIcon from "@mui/icons-material/CheckCircleOutline";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import DesignServicesOutlinedIcon from "@mui/icons-material/DesignServicesOutlined";
+import PlaylistAddIcon from "@mui/icons-material/PlaylistAdd";
+import TuneIcon from "@mui/icons-material/Tune";
+import PrintIcon from "@mui/icons-material/Print";
 import RejectIcon from "@mui/icons-material/ThumbDown";
+import SendIcon from "@mui/icons-material/Send";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import {
+  fmtLKR,
   handleApiError,
   showErrorToast,
   showInfoToast,
   showSuccessToast,
   TConfirmDialog,
+  TPrintPreviewDialog,
   useConfirmDialog,
 } from "@/components/tijaero";
+import { usePermission } from "@/auth/permissions";
+import { approvalsApi } from "@/modules/common/api";
 import { bomStructureApi, designBriefApi, designDetailApi } from "../api";
-import type { BomStructure, BomSubStructure, BomWorkCenter, DesignBriefItemOption, DesignBriefStatus } from "../types";
-import { ProcessFlow, StepCard, SubAssembly } from "./BomParts";
-import { AuditCaption, CategoryItemFields, DocStatusAlerts, EmptyLines, RejectReasonDialog } from "./DesignDocParts";
-import { buildCategories, itemOptionsFor, type ItemLine, MAX_TEXT, UNCATEGORISED } from "./designDocUtils";
+import type { BomStructure, BomSubStructure, BomWorkCenter, DesignBriefItemOption, BomStructureStatus } from "../types";
+import { SubAssembly } from "./BomParts";
+import { BomPreCosting, costLine } from "./BomPreCosting";
+import { flattenTree, fmtQty } from "./bomTree";
+import { DocActivityHistory, DocStatusAlerts, EmptyLines, RejectReasonDialog } from "./DesignDocParts";
+import { type ItemLine, MAX_TEXT, UNCATEGORISED } from "./designDocUtils";
+import { useDocSaveGuard } from "./useDocSaveGuard";
 
 interface DraftMaterial extends ItemLine {
   unit_of_measure: string;
   quantity: string;
   scrap_pct: string;
   notes: string;
+  unit_price?: number | null;
+  price_supplier_name?: string | null;
   sub_structure?: BomSubStructure | null;
 }
 
-interface DraftStep {
+interface DraftBom {
   key: string;
+  /** The BOM this one is under; null = the root BOM. */
+  parentKey: string | null;
+  /** How many go into one of the BOM above. */
+  quantity: string;
   name: string;
   /** Free text from before routing; kept and shown under the work center. */
   work_area: string;
-  /** Run time per unit. */
+  /** Run time per finished product. */
   minutes: string;
   instructions: string;
   work_center_id: number | null;
@@ -95,34 +120,36 @@ const minutesError = (v: string) => {
   if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) return "Max 2 decimals";
   return null;
 };
-const stepNameError = (v: string) => (!v.trim() ? "Step name is required" : null);
+const nameError = (v: string) => (!v.trim() ? "Name is required" : null);
 const workersError = (v: string) => {
   if (!v.trim()) return null;
   const n = Number(v);
   return Number.isInteger(n) && n >= 1 && n <= 1000 ? null : "1 to 1000";
 };
 const materialHasError = (m: DraftMaterial) =>
-  m.category_id == null || m.material_id == null || !!qtyError(m.quantity) || !!scrapError(m.scrap_pct);
-const stepHasError = (s: DraftStep) =>
-  !!stepNameError(s.name) ||
-  [s.minutes, s.setup, s.move, s.outside_cost].some((v) => !!minutesError(v)) ||
-  !!workersError(s.workers) ||
-  s.materials.some(materialHasError);
+  m.material_id == null || !!qtyError(m.quantity) || !!scrapError(m.scrap_pct);
+const detailsHaveError = (b: DraftBom) =>
+  [b.minutes, b.setup, b.move, b.outside_cost].some((v) => !!minutesError(v)) || !!workersError(b.workers);
+const bomHasError = (b: DraftBom) =>
+  !!nameError(b.name) || !!qtyError(b.quantity) || detailsHaveError(b) || b.materials.some(materialHasError);
 const numOrNull = (v: string) => (v.trim() ? Number(v) : null);
 const strOf = (v?: number | null) => (v == null ? "" : String(v));
 
 // Item snapshots can lack a category; give them one fixed id so the Category dropdown can still show them.
 const NO_CATEGORY = 0;
 
-const STATUS_CHIP: Record<DesignBriefStatus, { label: string; color: "warning" | "success" | "error" }> = {
+const STATUS_CHIP: Record<BomStructureStatus, { label: string; color: "warning" | "info" | "success" | "error" }> = {
   draft: { label: "BOM: Draft", color: "warning" },
-  confirmed: { label: "BOM: Confirmed", color: "success" },
+  pending: { label: "BOM: Pending Approval", color: "info" },
+  confirmed: { label: "BOM: Approved", color: "success" },
   rejected: { label: "BOM: Rejected", color: "error" },
 };
 
-const toDraft = (s: BomStructure | null | undefined): DraftStep[] =>
+const toDraft = (s: BomStructure | null | undefined): DraftBom[] =>
   (s?.steps ?? []).map((st) => ({
     key: `saved-${st.id}`,
+    parentKey: st.parent_id == null ? null : `saved-${st.parent_id}`,
+    quantity: String(st.quantity),
     name: st.name,
     work_area: st.work_area ?? "",
     minutes: strOf(st.minutes_per_unit),
@@ -144,42 +171,77 @@ const toDraft = (s: BomStructure | null | undefined): DraftStep[] =>
       quantity: String(m.quantity),
       scrap_pct: m.scrap_pct ? String(m.scrap_pct) : "",
       notes: m.notes ?? "",
+      unit_price: m.unit_price,
+      price_supplier_name: m.price_supplier_name,
       sub_structure: m.sub_structure ?? null,
     })),
   }));
 
-const comparable = (steps: DraftStep[]) =>
-  JSON.stringify(
-    steps.map((s) => [
-      s.name.trim(),
-      s.work_area.trim(),
-      s.minutes,
-      s.instructions.trim(),
-      s.work_center_id,
-      s.setup,
-      s.move,
-      s.workers,
-      s.outside_cost,
-      s.materials.map((m) => [m.material_id, m.quantity, m.scrap_pct, m.notes.trim()]),
-    ]),
+const comparable = (boms: DraftBom[], notes: string) => JSON.stringify([boms, notes]);
+
+/** Tree rows in display order, with depth and how many of each BOM one product needs. */
+const treeOf = (boms: DraftBom[]) =>
+  flattenTree(
+    boms,
+    (b) => b.key,
+    (b) => b.parentKey,
+    (b) => Number(b.quantity) || 0,
   );
+
+/**
+ * Picking a work center fills its default setup, move / wait, workers and outside cost. A value the
+ * user typed stays; one that came from the previous center is replaced.
+ */
+const centerDefaults = (b: DraftBom, to: BomWorkCenter | null): Partial<DraftBom> => {
+  const from = b.work_center;
+  const next = (value: string, before?: number | null, after?: number | null) =>
+    !value.trim() || (before != null && Number(value) === before) ? strOf(after) : value;
+  return {
+    setup: next(b.setup, from?.default_setup_minutes, to?.default_setup_minutes),
+    move: next(b.move, from?.default_move_minutes, to?.default_move_minutes),
+    workers: next(b.workers, from?.default_workers, to?.default_workers),
+    outside_cost: next(b.outside_cost, from?.default_outside_unit_cost, to?.default_outside_unit_cost),
+  };
+};
+
+const INDENT = 2;
+/** Same limit as the API. */
+const MAX_BOMS = 50;
+const cellSx = { verticalAlign: "top", py: 0.75, px: 1 } as const;
 
 /**
  * BOM Structure state + UI for one product. The Products page wires the returned callbacks into its
  * own ActionToolbar (same Edit / Save / Cancel as the other tabs) and renders `panel` in the tab.
  */
-export function useProductBomStructure(productId: number | null, canEdit: boolean) {
+export function useProductBomStructure(
+  productId: number | null,
+  canEdit: boolean,
+  /** After an approval: the last tab completed makes the product active, so its record may have changed. */
+  onApproved?: (productId: number) => void,
+  /** New BOMs are named after the product ("<name> - Root BOM", "<name> - BOM #1"). */
+  productName?: string,
+) {
   const queryClient = useQueryClient();
   const confirmDialog = useConfirmDialog();
-  const qKey = ["product-bom-structure", productId];
+  const canApprove = usePermission("bom_approvals", "approve");
+  const showPrices = usePermission("cost_price", "view");
+  const keyOf = (id: number | null) => ["product-bom-structure", id];
+  const qKey = keyOf(productId);
+  const guard = useDocSaveGuard<BomStructure>(productId, "BOM structure", confirmDialog.confirm);
 
   const [editing, setEditing] = useState(false);
-  const [steps, setSteps] = useState<DraftStep[]>([]);
+  const [boms, setBoms] = useState<DraftBom[]>([]);
+  /** Rows with their "Details" open. */
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const [notes, setNotes] = useState("");
   const [showErrors, setShowErrors] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const newKey = useRef(0);
+  const baseline = useRef("");
+  /** The row just added gets the focus. */
+  const lastAdded = useRef<string | null>(null);
   // One write at a time: a double click fires twice before `busy` re-renders the buttons disabled.
   const inFlight = useRef(false);
   const runOnce = (mutate: () => void) => {
@@ -194,17 +256,21 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
   useEffect(() => {
     setEditing(false);
     setShowErrors(false);
+    setPrintOpen(false);
   }, [productId]);
 
   const {
     data: structure,
     isLoading,
+    isFetching,
     isError,
     refetch,
   } = useQuery({
     queryKey: qKey,
     queryFn: () => bomStructureApi.get(productId as number),
     enabled: productId != null,
+    // Always checked when a product is opened: other users save and confirm these too.
+    staleTime: 0,
   });
 
   const { data: options = [], isLoading: optionsLoading } = useQuery({
@@ -220,8 +286,8 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
     enabled: editing,
     staleTime: 60_000,
   });
-  // Active centers, plus the step's own center if it has gone inactive since.
-  const centerOptions = (s: DraftStep) =>
+  // Active centers, plus the BOM's own center if it has gone inactive since.
+  const centerOptions = (s: DraftBom) =>
     s.work_center && !workCenters.some((w) => w.id === s.work_center?.id)
       ? [...workCenters, s.work_center]
       : workCenters;
@@ -252,32 +318,57 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
   );
   const notInDetail = (m: DraftMaterial) => !detailLoading && m.material_id != null && !detailIds.has(m.material_id);
 
-  const allMaterials = useMemo(() => steps.flatMap((s) => s.materials), [steps]);
-  const categories = useMemo(() => buildCategories(detailOptions, allMaterials), [detailOptions, allMaterials]);
-  const status: DesignBriefStatus | null = structure?.status ?? null;
-  const isLocked = status === "confirmed";
-  const rows = editing ? steps : toDraft(structure);
+  const allMaterials = useMemo(() => boms.flatMap((b) => b.materials), [boms]);
+  // A material is used once in the whole structure (older drafts may still repeat one).
+  const isRepeated = (m: DraftMaterial) =>
+    m.material_id != null && allMaterials.some((o) => o.key !== m.key && o.material_id === m.material_id);
+  const status: BomStructureStatus | null = structure?.status ?? null;
+  const isApproved = status === "confirmed";
+  const isPending = status === "pending";
+  const rows = useMemo(() => treeOf(editing ? boms : toDraft(structure)), [editing, boms, structure]);
 
-  const afterWrite = (data: BomStructure, message: string) => {
-    queryClient.setQueryData(qKey, data);
+  // While editing, items can be ones just picked: their price comes from the item list.
+  const lineCost = (m: DraftMaterial, perProduct: number) => {
+    const o = editing ? options.find((x) => x.id === m.material_id) : undefined;
+    return costLine(
+      {
+        key: m.key,
+        code: m.item_code,
+        name: m.item_name,
+        unit: m.unit_of_measure,
+        price: o ? o.unit_price : m.unit_price,
+        supplier: o ? o.price_supplier_name : m.price_supplier_name,
+        sub: m.sub_structure,
+      },
+      Number(m.quantity) * perProduct,
+      Number(m.scrap_pct),
+    );
+  };
+
+  // `id` is the product the write was made for: the user may have opened another one since.
+  const afterWrite = (id: number, data: BomStructure, message: string) => {
+    queryClient.setQueryData(keyOf(id), data);
     queryClient.invalidateQueries({ queryKey: ["product-bom-structures"] });
     showSuccessToast(message);
   };
-  const onWriteError = (e: unknown, fallback: string) => {
+  const onWriteError = (id: number, e: unknown, fallback: string, saving = false) => {
     showErrorToast(handleApiError(e, fallback));
-    if (axios.isAxiosError(e) && e.response?.status === 409) {
-      setEditing(false);
-      refetch();
-    }
+    // Someone else changed it (or it got locked).
+    if (!axios.isAxiosError(e) || e.response?.status !== 409) return;
+    if (saving) void guard.onConflict(id, keyOf(id), bomStructureApi.get, () => setEditing(false));
+    else queryClient.invalidateQueries({ queryKey: keyOf(id) });
   };
 
   const saveMut = useMutation({
-    mutationFn: () =>
-      bomStructureApi.save(productId as number, {
-        expected_version: structure?.version ?? null,
+    mutationFn: (id: number) =>
+      bomStructureApi.save(id, {
+        expected_version: guard.baseVersion.current,
         notes: notes.trim() || null,
-        steps: steps.map((s) => ({
+        // Parents come before their children, so each parent's position is already known.
+        steps: rows.map(({ node: s }) => ({
           name: s.name.trim(),
+          parent_index: s.parentKey ? rows.findIndex((r) => r.node.key === s.parentKey) : null,
+          quantity: s.parentKey ? Number(s.quantity) : 1,
           work_area: s.work_area.trim() || null,
           minutes_per_unit: numOrNull(s.minutes),
           instructions: s.instructions.trim() || null,
@@ -294,36 +385,56 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
           })),
         })),
       }),
-    onSuccess: (data) => {
-      afterWrite(data, "BOM structure saved");
-      setEditing(false);
+    onSuccess: (data, id) => {
+      afterWrite(id, data, "BOM structure saved");
+      if (guard.isCurrent(id)) setEditing(false);
     },
-    onError: (e) => onWriteError(e, "Failed to save the BOM structure."),
+    onError: (e, id) => onWriteError(id, e, "Failed to save the BOM structure.", true),
     onSettled: release,
   });
 
-  const confirmMut = useMutation({
-    mutationFn: () => bomStructureApi.confirm(productId as number, structure?.version ?? null),
-    onSuccess: (data) => afterWrite(data, "BOM structure confirmed and locked"),
-    onError: (e) => onWriteError(e, "Failed to confirm the BOM structure."),
+  const submitMut = useMutation({
+    mutationFn: (id: number) => bomStructureApi.submit(id, structure?.version ?? null),
+    onSuccess: (data, id) => afterWrite(id, data, "BOM structure sent for approval"),
+    onError: (e, id) => onWriteError(id, e, "Failed to send the BOM structure for approval."),
     onSettled: release,
   });
 
-  const rejectMut = useMutation({
-    mutationFn: () => bomStructureApi.reject(productId as number, structure?.version ?? null, rejectReason.trim()),
-    onSuccess: (data) => {
-      afterWrite(data, "BOM structure rejected");
+  const decideMut = useMutation({
+    mutationFn: async ({ approve }: { id: number; approve: boolean }) => {
+      const approvalId = structure?.approval_id as number;
+      await (approve ? approvalsApi.approve(approvalId) : approvalsApi.reject(approvalId, rejectReason.trim()));
+      return approve;
+    },
+    onSuccess: (approve, { id }) => {
       setRejectOpen(false);
+      showSuccessToast(approve ? "BOM structure approved and locked" : "BOM structure rejected");
+      if (approve) onApproved?.(id);
     },
-    onError: (e) => onWriteError(e, "Failed to reject the BOM structure."),
-    onSettled: release,
+    onError: (e) => showErrorToast(handleApiError(e, "Failed to record the decision.")),
+    // Someone else may have decided it first: always show what the server has now.
+    onSettled: (_data, _error, { id }) => {
+      release();
+      queryClient.invalidateQueries({ queryKey: keyOf(id) });
+      queryClient.invalidateQueries({ queryKey: ["product-bom-structures"] });
+    },
   });
 
-  const busy = saveMut.isPending || confirmMut.isPending || rejectMut.isPending;
+  const busy = saveMut.isPending || submitMut.isPending || decideMut.isPending;
 
-  const blankStep = (): DraftStep => ({
+  const bomName = (existing: DraftBom[], root: boolean) => {
+    const base = (productName ?? "").trim().slice(0, 130).trim();
+    const named = (suffix: string) => (base ? `${base} - ${suffix}` : suffix);
+    if (root) return named("Root BOM");
+    let n = 1;
+    while (existing.some((b) => b.name.trim() === named(`BOM #${n}`))) n += 1;
+    return named(`BOM #${n}`);
+  };
+  const blankBom = (existing: DraftBom[], parentKey: string | null): DraftBom => ({
     key: `new-${newKey.current++}`,
-    name: "",
+    parentKey,
+    quantity: "1",
+    name: bomName(existing, parentKey === null),
     work_area: "",
     minutes: "",
     instructions: "",
@@ -335,10 +446,10 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
     outside_cost: "",
     materials: [],
   });
-  const blankMaterial = (categoryId: number | null, categoryName: string): DraftMaterial => ({
+  const blankMaterial = (): DraftMaterial => ({
     key: `new-m-${newKey.current++}`,
-    category_id: categoryId,
-    category_name: categoryName,
+    category_id: null,
+    category_name: "",
     material_id: null,
     item_code: "",
     item_name: "",
@@ -349,18 +460,25 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
   });
 
   const startEdit = () => {
-    const draft = toDraft(structure);
-    setSteps(draft.length ? draft : [blankStep()]);
+    const saved = toDraft(structure);
+    const draft = saved.length ? saved : [blankBom([], null)];
+    setBoms(draft);
     setNotes(structure?.notes ?? "");
+    baseline.current = comparable(draft, structure?.notes ?? "");
+    lastAdded.current = null;
+    setOpen(new Set());
+    guard.baseVersion.current = structure?.version ?? null;
     setShowErrors(false);
     setEditing(true);
   };
 
+  const isDirty = () => {
+    if (!editing) return false;
+    return comparable(boms, notes) !== baseline.current;
+  };
   const cancelEdit = async () => {
-    const meaningful = steps.filter((s) => s.name.trim() || s.materials.length);
-    const dirty = comparable(meaningful) !== comparable(toDraft(structure)) || notes !== (structure?.notes ?? "");
     if (
-      dirty &&
+      isDirty() &&
       !(await confirmDialog.confirm({
         title: "Discard Changes",
         message: "Discard your changes to the BOM structure?",
@@ -373,68 +491,103 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
   };
 
   const save = () => {
-    if (steps.some(stepHasError) || notes.length > MAX_TEXT) {
+    if (boms.some(bomHasError) || notes.length > MAX_TEXT) {
       setShowErrors(true);
+      // Open the details that hold an error, so it can be seen.
+      const bad = boms.flatMap((b) => [
+        ...(detailsHaveError(b) ? [b.key] : []),
+        ...b.materials.filter((m) => scrapError(m.scrap_pct)).map((m) => m.key),
+      ]);
+      setOpen((prev) => new Set([...prev, ...bad]));
       showErrorToast("Fill in the highlighted fields first.");
       return;
     }
     if (allMaterials.some(notInDetail)) {
       setShowErrors(true);
-      showErrorToast("Remove the materials that are not in the confirmed Design Detail.");
+      showErrorToast("Remove the items that are not in the confirmed Design Detail.");
       return;
     }
-    runOnce(() => saveMut.mutate());
+    if (allMaterials.some(isRepeated)) {
+      setShowErrors(true);
+      showErrorToast("An item can be added only once. Remove the repeated ones.");
+      return;
+    }
+    runOnce(() => saveMut.mutate(productId as number));
   };
 
-  const updateStep = (key: string, patch: Partial<DraftStep>) =>
-    setSteps((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
-  const moveStep = (index: number, dir: -1 | 1) =>
-    setSteps((prev) => {
-      const next = [...prev];
-      [next[index], next[index + dir]] = [next[index + dir], next[index]];
-      return next;
-    });
-  const removeStep = async (step: DraftStep, index: number) => {
-    if (step.name.trim() || step.materials.length) {
+  const updateBom = (key: string, patch: Partial<DraftBom>) =>
+    setBoms((prev) => prev.map((b) => (b.key === key ? { ...b, ...patch } : b)));
+  const addBom = (parentKey: string | null) => {
+    const bom = blankBom(boms, parentKey);
+    lastAdded.current = bom.key;
+    setBoms((prev) => [...prev, bom]);
+  };
+  const removeBom = async (bom: DraftBom) => {
+    const gone = new Set([bom.key]);
+    // Parents come first in `rows`, so one pass finds everything under this BOM.
+    for (const { node } of rows) if (node.parentKey && gone.has(node.parentKey)) gone.add(node.key);
+    const items = boms.reduce((n, b) => n + (gone.has(b.key) ? b.materials.length : 0), 0);
+    if (gone.size > 1 || items) {
+      const under = [
+        gone.size > 1 ? `${gone.size - 1} BOM${gone.size === 2 ? "" : "s"}` : "",
+        items ? `${items} item${items === 1 ? "" : "s"}` : "",
+      ].filter(Boolean);
       const ok = await confirmDialog.confirm({
-        title: "Remove Step",
-        message: `Remove step ${index + 1}${step.name.trim() ? ` "${step.name.trim()}"` : ""} and its ${step.materials.length} material(s)?`,
+        title: "Remove BOM",
+        message: `Remove "${bom.name.trim() || "this BOM"}" and the ${under.join(" and ")} under it?`,
         confirmText: "Remove",
         type: "danger",
       });
       if (!ok) return;
     }
-    setSteps((prev) => prev.filter((s) => s.key !== step.key));
+    setBoms((prev) => prev.filter((b) => !gone.has(b.key)));
   };
-  const updateMaterial = (stepKey: string, key: string, patch: Partial<DraftMaterial>) =>
-    setSteps((prev) =>
-      prev.map((s) =>
-        s.key === stepKey ? { ...s, materials: s.materials.map((m) => (m.key === key ? { ...m, ...patch } : m)) } : s,
+  const updateMaterial = (bomKey: string, key: string, patch: Partial<DraftMaterial>) =>
+    setBoms((prev) =>
+      prev.map((b) =>
+        b.key === bomKey
+          ? {
+              ...b,
+              materials: b.materials.map((m) => (m.key === key ? { ...m, ...patch } : m)),
+            }
+          : b,
       ),
     );
-  // A new material starts in the step's last category, so several tags can be added one after another.
-  const addMaterial = (step: DraftStep) => {
-    const last = step.materials[step.materials.length - 1];
-    updateStep(step.key, {
-      materials: [...step.materials, blankMaterial(last?.category_id ?? null, last?.category_name ?? "")],
+  const addMaterial = (bom: DraftBom) => {
+    const line = blankMaterial();
+    lastAdded.current = line.key;
+    updateBom(bom.key, { materials: [...bom.materials, line] });
+  };
+  const removeMaterial = (bom: DraftBom, key: string) =>
+    updateBom(bom.key, {
+      materials: bom.materials.filter((m) => m.key !== key),
     });
-  };
-  const removeMaterial = (step: DraftStep, key: string) =>
-    updateStep(step.key, { materials: step.materials.filter((m) => m.key !== key) });
+  const toggle = (key: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
-  // Design Detail items not yet in this step.
-  const remainingFor = (step: DraftStep) => {
-    const have = new Set(step.materials.map((m) => m.material_id));
-    return detailLines.filter((l) => !have.has(l.material_id));
-  };
-  // Picking a Design Detail item starts it with that item's Quantity (M), colour and size.
-  const fromDetail = (materialId: number | null) => {
+  // Design Detail items not yet used in any BOM.
+  const usedIds = new Set(allMaterials.map((m) => m.material_id));
+  const remaining = detailLines.filter((l) => !usedIds.has(l.material_id));
+  // The Design Detail's Quantity (M) is per product; a BOM's quantity is per one of that BOM.
+  const perBom = (quantity: number, perProduct: number) =>
+    String(Math.max(Number((quantity / (perProduct || 1)).toFixed(4)), 0.0001));
+  // Picking a Design Detail item starts it with that item's quantity, colour and size.
+  const fromDetail = (materialId: number | null, perProduct: number) => {
     const l = detailLines.find((x) => x.material_id === materialId);
-    return l ? { quantity: String(l.quantity), notes: [l.colour, l.size].filter(Boolean).join(", ") } : {};
+    return l
+      ? {
+          quantity: perBom(l.quantity, perProduct),
+          notes: [l.colour, l.size].filter(Boolean).join(", "),
+        }
+      : {};
   };
 
-  const importFromDesignDetail = (step: DraftStep) => {
-    const added: DraftMaterial[] = remainingFor(step).map((l) => ({
+  const importFromDesignDetail = (bom: DraftBom, perProduct: number) => {
+    const added: DraftMaterial[] = remaining.map((l) => ({
       key: `new-m-${newKey.current++}`,
       category_id: l.category_id ?? NO_CATEGORY,
       category_name: l.category_name || UNCATEGORISED,
@@ -443,405 +596,634 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
       item_name: l.item_name,
       unit_of_measure: options.find((o) => o.id === l.material_id)?.unit_of_measure ?? "",
       scrap_pct: "",
-      quantity: String(l.quantity),
+      quantity: perBom(l.quantity, perProduct),
       notes: [l.colour, l.size].filter(Boolean).join(", "),
     }));
     if (!added.length) {
-      showInfoToast("All Design Detail items are already in this step.");
+      showInfoToast("All Design Detail items are already added.");
       return;
     }
     // Drop untouched blank rows, then append the design items.
-    const kept = step.materials.filter((m) => m.material_id != null);
-    updateStep(step.key, { materials: [...kept, ...added] });
+    const kept = bom.materials.filter((m) => m.material_id != null);
+    updateBom(bom.key, { materials: [...kept, ...added] });
     showSuccessToast(
-      `${added.length} item${added.length === 1 ? "" : "s"} added from the Design Detail. Check the quantity per product.`,
+      `${added.length} item${added.length === 1 ? "" : "s"} added from the Design Detail. Check the quantities.`,
     );
   };
 
-  const addTip = (step: DraftStep) =>
-    detailLoading
-      ? "Loading the Design Detail..."
-      : !detailConfirmed
-        ? "Confirm the Design Detail first. Materials come from its items."
-        : !detailLines.length
-          ? "The confirmed Design Detail has no items."
-          : !remainingFor(step).length
-            ? "All Design Detail items are already in this step."
-            : "";
+  const addTip = detailLoading
+    ? "Loading the Design Detail..."
+    : !detailConfirmed
+      ? "Confirm the Design Detail first. Items come from there."
+      : !detailLines.length
+        ? "The confirmed Design Detail has no items."
+        : !remaining.length
+          ? "All Design Detail items are already added."
+          : "";
 
-  const handleConfirm = async () => {
-    const n = structure?.steps.length ?? 0;
+  const bomCount = structure?.steps.length ?? 0;
+  const handleSubmit = async () => {
     const ok = await confirmDialog.confirm({
-      title: "Confirm BOM Structure",
-      message: `Confirm this BOM structure with ${n} step${n === 1 ? "" : "s"}?`,
-      details: "Once confirmed, the BOM structure is locked permanently and can never be edited or rejected.",
-      confirmText: "Confirm",
+      title: "Send for Approval",
+      message: `Send this BOM structure with ${bomCount} BOM${bomCount === 1 ? "" : "s"} for approval?`,
+      details: "It cannot be changed while it waits for approval.",
+      confirmText: "Send",
+      confirmColor: "primary",
+    });
+    if (ok) runOnce(() => submitMut.mutate(productId as number));
+  };
+  const handleApprove = async () => {
+    const ok = await confirmDialog.confirm({
+      title: "Approve BOM Structure",
+      message: `Approve this BOM structure with ${bomCount} BOM${bomCount === 1 ? "" : "s"}?`,
+      details: "Once approved, the BOM structure is locked permanently and can never be edited or rejected.",
+      confirmText: "Approve",
       confirmColor: "success",
       type: "warning",
     });
-    if (ok) runOnce(() => confirmMut.mutate());
+    if (ok) runOnce(() => decideMut.mutate({ id: productId as number, approve: true }));
   };
 
-  const canChange = canEdit && !isLocked;
-  const canDecide = canChange && !editing && status === "draft";
-  const hasSteps = (structure?.steps.length ?? 0) > 0;
+  const canChange = canEdit && !isApproved && !isPending;
 
-  const decisionActions = canDecide ? (
-    <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
-      <Tooltip title={hasSteps ? "Confirm and lock this BOM structure" : "Add at least one step first"}>
+  const decisionActions =
+    canChange && !editing && status === "draft" ? (
+      <Tooltip title={bomCount ? "Send this BOM structure for approval" : "Add the root BOM first"}>
         <span>
           <Button
             size="small"
             variant="contained"
-            color="success"
-            startIcon={<ApproveIcon />}
-            onClick={handleConfirm}
-            disabled={busy || !hasSteps}
+            startIcon={<SendIcon />}
+            onClick={handleSubmit}
+            disabled={busy || !bomCount}
           >
-            Confirm
+            Send for Approval
           </Button>
         </span>
       </Tooltip>
-      <Tooltip title="Reject BOM Structure">
-        <span>
-          <Button
-            size="small"
-            variant="outlined"
-            color="error"
-            startIcon={<RejectIcon />}
-            onClick={() => {
-              setRejectReason("");
-              setRejectOpen(true);
-            }}
-            disabled={busy}
-          >
-            Reject
-          </Button>
-        </span>
-      </Tooltip>
-    </Box>
-  ) : null;
-
-  const renderMaterial = (step: DraftStep, m: DraftMaterial, mi: number, si: number) => {
-    const readOnly = !editing;
-    const qErr = !readOnly && showErrors ? qtyError(m.quantity) : null;
-    const sErr = readOnly ? null : scrapError(m.scrap_pct);
-    const label = `step ${si + 1} material ${mi + 1}`;
-    return (
-      <Box
-        key={m.key}
-        sx={{ p: 1.5, border: 1, borderColor: "divider", borderRadius: 1.5, bgcolor: "background.paper" }}
-      >
-        <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
-          <Box sx={{ flex: 1, display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "1fr 1.5fr" } }}>
-            <CategoryItemFields
-              line={m}
-              categories={categories}
-              itemOptions={readOnly ? [] : itemOptionsFor(detailOptions, step.materials, m)}
-              optionsLoading={optionsLoading || detailLoading}
-              fixed={readOnly}
-              showErrors={showErrors}
-              onCategory={(id) =>
-                id !== m.category_id &&
-                updateMaterial(step.key, m.key, {
-                  category_id: id,
-                  category_name: categories.find((c) => c.id === id)?.name ?? "",
-                  material_id: null,
-                  item_code: "",
-                  item_name: "",
-                  unit_of_measure: "",
-                  sub_structure: null,
-                })
-              }
-              onItem={(o: DesignBriefItemOption | null) =>
-                updateMaterial(step.key, m.key, {
-                  material_id: o?.id ?? null,
-                  item_code: o?.item_code ?? "",
-                  item_name: o?.name ?? "",
-                  unit_of_measure: o?.unit_of_measure ?? "",
-                  sub_structure: null,
-                  ...fromDetail(o?.id ?? null),
-                })
-              }
-            />
-            {editing && showErrors && notInDetail(m) && (
-              <Typography variant="caption" color="error" sx={{ gridColumn: "1 / -1", mt: -1 }}>
-                This item is not in the confirmed Design Detail. Remove it.
-              </Typography>
-            )}
-          </Box>
-          {editing && (
-            <Tooltip title="Remove material">
-              <IconButton
-                size="small"
-                color="error"
-                onClick={() => removeMaterial(step, m.key)}
-                aria-label={`Remove ${label}`}
-                sx={{ mt: 0.5 }}
-              >
-                <DeleteOutlineIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
-          )}
-        </Box>
-        <Box
-          sx={{
-            display: "grid",
-            gap: 2,
-            mt: 1,
-            gridTemplateColumns: { xs: "1fr 1fr", md: "180px 130px 1fr" },
-            pr: editing ? { md: 5 } : 0,
-          }}
+    ) : canApprove && isPending && structure?.approval_id ? (
+      <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+        <Button
+          size="small"
+          variant="contained"
+          color="success"
+          startIcon={<ApproveIcon />}
+          onClick={handleApprove}
+          disabled={busy}
         >
-          <TextField
-            label="Qty per product"
-            required={!readOnly}
-            disabled={readOnly}
-            size="small"
-            type="number"
-            value={m.quantity}
-            onChange={(e) => updateMaterial(step.key, m.key, { quantity: e.target.value })}
-            inputProps={{ min: 0, step: "any", "aria-label": `Quantity for ${label}` }}
-            InputProps={{
-              endAdornment: m.unit_of_measure ? (
-                <InputAdornment position="end">{m.unit_of_measure}</InputAdornment>
-              ) : undefined,
-            }}
-            error={!!qErr}
-            helperText={qErr || " "}
-          />
-          <TextField
-            label="Scrap %"
-            disabled={readOnly}
-            size="small"
-            type="number"
-            value={m.scrap_pct}
-            onChange={(e) => updateMaterial(step.key, m.key, { scrap_pct: e.target.value })}
-            placeholder="0"
-            inputProps={{ min: 0, max: 99.99, step: "any", "aria-label": `Scrap % for ${label}` }}
-            error={!!sErr}
-            helperText={sErr || " "}
-          />
-          <TextField
-            label="Notes"
-            disabled={readOnly}
-            size="small"
-            value={m.notes}
-            onChange={(e) => updateMaterial(step.key, m.key, { notes: e.target.value })}
-            placeholder={readOnly ? "-" : "e.g. colour, placement, cutting direction"}
-            inputProps={{ maxLength: MAX_TEXT, "aria-label": `Notes for ${label}` }}
-            sx={{ gridColumn: { xs: "1 / -1", md: "auto" } }}
-            helperText=" "
-          />
-        </Box>
-        {m.sub_structure && <SubAssembly sub={m.sub_structure} />}
+          Approve
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          color="error"
+          startIcon={<RejectIcon />}
+          onClick={() => {
+            setRejectReason("");
+            setRejectOpen(true);
+          }}
+          disabled={busy}
+        >
+          Reject
+        </Button>
       </Box>
+    ) : isApproved ? (
+      <Tooltip title="Print or download the BOM as a PDF for manufacturing (no prices on it)">
+        <Button size="small" variant="outlined" startIcon={<PrintIcon />} onClick={() => setPrintOpen(true)}>
+          Print / PDF
+        </Button>
+      </Tooltip>
+    ) : null;
+
+  // Stays in view when a narrow screen scrolls the table sideways.
+  const actionsSx = {
+    ...cellSx,
+    pt: 1,
+    whiteSpace: "nowrap",
+    position: "sticky",
+    right: 0,
+    zIndex: 1,
+    bgcolor: "inherit",
+  } as const;
+  // Plain text lines up with the inputs next to it while editing.
+  const textSx = { ...cellSx, pt: editing ? 1.75 : 0.75 };
+
+  const action = (
+    title: string,
+    icon: ReactNode,
+    onClick: () => void,
+    label: string,
+    opts: { disabled?: boolean; color?: "error" | "primary" } = {},
+  ) => (
+    <Tooltip title={title}>
+      <span>
+        <IconButton
+          size="small"
+          sx={{ p: 0.4 }}
+          color={opts.color}
+          onClick={onClick}
+          disabled={busy || opts.disabled}
+          aria-label={label}
+        >
+          {icon}
+        </IconButton>
+      </span>
+    </Tooltip>
+  );
+
+  const columns = 5 + (showPrices ? 2 : 0) + (editing ? 1 : 0);
+  const detailsRow = (depth: number, children: ReactNode) => (
+    <TableRow>
+      <TableCell colSpan={columns} sx={{ ...cellSx, pl: 1 + depth * INDENT, pb: 1.5 }}>
+        <Box sx={{ bgcolor: "action.hover", borderRadius: 1.5, p: 1.5, pt: 2 }}>{children}</Box>
+      </TableCell>
+    </TableRow>
+  );
+
+  // What is filled in under "Details", in one line below the name.
+  const caption = (parts: (string | false | null | undefined)[]) => {
+    const text = parts.filter(Boolean).join(" · ");
+    return text ? (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{
+          display: "block",
+          mt: 0.25,
+          px: editing ? 1.75 : 0,
+          whiteSpace: "pre-line",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {text}
+      </Typography>
+    ) : null;
+  };
+
+  const qtyField = (value: string, label: string, onChange: (v: string) => void) => {
+    const error = showErrors ? qtyError(value) : null;
+    return (
+      <TextField
+        size="small"
+        type="number"
+        fullWidth
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        inputProps={{ min: 0, step: "any", "aria-label": label }}
+        error={!!error}
+        helperText={error}
+      />
     );
   };
 
-  const renderStep = (s: DraftStep, si: number) => {
-    const readOnly = !editing;
-    const nErr = !readOnly && showErrors ? stepNameError(s.name) : null;
-    const err = (v: string) => (readOnly ? null : minutesError(v));
-    const wErr = readOnly ? null : workersError(s.workers);
-    const center = centerOptions(s).find((w) => w.id === s.work_center_id) ?? s.work_center;
+  const renderMaterial = (bom: DraftBom, m: DraftMaterial, depth: number, perProduct: number) => {
+    const label = m.item_code || "new item";
+    const isOpen = editing && open.has(m.key);
+    const sErr = scrapError(m.scrap_pct);
+    const used = new Set(allMaterials.filter((o) => o.key !== m.key).map((o) => o.material_id));
+    const itemError = isRepeated(m)
+      ? "This item is already added in this BOM structure. Remove one of them."
+      : showErrors && m.material_id == null
+        ? "Select an item"
+        : showErrors && notInDetail(m)
+          ? "This item is not in the confirmed Design Detail. Remove it."
+          : null;
+    const total = Number(m.quantity) * perProduct;
+    const cost = showPrices ? lineCost(m, perProduct) : null;
+    return (
+      <Fragment key={m.key}>
+        <TableRow sx={{ "&&&": { bgcolor: "background.paper" } }}>
+          <TableCell sx={{ ...cellSx, pl: 1 + depth * INDENT }}>
+            {editing ? (
+              <Autocomplete
+                size="small"
+                clearIcon={null}
+                options={detailOptions.filter((o) => !used.has(o.id))}
+                loading={optionsLoading || detailLoading}
+                value={
+                  m.material_id == null
+                    ? null
+                    : (detailOptions.find((o) => o.id === m.material_id) ?? {
+                        id: m.material_id,
+                        item_code: m.item_code,
+                        name: m.item_name,
+                        category_id: m.category_id ?? NO_CATEGORY,
+                        category_name: m.category_name,
+                        design_required: false,
+                      })
+                }
+                getOptionLabel={(o) => `${o.item_code} — ${o.name}`}
+                isOptionEqualToValue={(a, b) => a.id === b.id}
+                onChange={(_, o) =>
+                  updateMaterial(bom.key, m.key, {
+                    material_id: o?.id ?? null,
+                    item_code: o?.item_code ?? "",
+                    item_name: o?.name ?? "",
+                    category_id: o?.category_id ?? null,
+                    category_name: o?.category_name ?? "",
+                    unit_of_measure: o?.unit_of_measure ?? "",
+                    unit_price: undefined,
+                    price_supplier_name: undefined,
+                    sub_structure: null,
+                    ...fromDetail(o?.id ?? null, perProduct),
+                  })
+                }
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    placeholder="Select design detail item"
+                    autoFocus={lastAdded.current === m.key}
+                    inputProps={{
+                      ...params.inputProps,
+                      "aria-label": `Item under ${bom.name}`,
+                    }}
+                    error={!!itemError}
+                    helperText={itemError}
+                  />
+                )}
+              />
+            ) : (
+              <Typography variant="body2">
+                {m.item_code} — {m.item_name}
+              </Typography>
+            )}
+            {!isOpen && caption([m.scrap_pct && `Scrap ${m.scrap_pct}%`, m.notes.trim()])}
+            {m.sub_structure && <SubAssembly sub={m.sub_structure} />}
+          </TableCell>
+          <TableCell sx={textSx}>Item</TableCell>
+          <TableCell sx={{ ...textSx, color: "text.disabled" }}>—</TableCell>
+          <TableCell sx={cellSx}>
+            {editing
+              ? qtyField(m.quantity, `Quantity of ${label}`, (quantity) => updateMaterial(bom.key, m.key, { quantity }))
+              : m.quantity}
+            {perProduct !== 1 && total > 0 && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                {fmtQty(total)} / product
+              </Typography>
+            )}
+          </TableCell>
+          <TableCell sx={textSx}>{m.unit_of_measure || "—"}</TableCell>
+          {cost && (
+            <>
+              <TableCell sx={textSx} align="right">
+                {cost.unitCost == null ? "—" : fmtLKR(cost.unitCost)}
+              </TableCell>
+              <TableCell sx={textSx} align="right">
+                {cost.cost == null ? "—" : fmtLKR(cost.cost)}
+              </TableCell>
+            </>
+          )}
+          {editing && (
+            <TableCell sx={actionsSx} align="right">
+              {action(
+                "Scrap % and notes",
+                <TuneIcon fontSize="small" />,
+                () => toggle(m.key),
+                `Details of ${label}`,
+                isOpen ? { color: "primary" } : {},
+              )}
+              {action(
+                "Remove item",
+                <DeleteOutlineIcon fontSize="small" />,
+                () => removeMaterial(bom, m.key),
+                `Remove ${label}`,
+                { color: "error" },
+              )}
+            </TableCell>
+          )}
+        </TableRow>
+        {isOpen &&
+          detailsRow(
+            depth,
+            <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "130px 1fr" }}>
+              <TextField
+                label="Scrap %"
+                size="small"
+                type="number"
+                value={m.scrap_pct}
+                onChange={(e) => updateMaterial(bom.key, m.key, { scrap_pct: e.target.value })}
+                placeholder="0"
+                inputProps={{
+                  min: 0,
+                  max: 99.99,
+                  step: "any",
+                  "aria-label": `Scrap % of ${label}`,
+                }}
+                error={!!sErr}
+                helperText={sErr}
+              />
+              <TextField
+                label="Notes"
+                size="small"
+                value={m.notes}
+                onChange={(e) => updateMaterial(bom.key, m.key, { notes: e.target.value })}
+                placeholder="e.g. colour, placement, cutting direction"
+                inputProps={{
+                  maxLength: MAX_TEXT,
+                  "aria-label": `Notes of ${label}`,
+                }}
+              />
+            </Box>,
+          )}
+      </Fragment>
+    );
+  };
+
+  const renderBomDetails = (b: DraftBom, center: BomWorkCenter | null) => {
     const outside = !!center?.is_outside;
     const num = (
       label: string,
-      value: string,
       key: "minutes" | "setup" | "move" | "workers" | "outside_cost",
-      aria: string,
       unit: string | null,
-      error: string | null,
-      helper = " ",
-    ) => (
-      <TextField
-        label={label}
-        disabled={readOnly}
-        size="small"
-        type="number"
-        value={value}
-        onChange={(e) => updateStep(s.key, { [key]: e.target.value } as Partial<DraftStep>)}
-        placeholder={readOnly ? "-" : ""}
-        inputProps={{ min: key === "workers" ? 1 : 0, step: key === "workers" ? 1 : "any", "aria-label": aria }}
-        InputProps={unit ? { endAdornment: <InputAdornment position="end">{unit}</InputAdornment> } : undefined}
-        error={!!error}
-        helperText={error || helper}
-      />
-    );
+      helper: string,
+    ) => {
+      const error = key === "workers" ? workersError(b.workers) : minutesError(b[key]);
+      return (
+        <TextField
+          label={label}
+          size="small"
+          type="number"
+          value={b[key]}
+          onChange={(e) => updateBom(b.key, { [key]: e.target.value } as Partial<DraftBom>)}
+          inputProps={{
+            min: key === "workers" ? 1 : 0,
+            step: key === "workers" ? 1 : "any",
+            "aria-label": `${label} of ${b.name}`,
+          }}
+          InputProps={
+            unit
+              ? {
+                  endAdornment: <InputAdornment position="end">{unit}</InputAdornment>,
+                }
+              : undefined
+          }
+          error={!!error}
+          helperText={error || helper}
+        />
+      );
+    };
     return (
-      <StepCard
-        key={s.key}
-        index={si}
-        count={rows.length}
-        name={s.name}
-        editing={editing}
-        onMoveUp={() => moveStep(si, -1)}
-        onMoveDown={() => moveStep(si, 1)}
-        onRemove={() => removeStep(s, si)}
-      >
-        <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" } }}>
-          <TextField
-            label="Step Name"
-            required={!readOnly}
-            disabled={readOnly}
-            size="small"
-            value={s.name}
-            onChange={(e) => updateStep(s.key, { name: e.target.value })}
-            placeholder={readOnly ? "-" : "e.g. Cutting, Sewing, Finishing, Packing"}
-            inputProps={{ maxLength: 150, "aria-label": `Name of step ${si + 1}` }}
-            error={!!nErr}
-            helperText={nErr || " "}
-          />
-          {readOnly ? (
-            <TextField
-              label="Work Center"
-              disabled
-              size="small"
-              value={center ? centerLabel(center) : ""}
-              placeholder="-"
-              inputProps={{ "aria-label": `Work center of step ${si + 1}` }}
-              helperText={s.work_area ? `Work area: ${s.work_area}` : " "}
-            />
-          ) : (
-            <TextField
-              select
-              label="Work Center"
-              size="small"
-              value={s.work_center_id ?? ""}
-              onChange={(e) => {
-                const id = e.target.value === "" ? null : Number(e.target.value);
-                updateStep(s.key, {
-                  work_center_id: id,
-                  work_center: centerOptions(s).find((w) => w.id === id) ?? null,
-                });
-              }}
-              inputProps={{ "aria-label": `Work center of step ${si + 1}` }}
-              helperText={
-                s.work_area
-                  ? `Work area: ${s.work_area}`
-                  : workCenters.length
-                    ? "From Manufacturing › Work Centers"
-                    : "No work centers yet (Manufacturing › Work Centers)"
-              }
-            >
-              <MenuItem value="">
-                <em>None</em>
-              </MenuItem>
-              {centerOptions(s).map((w) => (
-                <MenuItem key={w.id} value={w.id}>
-                  {centerLabel(w)}
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
-        </Box>
+      <>
         <Box
           sx={{
             display: "grid",
             gap: 2,
-            gridTemplateColumns: { xs: "1fr 1fr", md: outside ? "repeat(5, 1fr)" : "repeat(4, 1fr)" },
+            gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
           }}
         >
-          {num("Setup time", s.setup, "setup", `Setup minutes of step ${si + 1}`, "min", err(s.setup), "Per batch")}
-          {num("Run time / unit", s.minutes, "minutes", `Minutes per unit of step ${si + 1}`, "min", err(s.minutes))}
-          {num("Workers", s.workers, "workers", `Workers of step ${si + 1}`, null, wErr)}
-          {num(
-            "Move / wait time",
-            s.move,
-            "move",
-            `Move minutes of step ${si + 1}`,
-            "min",
-            err(s.move),
-            "Before the next step",
-          )}
-          {outside &&
-            num(
-              "Outside cost / unit",
-              s.outside_cost,
-              "outside_cost",
-              `Outside cost of step ${si + 1}`,
-              null,
-              err(s.outside_cost),
-              "Charged by the supplier",
-            )}
+          {num("Setup time", "setup", "min", "Per batch")}
+          {num("Run time", "minutes", "min", "Per finished product")}
+          {num("Workers", "workers", null, " ")}
+          {num("Move / wait", "move", "min", "Before the next BOM")}
+          {outside && num("Outside cost", "outside_cost", null, "Per finished product")}
         </Box>
+        {center && !outside && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+            From {center.code}: labour {fmtLKR(center.labor_rate_per_hour)} / h · overhead{" "}
+            {fmtLKR(center.overhead_rate_per_hour)} / h · capacity {center.capacity} · efficiency{" "}
+            {fmtQty(center.efficiency_pct)}% · {fmtQty(center.working_hours_per_day)} h / day
+          </Typography>
+        )}
         <TextField
           label="Instructions"
-          disabled={readOnly}
           size="small"
           fullWidth
           multiline
           minRows={2}
           maxRows={8}
-          value={s.instructions}
-          onChange={(e) => updateStep(s.key, { instructions: e.target.value })}
-          placeholder={readOnly ? "-" : "How this step is done, checks, machine settings..."}
-          inputProps={{ maxLength: MAX_TEXT, "aria-label": `Instructions of step ${si + 1}` }}
-          sx={{ mb: 2 }}
+          value={b.instructions}
+          onChange={(e) => updateBom(b.key, { instructions: e.target.value })}
+          placeholder="How this stage is done, checks, machine settings..."
+          inputProps={{
+            maxLength: MAX_TEXT,
+            "aria-label": `Instructions of ${b.name}`,
+          }}
+          sx={{ mt: 1.5 }}
         />
-
-        {/* Materials used in this step */}
-        <Box sx={{ bgcolor: "action.hover", borderRadius: 1.5, p: 1.5 }}>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              mb: s.materials.length || editing ? 1.5 : 0,
-              flexWrap: "wrap",
-            }}
-          >
-            <Typography variant="subtitle2" fontWeight={600}>
-              Materials
-            </Typography>
-            <Chip size="small" label={s.materials.length} />
-            {editing && (
-              <Box sx={{ ml: "auto", display: "flex", gap: 1, flexWrap: "wrap" }}>
-                <Tooltip title={addTip(s)}>
-                  <span>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={<DesignServicesOutlinedIcon fontSize="small" />}
-                      onClick={() => importFromDesignDetail(s)}
-                      disabled={busy || !remainingFor(s).length}
-                    >
-                      Add All from Design Detail
-                    </Button>
-                  </span>
-                </Tooltip>
-                <Tooltip title={addTip(s)}>
-                  <span>
-                    <Button
-                      size="small"
-                      variant="contained"
-                      startIcon={<AddIcon />}
-                      onClick={() => addMaterial(s)}
-                      disabled={busy || !remainingFor(s).length}
-                    >
-                      Add Material
-                    </Button>
-                  </span>
-                </Tooltip>
-              </Box>
-            )}
-          </Box>
-          {s.materials.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              {editing
-                ? "No materials in this step (fine for steps like Inspection). Materials are picked from the Design Detail items."
-                : "No materials used in this step."}
-            </Typography>
-          ) : (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-              {s.materials.map((m, mi) => renderMaterial(s, m, mi, si))}
-            </Box>
-          )}
-        </Box>
-      </StepCard>
+      </>
     );
   };
+
+  const renderBom = (b: DraftBom, depth: number, perProduct: number) => {
+    const root = b.parentKey === null;
+    const isOpen = editing && open.has(b.key);
+    const nErr = showErrors ? nameError(b.name) : null;
+    const center = centerOptions(b).find((w) => w.id === b.work_center_id) ?? b.work_center;
+    const outside = !!center?.is_outside;
+    return (
+      <Fragment key={b.key}>
+        <TableRow sx={{ "&&&": { bgcolor: "background.default" } }}>
+          <TableCell sx={{ ...cellSx, pl: 1 + depth * INDENT }}>
+            {editing ? (
+              <TextField
+                size="small"
+                fullWidth
+                value={b.name}
+                onChange={(e) => updateBom(b.key, { name: e.target.value })}
+                placeholder="BOM name, e.g. Packing"
+                autoFocus={lastAdded.current === b.key}
+                inputProps={{
+                  maxLength: 150,
+                  "aria-label": root ? "Root BOM name" : "BOM name",
+                }}
+                error={!!nErr}
+                helperText={nErr}
+              />
+            ) : (
+              <Typography variant="body2" fontWeight={600}>
+                {b.name}
+              </Typography>
+            )}
+            {!isOpen &&
+              caption([
+                b.work_area && `Work area: ${b.work_area}`,
+                b.setup && `Setup ${b.setup} min`,
+                b.minutes && `Run ${b.minutes} min`,
+                b.workers && `${b.workers} worker${b.workers === "1" ? "" : "s"}`,
+                b.move && `Move / wait ${b.move} min`,
+                outside && b.outside_cost && `Outside cost ${b.outside_cost}`,
+                b.instructions.trim(),
+              ])}
+          </TableCell>
+          <TableCell sx={{ ...textSx, whiteSpace: "nowrap", fontWeight: 600 }}>{root ? "Root BOM" : "BOM"}</TableCell>
+          <TableCell sx={cellSx}>
+            {editing ? (
+              <TextField
+                select
+                size="small"
+                fullWidth
+                value={b.work_center_id ?? ""}
+                onChange={(e) => {
+                  const id = e.target.value === "" ? null : Number(e.target.value);
+                  const wc = centerOptions(b).find((w) => w.id === id) ?? null;
+                  updateBom(b.key, { work_center_id: id, work_center: wc, ...centerDefaults(b, wc) });
+                  // Show what was filled in; the run time is the product's own, so it is typed there.
+                  if (wc) setOpen((prev) => new Set(prev).add(b.key));
+                }}
+                SelectProps={{ displayEmpty: true }}
+                inputProps={{ "aria-label": `Work center of ${b.name}` }}
+              >
+                <MenuItem value="">
+                  <Typography component="span" variant="body2" color="text.secondary">
+                    {workCenters.length ? "Select" : "None yet"}
+                  </Typography>
+                </MenuItem>
+                {centerOptions(b).map((w) => (
+                  <MenuItem key={w.id} value={w.id}>
+                    {centerLabel(w)}
+                  </MenuItem>
+                ))}
+              </TextField>
+            ) : center ? (
+              centerLabel(center)
+            ) : (
+              "—"
+            )}
+          </TableCell>
+          <TableCell sx={root ? textSx : cellSx}>
+            {root
+              ? "—"
+              : editing
+                ? qtyField(b.quantity, `Quantity of ${b.name}`, (quantity) => updateBom(b.key, { quantity }))
+                : b.quantity}
+          </TableCell>
+          <TableCell sx={{ ...textSx, color: "text.disabled" }}>—</TableCell>
+          {showPrices && <TableCell colSpan={2} sx={cellSx} />}
+          {editing && (
+            <TableCell sx={actionsSx} align="right">
+              {action(
+                addTip || "Add all remaining Design Detail items",
+                <PlaylistAddIcon fontSize="small" />,
+                () => importFromDesignDetail(b, perProduct),
+                `Add all Design Detail items to ${b.name}`,
+                { disabled: !remaining.length },
+              )}
+              {action(
+                addTip || "Add item",
+                <AddIcon fontSize="small" />,
+                () => addMaterial(b),
+                `Add item to ${b.name}`,
+                { disabled: !remaining.length },
+              )}
+              {action(
+                "Add BOM under this",
+                <AccountTreeOutlinedIcon fontSize="small" />,
+                () => addBom(b.key),
+                `Add BOM under ${b.name}`,
+                { disabled: boms.length >= MAX_BOMS },
+              )}
+              {action(
+                "Times, workers and instructions",
+                <TuneIcon fontSize="small" />,
+                () => toggle(b.key),
+                `Details of ${b.name}`,
+                isOpen ? { color: "primary" } : {},
+              )}
+              {action("Remove BOM", <DeleteOutlineIcon fontSize="small" />, () => removeBom(b), `Remove ${b.name}`, {
+                color: "error",
+              })}
+            </TableCell>
+          )}
+        </TableRow>
+        {isOpen && detailsRow(depth, renderBomDetails(b, center))}
+        {b.materials.map((m) => renderMaterial(b, m, depth + 1, perProduct))}
+      </Fragment>
+    );
+  };
+
+  const itemCount = rows.reduce((n, r) => n + r.node.materials.length, 0);
+  const minutes = rows.reduce((n, r) => n + (Number(r.node.minutes) || 0), 0);
+
+  const table = (
+    <Paper variant="outlined" sx={{ overflow: "hidden" }}>
+      <Box
+        sx={{
+          px: 2,
+          py: 1.5,
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          flexWrap: "wrap",
+        }}
+      >
+        <AccountTreeOutlinedIcon color="primary" fontSize="small" />
+        <Typography variant="subtitle1" fontWeight={600}>
+          Structure
+        </Typography>
+        <Chip size="small" label={`${rows.length} BOM${rows.length === 1 ? "" : "s"}`} />
+        <Chip size="small" label={`${itemCount} item${itemCount === 1 ? "" : "s"}`} />
+        {minutes > 0 && <Chip size="small" label={`${fmtQty(minutes)} min per product`} />}
+        {editing && (
+          <Tooltip title={rows.length ? "A product has only one root BOM. Add the others under it." : ""}>
+            <Box component="span" sx={{ ml: "auto" }}>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<AddIcon />}
+                onClick={() => addBom(null)}
+                disabled={busy || rows.length > 0}
+              >
+                Add Root BOM
+              </Button>
+            </Box>
+          </Tooltip>
+        )}
+      </Box>
+      <TableContainer>
+        <Table
+          size="small"
+          sx={{
+            "& thead tr": { bgcolor: "action.hover" },
+            tableLayout: "fixed",
+            minWidth: (editing ? 690 : 560) + (showPrices ? 180 : 0),
+          }}
+        >
+          <TableHead>
+            <TableRow>
+              <TableCell sx={cellSx}>Name / Item</TableCell>
+              <TableCell sx={{ ...cellSx, width: 72 }}>Type</TableCell>
+              <TableCell sx={{ ...cellSx, width: 124 }}>Work Center</TableCell>
+              <TableCell sx={{ ...cellSx, width: 78 }}>
+                <Tooltip title="For one of the BOM above it">
+                  <span>Qty</span>
+                </Tooltip>
+              </TableCell>
+              <TableCell sx={{ ...cellSx, width: 48 }}>UOM</TableCell>
+              {showPrices && (
+                <>
+                  <TableCell sx={{ ...cellSx, width: 90 }} align="right">
+                    <Tooltip title="The item's preferred supplier's price">
+                      <span>Unit Price</span>
+                    </Tooltip>
+                  </TableCell>
+                  <TableCell sx={{ ...cellSx, width: 90 }} align="right">
+                    <Tooltip title="For one finished product, scrap included">
+                      <span>Cost</span>
+                    </Tooltip>
+                  </TableCell>
+                </>
+              )}
+              {editing && (
+                <TableCell sx={{ ...actionsSx, width: 134 }} align="right">
+                  Actions
+                </TableCell>
+              )}
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((r) => renderBom(r.node, r.depth, r.perProduct))}
+            {rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={columns} sx={{ color: "text.secondary", py: 3 }} align="center">
+                  Start with &quot;Add Root BOM&quot;.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </Paper>
+  );
 
   const view = isLoading ? (
     <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
@@ -862,33 +1244,21 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
             title="No BOM structure yet"
             text={
               canChange
-                ? 'Click "Edit" to list the steps this product goes through until it is packed (e.g. Cutting, Sewing, Packing) and the materials used in each.'
-                : "No steps have been added for this product."
+                ? 'Click "Edit" to build it from the root BOM (the packed product) down: the items each BOM uses and the BOMs under it.'
+                : "No BOMs have been added for this product."
             }
           />
         </Paper>
       ) : (
-        <>
-          <ProcessFlow
-            steps={rows.map((s) => ({
-              name: s.name.trim(),
-              minutes: s.minutes.trim() && Number.isFinite(Number(s.minutes)) ? Number(s.minutes) : null,
-              materialCount: s.materials.length,
-            }))}
-          />
-          {rows.map(renderStep)}
-          {editing && (
-            <Button
-              variant="outlined"
-              startIcon={<AddIcon />}
-              onClick={() => setSteps((prev) => [...prev, blankStep()])}
-              disabled={busy}
-              sx={{ alignSelf: "flex-start" }}
-            >
-              Add Step
-            </Button>
+        table
+      )}
+
+      {showPrices && (
+        <BomPreCosting
+          lines={rows.flatMap((r) =>
+            r.node.materials.filter((m) => m.material_id != null).map((m) => lineCost(m, r.perProduct)),
           )}
-        </>
+        />
       )}
 
       {(editing || structure?.notes) && (
@@ -911,10 +1281,7 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
       )}
 
       {structure && !editing && (
-        <AuditCaption
-          doc={structure}
-          history={productId ? { entityType: "product_bom_structure", entityId: productId } : undefined}
-        />
+        <DocActivityHistory doc={structure} entityType="product_bom_structure" productId={productId} />
       )}
 
       <RejectReasonDialog
@@ -923,10 +1290,20 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
         reason={rejectReason}
         onReasonChange={setRejectReason}
         onClose={() => setRejectOpen(false)}
-        onSubmit={() => runOnce(() => rejectMut.mutate())}
-        pending={rejectMut.isPending}
+        onSubmit={() => runOnce(() => decideMut.mutate({ id: productId as number, approve: false }))}
+        pending={decideMut.isPending}
+        note="A reason is required. It can then be edited and sent for approval again."
         placeholder="e.g., Washing step missing, wrong fabric quantity..."
       />
+      {structure && isApproved && (
+        <TPrintPreviewDialog
+          open={printOpen}
+          onClose={() => setPrintOpen(false)}
+          documentType="bom-structure"
+          documentId={structure.id}
+          title="Print Bill of Materials"
+        />
+      )}
       <TConfirmDialog {...confirmDialog.dialogProps} />
     </Box>
   );
@@ -935,8 +1312,12 @@ export function useProductBomStructure(productId: number | null, canEdit: boolea
     panel: view,
     decisionActions,
     statusChip: status ? STATUS_CHIP[status] : null,
+    /** Approved = this tab is complete (a product needs all of them to be made active). */
+    isConfirmed: isApproved,
     editing,
-    canEdit: canChange && !isLoading && !isError,
+    /** Typed changes that are not saved yet. */
+    isDirty: isDirty(),
+    canEdit: canChange && !isLoading && !isError && !(isFetching && !structure),
     isSaving: busy,
     startEdit,
     save,

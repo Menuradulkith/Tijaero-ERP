@@ -68,7 +68,7 @@ class TestProductLink:
         assert p["material_id"] == m.id and p["material_item_code"].startswith("MAT") and p["material_name"] == body["name"]
         assert (m.name, m.item_type, m.unit_of_measure, m.tracking_type) == (body["name"], "stock_item", "kg", "batch")
         assert (m.shelf_life_days, m.requires_qc, float(m.over_receipt_tolerance_pct), float(m.tax_rate)) == (90, True, 5, 8)
-        assert (float(m.cost_price), m.description, m.required_certificate, m.active) == (100, "Desc", "ISO 9001", True)
+        assert (float(m.cost_price), m.description, m.required_certificate, m.active) == (100, "Desc", "ISO 9001", False)
         assert m.category.name == cat["name"] and m.items_brand_id == brand["id"]
         assert m.product_family == "QA Family" and m.hs_code == p["hs_code"]
         assert (m.inventory_valuation_method, m.stock_issuing_method) == ("fifo", "fefo")

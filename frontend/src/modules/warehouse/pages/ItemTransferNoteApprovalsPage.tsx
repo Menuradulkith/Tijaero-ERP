@@ -23,13 +23,11 @@ import {
   DialogActions,
   IconButton,
   Tooltip,
-  InputAdornment,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
-import SearchIcon from "@mui/icons-material/Search";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
@@ -54,6 +52,8 @@ import {
   modernTableStyles,
   TConfirmDialog,
   useTConfirmDialog,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { transferNotesApi, errorAlreadyToasted } from "@/modules/warehouse/api";
@@ -569,47 +569,11 @@ export default function ItemTransferNoteApprovalsPage() {
               Back to ITN Approvals
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search transfer notes..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
-              />
-              <Box sx={{ width: 160, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={STATUS_FILTER_OPTIONS}
-                  value={filterStatus}
-                  onChange={setFilterStatus}
-                  label=""
-                  placeholder="All Statuses"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 160, flexShrink: 0 }}>
-                <TBranchFilter
-                  branches={branches}
-                  value={filterBranch}
-                  onChange={setFilterBranch}
-                  label=""
-                  placeholder="All Branches"
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterStatus || filterBranch) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+              <TSearchField label="Search transfer notes" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter label="Status" options={STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            </TSearchBar>
           )
         }
         onRefresh={() => refetch()}

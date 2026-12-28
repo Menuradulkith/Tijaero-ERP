@@ -24,7 +24,6 @@ import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import PercentIcon from "@mui/icons-material/Percent";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Alert,
   Autocomplete,
@@ -33,7 +32,6 @@ import {
   Checkbox,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   MenuItem,
   Radio,
   RadioGroup,
@@ -63,6 +61,8 @@ import {
   useConfirmDialog,
   useRecordParam,
   useTabParam,
+  TSearchBar,
+  TSearchField,
 } from "@/components/tijaero";
 import { chartOfAccountsApi, postingRulesApi, taxCodesApi, voucherTypesApi } from "@/modules/finance/api";
 import { WriteOffLimitsTab } from "./ReceivablesSetupTabs";
@@ -95,25 +95,6 @@ const accountLabel = (a?: AccountRef | ChartOfAccount | null) =>
   a ? `${a.account_code} · ${a.account_name}` : "—";
 
 // ─── Small layout helpers ────────────────────────────────────────────────────
-function SearchField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
-  return (
-    <TextField
-      size="small"
-      placeholder={placeholder}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      InputProps={{
-        startAdornment: (
-          <InputAdornment position="start">
-            <SearchIcon fontSize="small" color="action" />
-          </InputAdornment>
-        ),
-      }}
-      sx={{ width: 220, flexShrink: 0 }}
-    />
-  );
-}
-
 function BackButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <Button size="small" startIcon={<ArrowBackIcon fontSize="small" />} onClick={onClick} sx={{ textTransform: "none" }}>
@@ -121,10 +102,6 @@ function BackButton({ label, onClick }: { label: string; onClick: () => void }) 
     </Button>
   );
 }
-
-const FilterBar = ({ children }: { children: ReactNode }) => (
-  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>{children}</Box>
-);
 
 /** Full-height list area with an optional one-line explanation above the grid. */
 const ListArea = ({ hint, children }: { hint?: ReactNode; children: ReactNode }) => (
@@ -552,21 +529,17 @@ function PostingRulesTab({ canEdit, layout }: { canEdit: boolean; layout: SetupT
           rule ? (
             <BackButton label="Posting Rules" onClick={back} />
           ) : (
-            <FilterBar>
-              <SearchField value={search} onChange={setSearch} placeholder="Search business events..." />
-              <Box sx={{ width: 180, flexShrink: 0 }}>
-                <TSearchableSelect
-                  label=""
-                  value={group}
-                  onChange={(v) => setGroup(v as string | null)}
-                  options={groups.map((g) => ({ value: g, label: g }))}
-                  showAllOption
-                  allOptionLabel="All Groups"
-                  placeholder="Search group..."
-                  size="small"
-                />
-              </Box>
-            </FilterBar>
+            <TSearchBar canClear={!!search || !!group} onClear={() => { setSearch(""); setGroup(null); }}>
+              <TSearchField label="Search business events" value={search} onChange={setSearch} />
+              <TSearchableSelect
+                label="Group"
+                value={group}
+                onChange={(v) => setGroup(v as string | null)}
+                options={groups.map((g) => ({ value: g, label: g }))}
+                showAllOption
+                allOptionLabel="All Groups"
+              />
+            </TSearchBar>
           )
         }
         onRefresh={() => refetch()}
@@ -892,21 +865,17 @@ function TaxCodesTab({ canEdit, layout }: { canEdit: boolean; layout: SetupTabLa
         detailMode ? (
           <BackButton label="Tax Codes" onClick={back} />
         ) : (
-          <FilterBar>
-            <SearchField value={search} onChange={setSearch} placeholder="Search tax codes..." />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={status}
-                onChange={(v) => setStatus(v as string | null)}
-                options={ACTIVE_OPTIONS}
-                showAllOption
-                allOptionLabel="All Statuses"
-                placeholder="Search status..."
-                size="small"
-              />
-            </Box>
-          </FilterBar>
+          <TSearchBar canClear={!!search || !!status} onClear={() => { setSearch(""); setStatus(null); }}>
+            <TSearchField label="Search tax codes" value={search} onChange={setSearch} />
+            <TSearchableSelect
+              label="Status"
+              value={status}
+              onChange={(v) => setStatus(v as string | null)}
+              options={ACTIVE_OPTIONS}
+              showAllOption
+              allOptionLabel="All Statuses"
+            />
+          </TSearchBar>
         )
       }
       headerActions={
@@ -981,9 +950,9 @@ function VoucherTypesTab({ layout }: { layout: SetupTabLayout }) {
       title="Accounting Setup"
       {...layout}
       titleSlot={
-        <FilterBar>
-          <SearchField value={search} onChange={setSearch} placeholder="Search voucher types..." />
-        </FilterBar>
+        <TSearchBar canClear={!!search} onClear={() => setSearch("")}>
+          <TSearchField label="Search voucher types" value={search} onChange={setSearch} />
+        </TSearchBar>
       }
       onRefresh={() => refetch()}
       isLoading={isLoading}

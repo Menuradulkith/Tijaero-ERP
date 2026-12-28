@@ -7,19 +7,14 @@ import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Autocomplete,
-  Avatar,
   Box,
   Button,
   IconButton,
-  InputAdornment,
-  Paper,
   TextField,
   Tooltip,
-  Typography,
 } from "@mui/material";
 import {
   NoteAlt as CreditNoteIcon,
-  Search as SearchIcon,
   ArrowBack as ArrowBackIcon,
   OpenInNew as OpenInNewIcon,
 } from "@mui/icons-material";
@@ -32,7 +27,6 @@ import {
   DetailPanelHeader,
   FormSection,
   EmptyState,
-  SelectableListItem,
   TPrintButton,
   TPrintPreviewDialog,
   useMasterDetailState,
@@ -42,6 +36,9 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TRemarkField,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 
@@ -379,37 +376,24 @@ export default function CreditNotesPage() {
             Back to Credit Notes
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search credit notes..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
-            />
-            <Box sx={{ width: 190, flexShrink: 0 }}>
-              <Autocomplete
-                size="small"
-                options={customers}
-                getOptionLabel={(option: Customer) => option.customer_name || `Customer #${option.id}`}
-                value={customers.find((c: Customer) => c.id === filterCustomerId) || null}
-                onChange={(_, newValue) => setFilterCustomerId(newValue?.id || null)}
-                renderInput={(params) => <TextField {...params} placeholder="All Customers" />}
-              />
-            </Box>
-            {(searchQuery || filterCustomerId) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterCustomerId)} onClear={handleClearFilters}>
+            <TSearchField label="Search credit notes" value={searchQuery} onChange={setSearchQuery} />
+            <TFilterDraft
+              value={customers.find((c: Customer) => c.id === filterCustomerId) || null}
+              onChange={(newValue) => setFilterCustomerId(newValue?.id || null)}
+            >
+              {(draft, setDraft) => (
+                <Autocomplete
+                  size="small"
+                  options={customers}
+                  getOptionLabel={(option: Customer) => option.customer_name || `Customer #${option.id}`}
+                  value={draft}
+                  onChange={(_, v) => setDraft(v)}
+                  renderInput={(params) => <TextField {...params} label="Customer" />}
+                />
+              )}
+            </TFilterDraft>
+          </TSearchBar>
           )
         }
         onRefresh={refetch}

@@ -8,7 +8,6 @@
 
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import MoneyOffIcon from "@mui/icons-material/MoneyOff";
-import SearchIcon from "@mui/icons-material/Search";
 import { Alert, Box, Button, InputAdornment, TextField } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -24,6 +23,8 @@ import {
   TDataGrid,
   type TDataGridColumn,
   useRecordParam,
+  TSearchBar,
+  TSearchField,
 } from "@/components/tijaero";
 import { writeOffsApi, type WriteOffLimit } from "@/modules/finance/api/receivables";
 import { submitOnce } from "@/modules/finance/submitOnce";
@@ -168,20 +169,9 @@ export function WriteOffLimitsTab({ canEdit, layout }: { canEdit: boolean; layou
             Back to Write-off Limits
           </Button>
         ) : (
-          <TextField
-            size="small"
-            placeholder="Search user groups..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" color="action" />
-                </InputAdornment>
-              ),
-            }}
-            sx={{ width: 220, flexShrink: 0 }}
-          />
+          <TSearchBar canClear={!!search} onClear={() => setSearch("")}>
+            <TSearchField label="Search user groups" value={search} onChange={setSearch} />
+          </TSearchBar>
         )
       }
       onRefresh={() => refetch()}

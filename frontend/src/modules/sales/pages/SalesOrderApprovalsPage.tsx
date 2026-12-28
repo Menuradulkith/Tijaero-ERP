@@ -8,7 +8,6 @@ import CancelIcon from "@mui/icons-material/Cancel";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Box,
   Button,
@@ -19,7 +18,6 @@ import {
   Divider,
   Grid,
   IconButton,
-  InputAdornment,
   Paper,
   Table,
   TableBody,
@@ -54,6 +52,8 @@ import {
     showErrorToast,
     useCrudMutation,
     useTConfirmDialog,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 
@@ -1055,33 +1055,11 @@ export default function SalesOrderApprovalsPage() {
                 title="Sales Order Approvals"
                 icon={<FactCheckIcon color="primary" />}
                 titleSlot={
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-                        <TextField
-                            size="small"
-                            placeholder="Search orders..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            InputProps={{
-                                startAdornment: (
-                                    <InputAdornment position="start">
-                                        <SearchIcon fontSize="small" color="action" />
-                                    </InputAdornment>
-                                ),
-                            }}
-                            sx={{ width: 190, flexShrink: 0 }}
-                        />
-                        <Box sx={{ width: 150, flexShrink: 0 }}>
-                            <TStatusFilter options={SO_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All Status" size="small" />
-                        </Box>
-                        <Box sx={{ width: 160, flexShrink: 0 }}>
-                            <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-                        </Box>
-                        {(searchQuery || filterStatus || filterBranch) && (
-                            <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                              Clear
-                            </Button>
-                        )}
-                    </Box>
+                    <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+                      <TSearchField label="Search orders" value={searchQuery} onChange={setSearchQuery} />
+                      <TStatusFilter label="Status" options={SO_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+                      <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+                    </TSearchBar>
                 }
                 onRefresh={() => refetch()}
                 isLoading={isLoading}

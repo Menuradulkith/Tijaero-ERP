@@ -20,6 +20,7 @@ import { IconButton, InputAdornment, TextField, TextFieldProps } from "@mui/mate
 import CalendarMonthOutlinedIcon from "@mui/icons-material/CalendarMonthOutlined";
 import { format, parseISO } from "date-fns";
 import { displayDate } from "../../../utils/formatters";
+import { useFilterDraft, useInSearchBar } from "./filterDraft";
 
 export interface TDatePickerProps extends Omit<TextFieldProps, "type" | "value" | "onChange" | "error" | "variant"> {
   /** Date value (ISO string or Date object) */
@@ -78,8 +79,8 @@ const hiddenInputStyle: React.CSSProperties = {
 };
 
 export const TDatePicker: React.FC<TDatePickerProps> = ({
-  value,
-  onChange,
+  value: appliedValue,
+  onChange: applyValue,
   includeTime = false,
   min,
   max,
@@ -95,6 +96,8 @@ export const TDatePicker: React.FC<TDatePickerProps> = ({
   placeholder,
   ...rest
 }) => {
+  const inSearchBar = useInSearchBar();
+  const [value, onChange] = useFilterDraft<string | Date | null>(appliedValue, (v) => applyValue(v as string | null));
   const hiddenRef = useRef<HTMLInputElement>(null);
   const showError = typeof error === "string" ? error : undefined;
   const isDisabled = !!(disabled || viewMode);
@@ -126,6 +129,8 @@ export const TDatePicker: React.FC<TDatePickerProps> = ({
   }
 
   const isoValue = formatForInput(value, false);
+  // In a search bar an empty date shows its name inside the box, like the other filters.
+  const labelUp = !inSearchBar || !!isoValue;
 
   const openPicker = () => {
     const input = hiddenRef.current;
@@ -168,7 +173,7 @@ export const TDatePicker: React.FC<TDatePickerProps> = ({
       variant="outlined"
       size={size}
       required={required}
-      placeholder={placeholder ?? "Select date"}
+      placeholder={placeholder ?? (inSearchBar ? undefined : "Select date")}
       value={displayDate(isoValue)}
       // Controlled display only: edits are swallowed, the hidden input owns the value.
       onChange={() => {}}
@@ -176,7 +181,7 @@ export const TDatePicker: React.FC<TDatePickerProps> = ({
       helperText={showError || helperText}
       disabled={isDisabled}
       InputProps={{
-        notched: true,
+        notched: labelUp,
         ...InputProps,
         endAdornment: (
           <>
@@ -225,7 +230,7 @@ export const TDatePicker: React.FC<TDatePickerProps> = ({
         },
         onPaste: (event: React.ClipboardEvent<HTMLInputElement>) => event.preventDefault(),
       }}
-      InputLabelProps={{ shrink: true }}
+      InputLabelProps={{ shrink: labelUp }}
       sx={[
         { "& .MuiInputBase-input": { cursor: isDisabled ? "default" : "pointer", caretColor: "transparent" } },
         viewSx,

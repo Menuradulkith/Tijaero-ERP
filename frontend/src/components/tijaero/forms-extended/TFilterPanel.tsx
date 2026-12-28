@@ -31,6 +31,7 @@
 
 import React, { ReactNode } from "react";
 import { Box, TextField, Autocomplete } from "@mui/material";
+import { useFilterDraft, useInSearchBar } from "../base/filterDraft";
 
 // =============================================================================
 // TFilterPanel - Container for filter controls
@@ -121,13 +122,14 @@ export interface TBranchFilterProps {
  */
 export const TBranchFilter: React.FC<TBranchFilterProps> = ({
   branches,
-  value,
-  onChange,
+  value: appliedValue,
+  onChange: applyValue,
   label = "Branch",
   placeholder = "All Branches",
   size = "small",
   fullWidth = true,
 }) => {
+  const [value, onChange] = useFilterDraft(appliedValue, applyValue);
   return (
     <Autocomplete
       size={size}
@@ -175,13 +177,14 @@ export interface TSupplierFilterProps {
  */
 export const TSupplierFilter: React.FC<TSupplierFilterProps> = ({
   suppliers,
-  value,
-  onChange,
+  value: appliedValue,
+  onChange: applyValue,
   label = "Supplier",
   placeholder = "All Suppliers",
   size = "small",
   fullWidth = true,
 }) => {
+  const [value, onChange] = useFilterDraft(appliedValue, applyValue);
   return (
     <Autocomplete
       size={size}
@@ -229,14 +232,20 @@ export interface TStatusFilterProps {
  */
 export const TStatusFilter: React.FC<TStatusFilterProps> = ({
   options,
-  value,
-  onChange,
+  value: appliedValue,
+  onChange: applyValue,
   label = "Status",
   placeholder = "All Statuses",
   size = "small",
   fullWidth = true,
 }) => {
-  const currentOption = options.find((o) => o.value === value) || options.find((o) => o.value === null);
+  const [value, onChange] = useFilterDraft(appliedValue, applyValue);
+  const inSearchBar = useInSearchBar();
+  // In a search bar "All" is shown as an empty field
+  const currentOption =
+    inSearchBar && !value
+      ? null
+      : options.find((o) => o.value === value) || options.find((o) => o.value === null);
 
   return (
     <Autocomplete

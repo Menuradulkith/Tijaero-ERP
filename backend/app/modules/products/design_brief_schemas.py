@@ -88,3 +88,6 @@ class DesignBriefItemOption(TijaeroBaseSchema):
     colour: Optional[str] = None
     unit_dimensions: Optional[str] = None
     design_required: bool = False
+    # The preferred supplier's current price; only filled for users who may see cost prices.
+    unit_price: Optional[float] = None
+    price_supplier_name: Optional[str] = None

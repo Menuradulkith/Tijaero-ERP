@@ -10,6 +10,7 @@ import {
     MasterDetailLayout,
     PRODUCT_UOM,
     showErrorToast,
+    showSuccessToast,
     TabConfig,
     TAutocomplete,
     TConfirmDialog,
@@ -23,6 +24,8 @@ import {
   useCrudMutation,
     useMasterDetailState,
     TActivityHistoryPanel,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { formatDateTimeReadable } from "@/utils/formatters";
 import { useCurrencyStore } from "@/state/currencyStore";
@@ -36,7 +39,6 @@ import {
     AccountTreeOutlined as BomStructureIcon,
     History as HistoryIcon,
     Inventory as InventoryIcon,
-    Search as SearchIcon,
     OpenInNew as OpenInNewIcon,
 } from "@mui/icons-material";
 import {
@@ -47,7 +49,6 @@ import {
   Button,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   MenuItem,
   Switch,
   TextField,
@@ -62,11 +63,13 @@ import { fetchAllPages } from "@/utils/fetchAllPages";
 import axios from "axios";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useFormGuardStore } from "@/state/formGuardStore";
 import { brandsApi, categoriesApi, productImageUrl, productsApi } from "../api";
 import ProductImageUploader from "../components/ProductImageUploader";
 import { useProductDesignBrief } from "../components/ProductDesignBrief";
 import { useProductDesignDetail } from "../components/ProductDesignDetail";
 import { useProductBomStructure } from "../components/ProductBomStructure";
+import { savingInert } from "../components/savingInert";
 import QuickCreateLookupDialog, { type LookupKind } from "../components/QuickCreateLookupDialog";
 import { hsCodesApi, productTypesApi } from "../api";
 import {
@@ -128,7 +131,8 @@ const emptyProductForm: ProductCreate = {
   requires_qc: false,
   description: "",
   website_active: false,
-  active: true,
+  // A new product starts inactive; confirming its last design tab makes it active.
+  active: false,
   // Prices are not on the form; the API requires a cost price on create.
   cost_price: 0,
   category_id: 0,
@@ -475,9 +479,32 @@ export default function ProductsPage({
   const designProductId = productState.selectedItem && !productState.isCreating ? productState.selectedItem.id : null;
   // Design Brief / Design Detail / BOM Structure tabs: their own edit state, driven from the same toolbar
   // as General.
-  const designBrief = useProductDesignBrief(designProductId, canUpdate);
-  const designDetail = useProductDesignDetail(designProductId, canUpdate);
-  const bomStructure = useProductBomStructure(designProductId, canUpdate);
+  // Confirming the last tab makes the product active on the server: show that here too.
+  const handleTabConfirmed = async (productId: number) => {
+    const before = productState.selectedItem;
+    if (before?.id === productId && before.active) return;
+    const fresh = await productsApi.getById(productId).catch(() => null);
+    if (!fresh?.active) return;
+    queryClient.invalidateQueries({ queryKey: ["products"] });
+    queryClient.invalidateQueries({ queryKey: ["referenceData"] });
+    showSuccessToast("All tabs are complete: the product is now active");
+    if (selectedProductIdRef.current !== fresh.id) return;
+    if (productState.isEditing) {
+      // Unsaved General edits stay; only the status follows the server.
+      productState.setSelectedItem(fresh);
+      productState.setFormData((prev) => ({ ...prev, active: true }));
+    } else {
+      selectProductInternal(fresh);
+    }
+  };
+  const designBrief = useProductDesignBrief(designProductId, canUpdate, handleTabConfirmed);
+  const designDetail = useProductDesignDetail(designProductId, canUpdate, handleTabConfirmed);
+  const bomStructure = useProductBomStructure(
+    designProductId,
+    canUpdate,
+    handleTabConfirmed,
+    productState.selectedItem?.name,
+  );
   const designDoc = productState.isCreating
     ? null
     : activeProductSection === "designBrief"
@@ -487,6 +514,14 @@ export default function ProductsPage({
         : activeProductSection === "bomStructure"
           ? bomStructure
           : null;
+
+  // A product can only be made active once all its document tabs are confirmed (enforced by the API).
+  const tabsToConfirm = [
+    !designBrief.isConfirmed && "Design Brief",
+    !designDetail.isConfirmed && "Design Detail",
+    !bomStructure.isConfirmed && "BOM Structure (approval)",
+  ].filter(Boolean);
+  const canActivate = !!productState.selectedItem?.active || (designProductId != null && tabsToConfirm.length === 0);
 
   // A document tab that was never saved opens ready to fill in, without clicking Edit.
   // Once per visit to the tab (Cancel stays cancelled); a saved document opens in view mode.
@@ -783,6 +818,34 @@ export default function ProductsPage({
   const selectedBrandIdRef = useRef<number | null>(null);
   selectedBrandIdRef.current = brandState.selectedItem?.id ?? null;
 
+  // A new record is opened when its create finishes, but only on the form it was typed in: the user
+  // may have left that form (Back, the menu) or started another one while the request was in flight.
+  // Opening it anyway put the new record's id under another record's values, and the next Save
+  // wrote those values into it.
+  const formSeq = useRef(0);
+  const creatingRef = useRef({ product: false, category: false, brand: false });
+  creatingRef.current = {
+    product: productState.isCreating,
+    category: categoryState.isCreating,
+    brand: brandState.isCreating,
+  };
+  const openForm = (kind: "product" | "category" | "brand") => {
+    const seq = formSeq.current;
+    return () => formSeq.current === seq && creatingRef.current[kind];
+  };
+
+  // Someone else saved the record first: the typed values stay until the user chooses.
+  const askLoadLatest = (noun: string) =>
+    confirmDialog.confirm({
+      title: `${noun} changed by someone else`,
+      message:
+        `Another user saved this ${noun.toLowerCase()} while you were editing, so your changes were not saved. ` +
+        "Load their version now? (Choose Keep Editing to note your changes first.)",
+      confirmText: "Load latest",
+      cancelText: "Keep Editing",
+      confirmColor: "warning",
+    });
+
   // Mutations
   const createProductMutation = useCrudMutation({
     mutationFn: (data: ProductCreate) => productsApi.create(data),
@@ -791,31 +854,6 @@ export default function ProductsPage({
     invalidateQueryKeys: [["products"], ["referenceData"], ["materials"]],
     successMessage: "Product created successfully",
     errorMessage: "Failed to create product",
-    onSuccess: (newProduct) => {
-      productState.setIsCreating(false);
-      productState.setIsEditing(false);
-      setJustCreatedId(newProduct.id);
-      productState.setSelectedItem(newProduct);
-
-      if (draftImageFile) {
-        const fileToUpload = draftImageFile;
-        setDraftImageFile(null);
-        productsApi
-          .uploadImage(newProduct.id, fileToUpload)
-          .then((updated) =>
-            // Guard against the user having since selected a different
-            // product while this upload was in flight — don't clobber
-            // their current selection with this now-stale response.
-            productState.setSelectedItem((current) =>
-              current?.id === updated.id ? updated : current,
-            ),
-          )
-          .catch(() =>
-            showErrorToast("Product created, but the image failed to upload"),
-          );
-      }
-
-    },
   });
 
   const updateProductMutation = useCrudMutation({
@@ -847,17 +885,7 @@ export default function ProductsPage({
         if (!isStaleConflict(variables.data.expected_version, fresh.version)) return;
         queryClient.invalidateQueries({ queryKey: ["products"] });
         if (selectedProductIdRef.current === fresh.id) {
-          // Don't silently throw the user's edits away: let them choose to keep
-          // editing (and copy their values) or load the other user's version.
-          const reload = await confirmDialog.confirm({
-            title: "Product changed by someone else",
-            message:
-              "Another user saved this product while you were editing, so your changes were not saved. " +
-              "Load their version now? (Choose Keep Editing to note your changes first.)",
-            confirmText: "Load latest",
-            cancelText: "Keep Editing",
-            confirmColor: "warning",
-          });
+          const reload = await askLoadLatest("Product");
           if (reload && selectedProductIdRef.current === fresh.id) {
             selectProductInternal(fresh);
             setProductTouched({});
@@ -877,11 +905,6 @@ export default function ProductsPage({
     invalidateQueryKeys: [["categories"], ["referenceData"]],
     successMessage: "Category created successfully",
     errorMessage: "Failed to create category",
-    onSuccess: (newCategory) => {
-      categoryState.setIsCreating(false);
-      categoryState.setIsEditing(false);
-      categoryState.setSelectedItem(newCategory);
-    },
   });
 
   const updateCategoryMutation = useCrudMutation({
@@ -911,8 +934,15 @@ export default function ProductsPage({
         if (!isStaleConflict(variables.data.expected_version, fresh.version)) return;
         queryClient.invalidateQueries({ queryKey: ["categories"] });
         if (selectedCategoryIdRef.current === fresh.id) {
-          selectCategoryInternal(fresh);
-          setCategoryTouched({});
+          const reload = await askLoadLatest("Category");
+          if (selectedCategoryIdRef.current !== fresh.id) return;
+          if (reload) {
+            selectCategoryInternal(fresh);
+            setCategoryTouched({});
+          } else {
+            // Keep the user's values; a new Save is now based on the latest version.
+            categoryState.setSelectedItem(fresh);
+          }
         }
       } catch {
         // The 409's toast already told the user; nothing more to do.
@@ -925,11 +955,6 @@ export default function ProductsPage({
     invalidateQueryKeys: [["brands"], ["referenceData"]],
     successMessage: "Brand created successfully",
     errorMessage: "Failed to create brand",
-    onSuccess: (newBrand) => {
-      brandState.setIsCreating(false);
-      brandState.setIsEditing(false);
-      brandState.setSelectedItem(newBrand);
-    },
   });
 
   const updateBrandMutation = useCrudMutation({
@@ -959,8 +984,15 @@ export default function ProductsPage({
         if (!isStaleConflict(variables.data.expected_version, fresh.version)) return;
         queryClient.invalidateQueries({ queryKey: ["brands"] });
         if (selectedBrandIdRef.current === fresh.id) {
-          selectBrandInternal(fresh);
-          setBrandTouched({});
+          const reload = await askLoadLatest("Brand");
+          if (selectedBrandIdRef.current !== fresh.id) return;
+          if (reload) {
+            selectBrandInternal(fresh);
+            setBrandTouched({});
+          } else {
+            // Keep the user's values; a new Save is now based on the latest version.
+            brandState.setSelectedItem(fresh);
+          }
         }
       } catch {
         // The 409's toast already told the user; nothing more to do.
@@ -1017,6 +1049,7 @@ export default function ProductsPage({
       productsApi
         .getById(focusId)
         .then((target) => {
+          if (creatingRef.current.product) return; // the user has started a new product meanwhile
           focusSection.current = String(section);
           setActiveProductSection(section as typeof activeProductSection);
           selectProductInternal(target);
@@ -1034,6 +1067,7 @@ export default function ProductsPage({
   const handleNewProduct = () => {
     // Category/Brand start unselected — the user must explicitly choose,
     // not have the first active one picked for them.
+    formSeq.current += 1;
     productState.setSelectedItem(null);
     productState.setFormData(emptyProductForm);
     setProductTouched({});
@@ -1044,9 +1078,13 @@ export default function ProductsPage({
 
   const handleDuplicateProduct = () => {
     if (productState.selectedItem) {
+      formSeq.current += 1;
       productState.setFormData({
         ...productState.formData,
         name: `${productState.selectedItem.name} (Copy)`,
+        // The copy has no design documents yet, so it starts inactive like any new product.
+        active: false,
+        website_active: false,
       });
       setDraftImageFile(null);
       productState.setIsCreating(true);
@@ -1114,9 +1152,27 @@ export default function ProductsPage({
     // material_id is never sent: a new product is not linked to an Item Catalog
     // item, and an update keeps the existing link.
     if (productState.isCreating) {
-      await createProductMutation
-        .mutateAsync(dataToSave)
-        .catch(() => undefined);
+      const stillOpen = openForm("product");
+      const imageFile = draftImageFile;
+      const created = await createProductMutation.mutateAsync(dataToSave).catch(() => undefined);
+      if (!created) return;
+      if (stillOpen()) {
+        productState.setIsCreating(false);
+        productState.setIsEditing(false);
+        setJustCreatedId(created.id);
+        productState.setSelectedItem(created);
+        setDraftImageFile(null);
+      }
+      if (imageFile) {
+        productsApi
+          .uploadImage(created.id, imageFile)
+          .then((updated) => {
+            queryClient.invalidateQueries({ queryKey: ["products"] });
+            // The user may have opened another product during the upload.
+            productState.setSelectedItem((current) => (current?.id === updated.id ? updated : current));
+          })
+          .catch(() => showErrorToast("Product created, but the image failed to upload"));
+      }
     } else if (productState.selectedItem) {
       // image_url is owned by the image upload/remove endpoints — it
       // doesn't belong in a form-save update.
@@ -1162,13 +1218,43 @@ export default function ProductsPage({
 
   // Returns to the browse table from the detail view (the "Back to
   // Products" link in the mini left panel).
-  const handleBackToProducts = useCallback(() => {
+  const docsDirty = designBrief.isDirty || designDetail.isDirty || bomStructure.isDirty;
+  const isFormDirty = (
+    state: { isCreating: boolean; isEditing: boolean; hasChanges: boolean; formData: unknown },
+    emptyForm: unknown,
+  ) =>
+    state.isCreating
+      ? JSON.stringify(state.formData) !== JSON.stringify(emptyForm)
+      : state.isEditing && state.hasChanges;
+  const confirmLeave = async (dirty: boolean) =>
+    !dirty ||
+    (await confirmDialog.confirm({
+      title: "Discard Changes",
+      message: "You have unsaved changes. Discard them?",
+      confirmText: "Discard",
+      cancelText: "Keep Editing",
+      confirmColor: "warning",
+    }));
+
+  // The menu asks before leaving a page with unsaved changes; the design tabs keep their own edit
+  // state, so they are added to what the General form reports.
+  const setGuardDirty = useFormGuardStore((s) => s.setDirty);
+  const generalDirty = productState.isCreating || (productState.isEditing && productState.hasChanges);
+  useEffect(() => {
+    if (activeTab !== 0) return;
+    setGuardDirty(docsDirty || generalDirty);
+    return () => setGuardDirty(false);
+  }, [activeTab, docsDirty, generalDirty, setGuardDirty]);
+
+  const handleBackToProducts = async () => {
+    const dirty = isFormDirty(productState, emptyProductForm) || !!(productState.isCreating && draftImageFile);
+    if (!(await confirmLeave(dirty || docsDirty))) return;
     productState.setSelectedItem(null);
-    if (productState.isCreating) {
-      productState.setIsCreating(false);
-      productState.setIsEditing(false);
-    }
-  }, [productState]);
+    productState.setIsCreating(false);
+    productState.setIsEditing(false);
+    setProductTouched({});
+    setDraftImageFile(null);
+  };
 
 
 
@@ -1186,6 +1272,7 @@ export default function ProductsPage({
   };
 
   const handleNewCategory = () => {
+    formSeq.current += 1;
     categoryState.setSelectedItem(null);
     categoryState.setFormData(emptyCategoryForm);
     setCategoryTouched({});
@@ -1206,7 +1293,13 @@ export default function ProductsPage({
       name: (categoryState.formData.name ?? "").trim(),
     };
     if (categoryState.isCreating) {
-      await createCategoryMutation.mutateAsync(categoryPayload).catch(() => undefined);
+      const stillOpen = openForm("category");
+      const created = await createCategoryMutation.mutateAsync(categoryPayload).catch(() => undefined);
+      if (created && stillOpen()) {
+        categoryState.setIsCreating(false);
+        categoryState.setIsEditing(false);
+        categoryState.setSelectedItem(created);
+      }
     } else if (categoryState.selectedItem) {
       await updateCategoryMutation
         .mutateAsync({
@@ -1238,13 +1331,13 @@ export default function ProductsPage({
   };
 
   // Returns to the browse table from the detail view.
-  const handleBackToCategories = useCallback(() => {
+  const handleBackToCategories = async () => {
+    if (!(await confirmLeave(isFormDirty(categoryState, emptyCategoryForm)))) return;
     categoryState.setSelectedItem(null);
-    if (categoryState.isCreating) {
-      categoryState.setIsCreating(false);
-      categoryState.setIsEditing(false);
-    }
-  }, [categoryState]);
+    categoryState.setIsCreating(false);
+    categoryState.setIsEditing(false);
+    setCategoryTouched({});
+  };
 
   // Brand handlers
   const selectBrandInternal = (brand: Brand) => {
@@ -1268,6 +1361,7 @@ export default function ProductsPage({
   }, [productState.selectedItem?.id, productState.isCreating]);
 
   const handleNewBrand = () => {
+    formSeq.current += 1;
     brandState.setSelectedItem(null);
     brandState.setFormData(emptyBrandForm);
     setBrandTouched({});
@@ -1288,7 +1382,13 @@ export default function ProductsPage({
       brand_name: (brandState.formData.brand_name ?? "").trim(),
     };
     if (brandState.isCreating) {
-      await createBrandMutation.mutateAsync(brandPayload).catch(() => undefined);
+      const stillOpen = openForm("brand");
+      const created = await createBrandMutation.mutateAsync(brandPayload).catch(() => undefined);
+      if (created && stillOpen()) {
+        brandState.setIsCreating(false);
+        brandState.setIsEditing(false);
+        brandState.setSelectedItem(created);
+      }
     } else if (brandState.selectedItem) {
       await updateBrandMutation
         .mutateAsync({
@@ -1320,13 +1420,13 @@ export default function ProductsPage({
   };
 
   // Returns to the browse table from the detail view.
-  const handleBackToBrands = useCallback(() => {
+  const handleBackToBrands = async () => {
+    if (!(await confirmLeave(isFormDirty(brandState, emptyBrandForm)))) return;
     brandState.setSelectedItem(null);
-    if (brandState.isCreating) {
-      brandState.setIsCreating(false);
-      brandState.setIsEditing(false);
-    }
-  }, [brandState]);
+    brandState.setIsCreating(false);
+    brandState.setIsEditing(false);
+    setBrandTouched({});
+  };
 
   const handleRefresh = async () => {
     // MasterDetailLayout awaits this to drive its refresh spinner — without
@@ -1336,6 +1436,9 @@ export default function ProductsPage({
       queryClient.invalidateQueries({ queryKey: ["products"] }),
       queryClient.invalidateQueries({ queryKey: ["categories"] }),
       queryClient.invalidateQueries({ queryKey: ["brands"] }),
+      queryClient.invalidateQueries({ queryKey: ["product-design-brief"] }),
+      queryClient.invalidateQueries({ queryKey: ["product-design-detail"] }),
+      queryClient.invalidateQueries({ queryKey: ["product-bom-structure"] }),
     ]);
   };
 
@@ -1365,6 +1468,11 @@ export default function ProductsPage({
   const prevProductTab = PRODUCT_DETAIL_TABS[PRODUCT_DETAIL_TABS.findIndex((t) => t.id === activeProductSection) - 1];
   const currentProductSectionValid =
     activeProductSection !== "general" || !isProductGeneralIncomplete;
+
+  const productFormSaving = createProductMutation.isPending || updateProductMutation.isPending;
+  const productSaving = productFormSaving || designBrief.isSaving || designDetail.isSaving || bomStructure.isSaving;
+  const categorySaving = createCategoryMutation.isPending || updateCategoryMutation.isPending;
+  const brandSaving = createBrandMutation.isPending || updateBrandMutation.isPending;
 
   const isProductDetailMode = !!productState.selectedItem || productState.isCreating;
   const isCategoryDetailMode = !!categoryState.selectedItem || categoryState.isCreating;
@@ -1496,18 +1604,14 @@ export default function ProductsPage({
           onEdit={
             designDoc
               ? designDoc.startEdit
-              : () => productState.setIsEditing(true)
+              : productState.handleStartEdit
           }
-          isSaving={
-            designDoc
-              ? designDoc.isSaving
-              : createProductMutation.isPending || updateProductMutation.isPending
-          }
+          isSaving={designDoc ? designDoc.isSaving : productFormSaving}
           saveDisabled={designDoc ? false : isProductGeneralIncomplete}
           onInvalidSave={() => setProductTouched((t) => ({ ...t, name: true, category_id: true, items_brand_id: true, product_type_id: true, hs_code_id: true, product_family: true }))}
         />
 
-        <Box sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
+        <Box {...savingInert(productSaving)} sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
           {!productState.selectedItem && !productState.isCreating ? (
             <EmptyState message="Select a product from the list or create a new one" />
           ) : (
@@ -1857,14 +1961,19 @@ export default function ProductsPage({
                                     : false,
                                 });
                               }}
-                              disabled={
-                                !productState.isEditing && !productState.isCreating
-                              }
+                              disabled={!productState.isEditing || productState.isCreating || !canActivate}
                             />
                           }
                           label="Active"
                         />
                       </Box>
+                      {!productState.formData.active && (productState.isCreating || !canActivate) && (
+                        <Typography variant="caption" color="text.secondary">
+                          {productState.isCreating
+                            ? "A new product starts inactive. It becomes active automatically once its Design Brief and Design Detail are confirmed and its BOM Structure is approved."
+                            : `This product becomes active automatically once these are complete: ${tabsToConfirm.join(", ")}.`}
+                        </Typography>
+                      )}
                       {!productState.formData.active &&
                         (productState.isEditing || productState.isCreating) && (
                           <Typography variant="caption" color="warning.main">
@@ -2017,17 +2126,15 @@ export default function ProductsPage({
           isCreating={categoryState.isCreating}
           hasSelection={!!categoryState.selectedItem}
           onAdd={handleNewCategory}
-          onEdit={() => categoryState.setIsEditing(true)}
+          onEdit={categoryState.handleStartEdit}
           onSave={handleSaveCategory}
           onCancel={handleCancelCategory}
-          isSaving={
-            createCategoryMutation.isPending || updateCategoryMutation.isPending
-          }
+          isSaving={categorySaving}
           saveDisabled={!(categoryState.formData.name ?? "").trim()}
           onInvalidSave={() => setCategoryTouched({ name: true })}
         />
 
-        <Box sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
+        <Box {...savingInert(categorySaving)} sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
           {!categoryState.selectedItem && !categoryState.isCreating ? (
             <EmptyState message="Select a category from the list or create a new one" />
           ) : (
@@ -2265,17 +2372,15 @@ export default function ProductsPage({
           isCreating={brandState.isCreating}
           hasSelection={!!brandState.selectedItem}
           onAdd={handleNewBrand}
-          onEdit={() => brandState.setIsEditing(true)}
+          onEdit={brandState.handleStartEdit}
           onSave={handleSaveBrand}
           onCancel={handleCancelBrand}
-          isSaving={
-            createBrandMutation.isPending || updateBrandMutation.isPending
-          }
+          isSaving={brandSaving}
           saveDisabled={!(brandState.formData.brand_name ?? "").trim()}
           onInvalidSave={() => setBrandTouched({ brand_name: true })}
         />
 
-        <Box sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
+        <Box {...savingInert(brandSaving)} sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
           {!brandState.selectedItem && !brandState.isCreating ? (
             <EmptyState message="Select a brand from the list or create a new one" />
           ) : (
@@ -2429,64 +2534,35 @@ export default function ProductsPage({
                 size="small"
                 startIcon={<ArrowBackIcon fontSize="small" />}
                 onClick={handleBackToProducts}
+                disabled={productSaving}
                 sx={{ textTransform: "none" }}
               >
                 Back to Products
               </Button>
             ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search product..."
-                value={productState.searchQuery}
-                onChange={(e) => productState.setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 160, flexShrink: 0 }}
+            <TSearchBar canClear={!!(productState.searchQuery || productActiveFilter || productCategoryFilter || productBrandFilter)} onClear={handleClearProductFilters}>
+              <TSearchField label="Search product" value={productState.searchQuery} onChange={(v) => productState.setSearchQuery(v)} />
+              <TStatusFilter
+                label="Status"
+                options={PRODUCT_ACTIVE_FILTER_OPTIONS}
+                value={productActiveFilter}
+                onChange={setProductActiveFilter}
               />
-              <Box sx={{ width: 110, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={PRODUCT_ACTIVE_FILTER_OPTIONS}
-                  value={productActiveFilter}
-                  onChange={setProductActiveFilter}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 130, flexShrink: 0 }}>
-                <TAutocomplete<Category>
-                  label=""
-                  placeholder="All Categories"
-                  options={categories || []}
-                  value={productCategoryFilter}
-                  onChange={(value) => setProductCategoryFilter(value as Category | null)}
-                  getOptionLabel={(c) => c.name}
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 130, flexShrink: 0 }}>
-                <TAutocomplete<Brand>
-                  label=""
-                  placeholder="All Brands"
-                  options={brands || []}
-                  value={productBrandFilter}
-                  onChange={(value) => setProductBrandFilter(value as Brand | null)}
-                  getOptionLabel={(b) => b.brand_name}
-                  size="small"
-                />
-              </Box>
-              {(productState.searchQuery || productActiveFilter || productCategoryFilter || productBrandFilter) && (
-                <Button size="small" onClick={handleClearProductFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+              <TAutocomplete<Category>
+                label="Category"
+                options={categories || []}
+                value={productCategoryFilter}
+                onChange={(value) => setProductCategoryFilter(value as Category | null)}
+                getOptionLabel={(c) => c.name}
+              />
+              <TAutocomplete<Brand>
+                label="Brand"
+                options={brands || []}
+                value={productBrandFilter}
+                onChange={(value) => setProductBrandFilter(value as Brand | null)}
+                getOptionLabel={(b) => b.brand_name}
+              />
+            </TSearchBar>
             )
           ) : activeTab === 1 ? (
             isCategoryDetailMode ? (
@@ -2494,42 +2570,21 @@ export default function ProductsPage({
                 size="small"
                 startIcon={<ArrowBackIcon fontSize="small" />}
                 onClick={handleBackToCategories}
+                disabled={categorySaving}
                 sx={{ textTransform: "none" }}
               >
                 Back to Categories
               </Button>
             ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search category..."
-                value={categoryState.searchQuery}
-                onChange={(e) => categoryState.setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(categoryState.searchQuery || categoryActiveFilter)} onClear={handleClearCategoryFilters}>
+              <TSearchField label="Search category" value={categoryState.searchQuery} onChange={(v) => categoryState.setSearchQuery(v)} />
+              <TStatusFilter
+                label="Status"
+                options={PRODUCT_ACTIVE_FILTER_OPTIONS}
+                value={categoryActiveFilter}
+                onChange={setCategoryActiveFilter}
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={PRODUCT_ACTIVE_FILTER_OPTIONS}
-                  value={categoryActiveFilter}
-                  onChange={setCategoryActiveFilter}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              {(categoryState.searchQuery || categoryActiveFilter) && (
-                <Button size="small" onClick={handleClearCategoryFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
             )
           ) : (
             isBrandDetailMode ? (
@@ -2537,42 +2592,21 @@ export default function ProductsPage({
                 size="small"
                 startIcon={<ArrowBackIcon fontSize="small" />}
                 onClick={handleBackToBrands}
+                disabled={brandSaving}
                 sx={{ textTransform: "none" }}
               >
                 Back to Brands
               </Button>
             ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search brand..."
-                value={brandState.searchQuery}
-                onChange={(e) => brandState.setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(brandState.searchQuery || brandActiveFilter)} onClear={handleClearBrandFilters}>
+              <TSearchField label="Search brand" value={brandState.searchQuery} onChange={(v) => brandState.setSearchQuery(v)} />
+              <TStatusFilter
+                label="Status"
+                options={PRODUCT_ACTIVE_FILTER_OPTIONS}
+                value={brandActiveFilter}
+                onChange={setBrandActiveFilter}
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={PRODUCT_ACTIVE_FILTER_OPTIONS}
-                  value={brandActiveFilter}
-                  onChange={setBrandActiveFilter}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              {(brandState.searchQuery || brandActiveFilter) && (
-                <Button size="small" onClick={handleClearBrandFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
             )
           )
         }

@@ -51,6 +51,14 @@ def _lock_row(db: Session, model, row_id: int):
     return db.query(model).filter(model.id == row_id).with_for_update(key_share=True).first()
 
 
+def _share_locked(db: Session, model, row_id: int):
+    """Current row, held FOR SHARE: a concurrent update of it (e.g. deactivating) waits for us."""
+    return (
+        db.query(model).filter(model.id == row_id).populate_existing()
+        .with_for_update(read=True, of=model).first()
+    )
+
+
 def _touch(record) -> None:
     """Bump updated_at on a row whose related data changed, so optimistic
     concurrency checks against it see the change."""
@@ -111,9 +119,22 @@ def _sync_default_tier(db: Session, product_id: int, cost, selling, website, min
     tier.updated_by = user_id
 
 
+def _require_design_complete(db: Session, product_id: int) -> None:
+    """A product can only become active once its Design Brief, Design Detail and BOM Structure are confirmed."""
+    from app.modules.products.active import unconfirmed_design_tabs
+
+    missing = unconfirmed_design_tabs(db, product_id)
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"This product cannot be made active yet. Complete and confirm first: {', '.join(missing)}.",
+        )
+
+
 def _require_active_refs(db: Session, category_id: Optional[int], brand_id: Optional[int],
                          product_type_id: Optional[int] = None, hs_code_id: Optional[int] = None) -> None:
-    """A new product (or a changed category/brand/type/HS code) must point at active ones."""
+    """A new product (or a changed category/brand/type/HS code, or one being activated) must point at
+    active ones. Category and brand are share-locked, so they can't be deactivated until this save ends."""
     for model, ref_id, label, display in (
         (models.ProductType, product_type_id, "Product type", lambda r: r.name),
         (models.HsCode, hs_code_id, "HS code", lambda r: r.code),
@@ -129,14 +150,14 @@ def _require_active_refs(db: Session, category_id: Optional[int], brand_id: Opti
                 detail=f"{label} '{display(row)}' is inactive and cannot be assigned to a product.",
             )
     if category_id is not None:
-        category = db.query(models.Category).filter(models.Category.id == category_id).first()
+        category = _share_locked(db, models.Category, category_id)
         if category is not None and not category.active:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Category '{category.name.strip()}' is inactive and cannot be assigned to a product.",
             )
     if brand_id is not None:
-        brand = db.query(models.ItemsBrand).filter(models.ItemsBrand.id == brand_id).first()
+        brand = _share_locked(db, models.ItemsBrand, brand_id)
         if brand is not None and not brand.active:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -269,6 +290,10 @@ class ProductService:
         if product.material_id is not None:
             _require_active_material(db, product.material_id)
 
+        # A new product has no Design Brief / Design Detail / BOM Structure yet, so it always
+        # starts inactive; it is activated once those are confirmed (see update_product).
+        product = product.model_copy(update={"active": False, "website_active": False})
+
         # Product, default price tier, initial minimum price and audit row all
         # commit together. The pre-checks above only give friendly messages;
         # the unique indexes (s66) catch concurrent duplicates.
@@ -342,6 +367,10 @@ class ProductService:
                            "Sell, return or adjust the stock first.",
                 )
 
+        # Only the switch to active is checked: products already active stay usable.
+        if product.active and not curr_product.active:
+            _require_design_complete(db, product_id)
+
         # A product with stock on hand stays active: deactivating it would strand that stock.
         if product.active is False and curr_product.active:
             from app.modules.inventory.models import SalesStock
@@ -401,11 +430,17 @@ class ProductService:
                     detail="Website price is required when the product is active on the website.",
                 )
         # Only a *changed* category/brand has to be active: an existing assignment to a
-        # since-deactivated one must not block unrelated edits.
+        # since-deactivated one must not block unrelated edits. Making the product active
+        # checks the current ones too: an active product can't sit in an inactive category/brand.
+        activating = bool(product.active) and not curr_product.active
+
+        def _to_check(new_id, current_id):
+            return (new_id or current_id) if activating or new_id not in (None, current_id) else None
+
         _require_active_refs(
             db,
-            product.category_id if product.category_id not in (None, curr_product.category_id) else None,
-            product.items_brand_id if product.items_brand_id not in (None, curr_product.items_brand_id) else None,
+            _to_check(product.category_id, curr_product.category_id),
+            _to_check(product.items_brand_id, curr_product.items_brand_id),
             product.product_type_id if product.product_type_id not in (None, curr_product.product_type_id) else None,
             product.hs_code_id if product.hs_code_id not in (None, curr_product.hs_code_id) else None,
         )
@@ -432,6 +467,10 @@ class ProductService:
             if cost_changed or selling_changed or min_price_changed or website_changed:
                 _sync_default_tier(db, product_id, new_cost_price, new_selling_price, new_website_price,
                                    product.minimum_selling_price if min_price_changed else current_min_value, user_id)
+            if "material_id" in before_values and before_values["material_id"] != updated_product.material_id:
+                # Production makes it as its item from now on, so its approved BOM has to be that item's
+                from app.modules.manufacturing.structure_bom import sync_structure_bom
+                sync_structure_bom(db, product_id, user_id)
             changes = diff_changes(before_values, submitted_fields)
             if changes:
                 log_audit(

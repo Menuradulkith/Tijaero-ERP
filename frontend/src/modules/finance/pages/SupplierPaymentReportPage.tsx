@@ -11,13 +11,11 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { exportToCSV } from "@/utils/csvExport";
 import { useNavigate } from "react-router-dom";
 import {
-  Autocomplete,
   Box,
   Button,
   Card,
   CardContent,
   CircularProgress,
-  MenuItem,
   Paper,
   Table,
   TableBody,
@@ -28,8 +26,9 @@ import {
   TableSortLabel,
   Tabs,
   Tab,
-  TextField,
   Typography,
+  FormControlLabel,
+  Checkbox,
 } from "@mui/material";
 import AssessmentIcon from "@mui/icons-material/Assessment";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -37,7 +36,6 @@ import CreditCardIcon from "@mui/icons-material/CreditCard";
 import DownloadIcon from "@mui/icons-material/Download";
 import MoneyOffIcon from "@mui/icons-material/MoneyOff";
 import PrintIcon from "@mui/icons-material/Print";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 
 import {
   TChip,
@@ -47,6 +45,11 @@ import {
   modernTableStyles,
   showErrorToast,
   TDatePicker,
+  TSearchBar,
+  TFilterDraft,
+  TSearchableSelect,
+  TBranchFilter,
+  TSupplierFilter,
 } from "@/components/tijaero";
 import {
   supplierPaymentsApi,
@@ -366,54 +369,55 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
       </Box>
 
       {/* Filters */}
-      <Paper variant="outlined" sx={{ mx: 2, mt: 1.5, p: 1.5, borderRadius: 2 }}>
-        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
-          <Typography variant="subtitle2" fontWeight={700}>Filters</Typography>
-          <Button size="small" variant="text" onClick={handleReset}>Reset</Button>
-        </Box>
-        <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
+      <Box sx={{ mx: 2, mt: 1 }}>
+        <TSearchBar onClear={handleReset}>
+          {activeTab === 0 && <TDatePicker label="Date From" value={dateFrom} onChange={(v) => setDateFrom(v ?? "")} />}
+          {activeTab === 0 && <TDatePicker label="Date To" value={dateTo} onChange={(v) => setDateTo(v ?? "")} />}
+          <TSupplierFilter
+            suppliers={suppliers}
+            value={selectedSupplier?.id ?? null}
+            onChange={(id) => setSelectedSupplier(suppliers.find((s) => s.id === id) || null)}
+          />
+          <TBranchFilter
+            branches={branches}
+            value={selectedBranch === "all" ? null : selectedBranch}
+            onChange={(v) => setSelectedBranch(v ?? "all")}
+          />
           {activeTab === 0 && (
-            <>
-              <TDatePicker size="small" label="Date From" value={dateFrom}
-                onChange={(v) => setDateFrom(v ?? "")} sx={{ width: 155 }} />
-              <TDatePicker size="small" label="Date To" value={dateTo}
-                onChange={(v) => setDateTo(v ?? "")} sx={{ width: 155 }} />
-            </>
-          )}
-          <Autocomplete options={suppliers} getOptionLabel={(o) => o.company_name} value={selectedSupplier}
-            onChange={(_, v) => setSelectedSupplier(v)}
-            renderInput={(params) => <TextField {...params} label="Supplier" size="small" />} sx={{ width: 220 }} />
-          <TextField select size="small" label="Branch" value={selectedBranch}
-            onChange={(e) => setSelectedBranch(e.target.value)} sx={{ width: 170 }}>
-            <MenuItem value="all">All Branches</MenuItem>
-            {branches.map((b) => <MenuItem key={b.branch_code} value={b.branch_code}>{b.branch_name}</MenuItem>)}
-          </TextField>
-          {activeTab === 0 && (
-            <TextField select size="small" label="Status" value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)} sx={{ width: 150 }}>
-              <MenuItem value="all">All Status</MenuItem>
-              <MenuItem value="verified">Verified</MenuItem>
-              <MenuItem value="pending">Pending</MenuItem>
-              <MenuItem value="cancelled">Cancelled</MenuItem>
-            </TextField>
+            <TSearchableSelect
+              label="Status"
+              value={selectedStatus === "all" ? null : selectedStatus}
+              onChange={(v) => setSelectedStatus((v as string | null) ?? "all")}
+              options={[
+                { value: "verified", label: "Verified" },
+                { value: "pending", label: "Pending" },
+                { value: "cancelled", label: "Cancelled" },
+              ]}
+            />
           )}
           {activeTab === 1 && (
-            <>
-              <TextField select size="small" label="Payment Type" value={paymentTypeFilter}
-                onChange={(e) => setPaymentTypeFilter(e.target.value)} sx={{ width: 160 }}>
-                <MenuItem value="all">All Types</MenuItem>
-                <MenuItem value="credit">Credit Only</MenuItem>
-                <MenuItem value="non_credit">Non-Credit Only</MenuItem>
-              </TextField>
-              <Button size="small" variant={outOverdueOnly ? "contained" : "outlined"} color="error"
-                startIcon={<WarningAmberIcon />} onClick={() => setOutOverdueOnly((p) => !p)}
-                sx={{ textTransform: "none" }}>
-                {outOverdueOnly ? "Overdue Only ✓" : "Overdue Only"}
-              </Button>
-            </>
+            <TSearchableSelect
+              label="Payment Type"
+              value={paymentTypeFilter === "all" ? null : paymentTypeFilter}
+              onChange={(v) => setPaymentTypeFilter((v as string | null) ?? "all")}
+              options={[
+                { value: "credit", label: "Credit Only" },
+                { value: "non_credit", label: "Non-Credit Only" },
+              ]}
+            />
           )}
-        </Box>
-      </Paper>
+          {activeTab === 1 && (
+            <TFilterDraft value={outOverdueOnly} onChange={setOutOverdueOnly}>
+              {(draft, setDraft) => (
+                <FormControlLabel
+                  control={<Checkbox size="small" checked={draft} onChange={(e) => setDraft(e.target.checked)} />}
+                  label="Overdue only"
+                />
+              )}
+            </TFilterDraft>
+          )}
+        </TSearchBar>
+      </Box>
 
       {/* ═══ TAB 0: PAYMENT HISTORY ════════════════════════════════════════ */}
       {activeTab === 0 && (

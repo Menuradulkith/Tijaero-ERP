@@ -23,7 +23,6 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import SearchIcon from "@mui/icons-material/Search";
 import HistoryIcon from "@mui/icons-material/History";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,10 +38,8 @@ import {
   DetailPanelHeader,
   EmptyState,
   FormSection,
-  handleApiError,
   MasterDetailLayout,
   showErrorToast,
-  showSuccessToast,
   TConfirmDialog,
   TDetailSkeleton,
   SUPPLIER_PAYMENT_TERMS,
@@ -63,10 +60,11 @@ import {
   isValidPhone,
   TTabPanel,
   type TTabConfig,
-  SelectableListItem,
   SUPPLIER_TAX_AREA,
   CUSTOMER_CATEGORY,
   CUSTOMER_ACCOUNTING_GROUP,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { usePermission } from "@/auth/permissions";
@@ -1470,57 +1468,17 @@ export default function CustomersPage() {
             Back to Customers
           </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search customers..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterAgent || filterCategory)} onClear={handleClearFilters}>
+              <TSearchField label="Search customers" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter label="Status" options={CUSTOMER_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+              <TStatusFilter label="Type" options={AGENT_FILTER_OPTIONS} value={filterAgent} onChange={setFilterAgent} />
+              <TStatusFilter
+                label="Category"
+                options={CUSTOMER_TYPE_OPTIONS}
+                value={filterCategory}
+                onChange={setFilterCategory}
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={CUSTOMER_STATUS_OPTIONS}
-                  value={filterStatus}
-                  onChange={setFilterStatus}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 160, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}>
-                <TStatusFilter
-                  options={AGENT_FILTER_OPTIONS}
-                  value={filterAgent}
-                  onChange={setFilterAgent}
-                  label=""
-                  placeholder="All Types"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 160, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}>
-                <TStatusFilter
-                  options={CUSTOMER_TYPE_OPTIONS}
-                  value={filterCategory}
-                  onChange={setFilterCategory}
-                  label=""
-                  placeholder="All Categories"
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterStatus || filterAgent || filterCategory) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
           )
         }
         headerActions={

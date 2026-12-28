@@ -181,6 +181,8 @@ class StockTransferService:
         ).first()
         if not product:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Asset product not found")
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(self.db, [product.id], "moving it to sales stock")
 
         # Create destination sales stock
         new_stock = SalesStock(

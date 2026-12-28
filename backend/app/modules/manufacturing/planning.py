@@ -544,6 +544,8 @@ class MrpService:
             product = self.db.query(Product).filter(Product.id == line.product_id).first()
             if product is None:
                 raise _bad(f"Product #{line.product_id} does not exist")
+            if not product.active:
+                raise _bad(f"Product '{product.name}' is inactive")
             if not product.material_id:
                 raise _bad(f"Product '{product.name}' has no Item Catalog item, so it cannot be bought")
             line.material_id = product.material_id

@@ -26,7 +26,6 @@ import {
   DialogContent,
   DialogActions,
   IconButton,
-  InputAdornment,
   Tooltip,
 } from "@mui/material";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
@@ -36,7 +35,6 @@ import HistoryIcon from "@mui/icons-material/History";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import SearchIcon from "@mui/icons-material/Search";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 
 import {
@@ -57,6 +55,8 @@ import {
   TActivityHistoryPanel,
   TDataGrid,
   type TDataGridColumn,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { quotationApi } from "@/modules/sales/quotation-api";
@@ -678,33 +678,16 @@ export default function QuotationApprovalsPage() {
               Back to Quotation Approvals
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search quotations..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+              <TSearchField label="Search quotations" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter
+                label="Status"
+                options={QUOTATION_STATUS_FILTER_OPTIONS}
+                value={filterStatus}
+                onChange={setFilterStatus}
               />
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TStatusFilter options={QUOTATION_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All Statuses" size="small" />
-              </Box>
-              <Box sx={{ width: 160, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              {(searchQuery || filterStatus || filterBranch) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            </TSearchBar>
           )
         }
         onRefresh={() => refetch()}

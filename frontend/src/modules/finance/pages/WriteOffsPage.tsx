@@ -14,7 +14,6 @@
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AddIcon from "@mui/icons-material/Add";
 import MoneyOffIcon from "@mui/icons-material/MoneyOff";
-import SearchIcon from "@mui/icons-material/Search";
 import UndoIcon from "@mui/icons-material/Undo";
 import {
   Alert,
@@ -25,7 +24,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  InputAdornment,
   MenuItem,
   TextField,
 } from "@mui/material";
@@ -48,6 +46,8 @@ import {
   TSearchableSelect,
   TStatusChip,
   useRecordParam,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { customersApi, type OutstandingDocumentItem } from "@/modules/customers/api";
@@ -357,50 +357,22 @@ export default function WriteOffsPage() {
               Back to Write-offs
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search write-offs..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(search || branch || status)} onClear={() => {
+              setSearch("");
+              setBranch(null);
+              setStatus(null);
+            }}>
+              <TSearchField label="Search write-offs" value={search} onChange={setSearch} />
+              <TBranchFilter label="Branch" branches={filteredBranches} value={branch} onChange={setBranch} />
+              <TSearchableSelect
+                label="Status"
+                value={status}
+                onChange={(v) => setStatus(v as string | null)}
+                options={STATUS_OPTIONS}
+                showAllOption
+                allOptionLabel="All Statuses"
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TBranchFilter branches={filteredBranches} value={branch} onChange={setBranch} label="" size="small" />
-              </Box>
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TSearchableSelect
-                  label=""
-                  value={status}
-                  onChange={(v) => setStatus(v as string | null)}
-                  options={STATUS_OPTIONS}
-                  showAllOption
-                  allOptionLabel="All Statuses"
-                  placeholder="Search status..."
-                  size="small"
-                />
-              </Box>
-              {(search || branch || status) && (
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setSearch("");
-                    setBranch(null);
-                    setStatus(null);
-                  }}
-                  sx={{ textTransform: "none" }}
-                >
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
           )
         }
         headerActions={

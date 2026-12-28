@@ -7,14 +7,12 @@ import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import SendIcon from "@mui/icons-material/Send";
 import ThumbDownIcon from "@mui/icons-material/ThumbDown";
 import ReceiptIcon from "@mui/icons-material/Receipt";
-import SearchIcon from "@mui/icons-material/Search";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import {
   Alert,
   Autocomplete,
-  Avatar,
   Box,
   Button,
   Dialog,
@@ -22,9 +20,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
-  InputAdornment,
   MenuItem,
-  Paper,
   TextField,
   Tooltip,
   Typography,
@@ -44,11 +40,7 @@ import {
   EXPENSE_TYPES,
   fmtLKR,
   FormSection,
-  handleApiError,
   MasterDetailLayout,
-  SelectableListItem,
-  showErrorToast,
-  showSuccessToast,
   TBranchFilter,
   TConfirmDialog,
   TDataGrid,
@@ -65,6 +57,8 @@ import {
   useCrudMutation,
   TActivityHistoryPanel,
   TDatePicker,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 
@@ -1085,67 +1079,33 @@ export default function ExpensesPage() {
             Back to Expenses
           </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search expenses..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterCategory)} onClear={handleClearFilters}>
+              <TSearchField label="Search expenses" value={searchQuery} onChange={setSearchQuery} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TSearchableSelect
+                label="Status"
+                value={filterStatus}
+                onChange={(val) => setFilterStatus(val as string | null)}
+                options={STATUS_FILTER_OPTIONS.map((s) => ({
+                  value: s.value,
+                  label: s.label,
+                  color: s.color,
+                }))}
+                showAllOption
+                allOptionLabel="All Statuses"
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TBranchFilter
-                  branches={branches}
-                  value={filterBranch}
-                  onChange={setFilterBranch}
-                  label=""
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TSearchableSelect
-                  label=""
-                  value={filterStatus}
-                  onChange={(val) => setFilterStatus(val as string | null)}
-                  options={STATUS_FILTER_OPTIONS.map((s) => ({
-                    value: s.value,
-                    label: s.label,
-                    color: s.color,
-                  }))}
-                  showAllOption
-                  allOptionLabel="All Statuses"
-                  placeholder="Search status..."
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TSearchableSelect
-                  label=""
-                  value={filterCategory}
-                  onChange={(val) => setFilterCategory(val as string | null)}
-                  options={EXPENSE_CATEGORIES.map((c) => ({
-                    value: c.value,
-                    label: c.label,
-                  }))}
-                  showAllOption
-                  allOptionLabel="All Categories"
-                  placeholder="Search category..."
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterStatus || filterBranch || filterCategory) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+              <TSearchableSelect
+                label="Category"
+                value={filterCategory}
+                onChange={(val) => setFilterCategory(val as string | null)}
+                options={EXPENSE_CATEGORIES.map((c) => ({
+                  value: c.value,
+                  label: c.label,
+                }))}
+                showAllOption
+                allOptionLabel="All Categories"
+              />
+            </TSearchBar>
           )
         }
         headerActions={

@@ -11,7 +11,6 @@ import {
   Box,
   Button,
   IconButton,
-  InputAdornment,
   TextField,
   Tooltip,
   Typography,
@@ -19,7 +18,6 @@ import {
 import {
   AccountBalance as BankIcon,
   History as HistoryIcon,
-  Search as SearchIcon,
   ArrowBack as ArrowBackIcon,
   OpenInNew as OpenInNewIcon,
   Add as AddIcon,
@@ -48,6 +46,8 @@ import {
   useTConfirmDialog,
   useCrudMutation,
   showErrorToast,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 
@@ -672,44 +672,20 @@ export default function BankDepositsPage() {
             Back to Bank Deposits
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search deposits..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterBranch || filterVerified)} onClear={handleClearFilters}>
+            <TSearchField label="Search deposits" value={searchQuery} onChange={setSearchQuery} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            <TStatusFilter
+              label="Status"
+              options={[
+                { value: null, label: "All" },
+                { value: "verified", label: "Verified" },
+                { value: "pending", label: "Pending" },
+              ]}
+              value={filterVerified}
+              onChange={setFilterVerified}
             />
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TStatusFilter
-                options={[
-                  { value: null, label: "All" },
-                  { value: "verified", label: "Verified" },
-                  { value: "pending", label: "Pending" },
-                ]}
-                value={filterVerified}
-                onChange={setFilterVerified}
-                label=""
-                placeholder="All"
-                size="small"
-              />
-            </Box>
-            {(searchQuery || filterBranch || filterVerified) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          </TSearchBar>
         )
       }
       headerActions={

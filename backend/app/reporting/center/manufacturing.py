@@ -380,7 +380,7 @@ def _bom_cost(ctx: RunContext, p: dict) -> ReportResult:
         tables=tables,
         notes=["Costs use today's component item standard costs (the item cost price, else its preferred supplier cost) and "
                "work-center rates, for the BOM's output quantity. Setup time is spread over that quantity.",
-               "Difference = rolled-up unit cost - the item's current standard cost; use Update Product Cost on the BOM to align them."],
+               "Difference = rolled-up unit cost - the item's current standard cost."],
     )
 
 

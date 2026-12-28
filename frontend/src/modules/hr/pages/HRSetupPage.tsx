@@ -5,7 +5,7 @@
  */
 import React, { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Button, Chip, IconButton, InputAdornment, MenuItem, Paper, TextField, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Chip, IconButton, MenuItem, Paper, TextField, Tooltip, Typography } from "@mui/material";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import AddIcon from "@mui/icons-material/Add";
 import BadgeIcon from "@mui/icons-material/Badge";
@@ -13,11 +13,12 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditIcon from "@mui/icons-material/Edit";
 import EventAvailableIcon from "@mui/icons-material/EventAvailable";
 import ScheduleIcon from "@mui/icons-material/Schedule";
-import SearchIcon from "@mui/icons-material/Search";
 import WorkOutlineIcon from "@mui/icons-material/WorkOutline";
 import {
   MasterDetailLayout, TDataGrid, type TDataGridColumn, handleApiError, showErrorToast, showSuccessToast, TConfirmDialog, useTConfirmDialog, TStatusChip,
   TSidePanel, TStatusFilter, TTabs,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import {
@@ -281,19 +282,18 @@ function HolidaysTab({ canCreate, canUpdate, tabsSlot }: TabProps) {
       <MasterDetailLayout
         title={PAGE_TITLE}
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField size="small" placeholder="Search holidays..." value={search} onChange={(e) => setSearch(e.target.value)}
-              sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" color="action" /></InputAdornment> }} />
-            <Box sx={{ width: 260, flexShrink: 0 }}>
+          <>
+            <TSearchBar canClear={!!(search)} onClear={() => setSearch("")}>
+              <TSearchField label="Search holidays" value={search} onChange={setSearch} />
               <TStatusFilter
+                label="Holiday calendar"
                 options={lists.map((l) => ({ value: String(l.id), label: `${l.name} (${l.year})${l.is_default ? " — default" : ""}` }))}
-                value={current ? String(current.id) : null} onChange={(v) => { if (v) setSelected(Number(v)); }}
-                label="" placeholder="Holiday calendar" size="small" />
-            </Box>
+                value={current ? String(current.id) : null}
+                onChange={(v) => { if (v) setSelected(Number(v)); }}
+              />
+            </TSearchBar>
             {current && <Typography variant="body2" color="text.secondary" noWrap>{current.holiday_count} holiday(s) · {current.employee_count} employee(s)</Typography>}
-            {search && <Button size="small" sx={{ textTransform: "none" }} onClick={() => setSearch("")}>Clear</Button>}
-          </Box>
+          </>
         }
         headerActions={
           <>

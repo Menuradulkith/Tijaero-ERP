@@ -36,6 +36,10 @@ import {
   TDataGrid,
   type TDataGridColumn,
   continueOrReveal,
+  TSearchField,
+  TFilterDraft,
+  TDatePicker,
+  TSearchBar,
 } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { minimumPriceApi } from "@/modules/inventory/api";
@@ -58,7 +62,6 @@ import {
   CheckCircleOutline as ApproveIcon,
   Email as EmailIcon,
   History as HistoryIcon,
-  Search as SearchIcon,
   OpenInNew as OpenInNewIcon,
   Restore as RevisionIcon,
 } from "@mui/icons-material";
@@ -76,7 +79,6 @@ import {
   IconButton,
   InputAdornment,
   LinearProgress,
-  MenuItem,
   Paper,
   Switch,
   Table,
@@ -2266,69 +2268,33 @@ export default function QuotationsPage() {
               Back to Quotations
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search quotes..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterCustomerId || filterDateFrom || filterDateTo)} onClear={handleClearFilters}>
+              <TSearchField label="Search quotes" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter
+                label="Status"
+                options={QUOTATION_STATUS_FILTER_OPTIONS}
+                value={filterStatus}
+                onChange={setFilterStatus}
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={QUOTATION_STATUS_FILTER_OPTIONS}
-                  value={filterStatus}
-                  onChange={setFilterStatus}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              <Autocomplete
-                size="small"
-                options={customers || []}
-                getOptionLabel={(option) => customerDisplayName(option)}
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TFilterDraft
                 value={customers?.find((c) => c.id === filterCustomerId) || null}
-                onChange={(_, newValue) => setFilterCustomerId(newValue?.id || null)}
-                renderInput={(params) => <TextField {...params} placeholder="All Customers" />}
-                sx={{ width: 170, flexShrink: 0 }}
-              />
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
-                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>From</Typography>
-                <TextField
-                  size="small"
-                  type="date"
-                  value={filterDateFrom}
-                  onChange={(e) => setFilterDateFrom(e.target.value)}
-                  sx={{ width: 150, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-                />
-              </Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
-                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>To</Typography>
-                <TextField
-                  size="small"
-                  type="date"
-                  value={filterDateTo}
-                  onChange={(e) => setFilterDateTo(e.target.value)}
-                  sx={{ width: 150, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-                />
-              </Box>
-              {(searchQuery || filterStatus || filterBranch || filterCustomerId || filterDateFrom || filterDateTo) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+                onChange={(newValue) => setFilterCustomerId(newValue?.id || null)}
+              >
+                {(draft, setDraft) => (
+                  <Autocomplete
+                    size="small"
+                    options={customers || []}
+                    getOptionLabel={(option) => customerDisplayName(option)}
+                    value={draft}
+                    onChange={(_, v) => setDraft(v)}
+                    renderInput={(params) => <TextField {...params} label="Customer" />}
+                  />
+                )}
+              </TFilterDraft>
+              <TDatePicker label="Date From" value={filterDateFrom} onChange={(v) => setFilterDateFrom(v ?? "")} />
+              <TDatePicker label="Date To" value={filterDateTo} onChange={(v) => setFilterDateTo(v ?? "")} />
+            </TSearchBar>
           )
         }
         headerActions={

@@ -6,28 +6,24 @@
  * old links with product_id still work and show as a removable chip.
  */
 import { usePermission } from "@/auth/permissions";
-import { TDataGrid, handleApiError } from "@/components/tijaero";
+import { TDataGrid, handleApiError, TSearchBar, TSearchField, TFilterDraft, TSearchableSelect, TBranchFilter, TDatePicker } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { materialsApi } from "@/modules/materials/api";
 import { useCurrencyStore } from "@/state/currencyStore";
-import { Download as DownloadIcon, Search as SearchIcon } from "@mui/icons-material";
+import { Download as DownloadIcon,} from "@mui/icons-material";
 import {
   Alert,
   Autocomplete,
   Box,
   Button,
   Chip,
-  Grid,
-  InputAdornment,
-  MenuItem,
-  Paper,
   TextField,
   Typography,
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { buildMovementColumns } from "../components/movementColumns";
-import { numParam, useDebouncedUrlText, useUrlFilters } from "../components/useUrlFilters";
+import { numParam, useUrlFilters } from "../components/useUrlFilters";
 import {
   MOVEMENT_TYPES,
   REFERENCE_TYPE_OPTIONS,
@@ -78,9 +74,6 @@ export default function StockMovementsPage() {
   const scopedLink = !!(filters.stock_id || filters.reference_id);
   const branch =
     filters.branch_code === ALL ? "" : filters.branch_code || (scopedLink ? "" : defaultBranchCode || "");
-  const locations = branch ? allLocations.filter((l) => l.branch_code === branch) : allLocations;
-
-  const [searchText, setSearchText] = useDebouncedUrlText(filters.q, (v) => setFilters({ q: v.trim() }));
 
   const [paging, setPaging] = useState({ page: 0, pageSize: 25 });
   const filterSig = FILTER_KEYS.map((k) => filters[k]).join("|");
@@ -137,13 +130,18 @@ export default function StockMovementsPage() {
   const hasActiveFilters = FILTER_KEYS.some((k) => k !== "branch_code" && !!filters[k]);
 
   const clearFilters = () => {
-    setSearchText("");
     const patch: Partial<Record<(typeof FILTER_KEYS)[number], string>> = {};
     FILTER_KEYS.forEach((k) => {
       if (k !== "branch_code") patch[k] = "";
     });
     setFilters(patch);
   };
+
+  // Keep an unknown linked value selectable so the field shows it.
+  const referenceTypeOptions = REFERENCE_TYPE_OPTIONS.map((o) => ({ value: o.value as string, label: o.label }));
+  if (filters.reference_type && !referenceTypeOptions.some((o) => o.value === filters.reference_type)) {
+    referenceTypeOptions.unshift({ value: filters.reference_type, label: referenceTypeLabel(filters.reference_type) });
+  }
 
   // Filters that come only from a link (no visible control): show them as removable chips.
   const linkChips: { key: (typeof FILTER_KEYS)[number] | "reference"; label: string }[] = [];
@@ -190,154 +188,92 @@ export default function StockMovementsPage() {
         </Button>
       </Box>
 
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
-        <Grid container spacing={2}>
-          <Grid item xs={12} sm={6} md={4} lg={3}>
-            <TextField
-              fullWidth
-              size="small"
-              label="Search"
-              placeholder="Item, batch, serial, reference..."
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={3}>
-            <Autocomplete
-              size="small"
-              options={items}
-              getOptionLabel={(o) => [o.item_code, o.name].filter(Boolean).join(" — ")}
-              isOptionEqualToValue={(o, v) => o.id === v.id}
-              value={selectedItem}
-              onChange={(_, v) => setFilters({ material_id: v ? String(v.id) : "", product_id: "" })}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  label="Item"
-                  placeholder={itemFallback || "All items"}
-                  InputLabelProps={itemFallback ? { ...params.InputLabelProps, shrink: true } : params.InputLabelProps}
-                />
-              )}
-              noOptionsText={isLoadingItems ? "Loading..." : "No items found"}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={2}>
-            <Autocomplete
-              size="small"
-              options={branches}
-              getOptionLabel={(o) => o.branch_name || o.branch_code || ""}
-              value={branches.find((b) => b.branch_code === branch) || null}
-              onChange={(_, v) => setFilters({ branch_code: v?.branch_code || ALL, location_id: "" })}
-              renderInput={(params) => <TextField {...params} label="Branch" placeholder="All branches" />}
-              noOptionsText={isLoadingRef ? "Loading..." : "No branches found"}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={2}>
-            <Autocomplete
-              size="small"
-              options={locations}
-              getOptionLabel={(o) => o.name || ""}
-              value={allLocations.find((l) => String(l.id) === filters.location_id) || null}
-              onChange={(_, v) => setFilters({ location_id: v ? String(v.id) : "" })}
-              renderInput={(params) => <TextField {...params} label="Location" placeholder="All locations" />}
-              noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={2}>
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="Movement type"
-              value={filters.movement_type}
-              onChange={(e) => setFilters({ movement_type: e.target.value })}
-              SelectProps={{ displayEmpty: true }}
-              InputLabelProps={{ shrink: true }}
-            >
-              <MenuItem value="">All types</MenuItem>
-              {MOVEMENT_TYPES.map((m) => (
-                <MenuItem key={m.value} value={m.value}>
-                  {m.label}
-                </MenuItem>
-              ))}
-            </TextField>
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={2}>
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="Document type"
-              value={filters.reference_type}
-              onChange={(e) => setFilters({ reference_type: e.target.value })}
-              SelectProps={{ displayEmpty: true }}
-              InputLabelProps={{ shrink: true }}
-            >
-              <MenuItem value="">All documents</MenuItem>
-              {/* Keep an unknown linked value selectable so the field shows it. */}
-              {filters.reference_type && !REFERENCE_TYPE_OPTIONS.some((o) => o.value === filters.reference_type) && (
-                <MenuItem value={filters.reference_type}>{referenceTypeLabel(filters.reference_type)}</MenuItem>
-              )}
-              {REFERENCE_TYPE_OPTIONS.map((o) => (
-                <MenuItem key={o.value} value={o.value}>
-                  {o.label}
-                </MenuItem>
-              ))}
-            </TextField>
-          </Grid>
-          <Grid item xs={6} sm={6} md={4} lg={2}>
-            <TextField
-              fullWidth
-              size="small"
-              type="date"
-              label="Date from"
-              value={filters.date_from}
-              onChange={(e) => setFilters({ date_from: e.target.value })}
-              InputLabelProps={{ shrink: true }}
-            />
-          </Grid>
-          <Grid item xs={6} sm={6} md={4} lg={2}>
-            <TextField
-              fullWidth
-              size="small"
-              type="date"
-              label="Date to"
-              value={filters.date_to}
-              onChange={(e) => setFilters({ date_to: e.target.value })}
-              InputLabelProps={{ shrink: true }}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={2}>
-            <Button variant="outlined" size="small" fullWidth onClick={clearFilters} sx={{ height: 40 }} disabled={!hasActiveFilters}>
-              Clear Filters
-            </Button>
-          </Grid>
-        </Grid>
-        {linkChips.length > 0 && (
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1.5 }}>
-            {linkChips.map((c) => (
-              <Chip
-                key={c.key}
+      <Box>
+        <TSearchBar canClear={hasActiveFilters} onClear={clearFilters}>
+          <TSearchField
+            label="Search item, batch, serial, reference"
+            value={filters.q}
+            onChange={(v) => setFilters({ q: v.trim() })}
+          />
+          <TFilterDraft
+            value={selectedItem}
+            onChange={(v) => setFilters({ material_id: v ? String(v.id) : "", product_id: "" })}
+          >
+            {(draft, setDraft) => (
+              <Autocomplete
                 size="small"
-                label={c.label}
-                onDelete={() =>
-                  c.key === "reference"
-                    ? setFilters({ reference_id: "", reference_type: "" })
-                    : setFilters({ [c.key]: "" })
-                }
+                options={items}
+                getOptionLabel={(o) => [o.item_code, o.name].filter(Boolean).join(" — ")}
+                isOptionEqualToValue={(o, v) => o.id === v.id}
+                value={draft}
+                onChange={(_, v) => setDraft(v)}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    label="Item"
+                    placeholder={itemFallback || undefined}
+                    InputLabelProps={itemFallback ? { ...params.InputLabelProps, shrink: true } : params.InputLabelProps}
+                  />
+                )}
+                noOptionsText={isLoadingItems ? "Loading..." : "No items found"}
               />
-            ))}
-          </Box>
-        )}
-      </Paper>
+            )}
+          </TFilterDraft>
+          <TFilterDraft
+            value={{ branch, location: filters.location_id }}
+            onChange={(v) => setFilters({ branch_code: v.branch || ALL, location_id: v.location })}
+          >
+            {(draft, setDraft) => (
+              <>
+                <TBranchFilter
+                  branches={branches}
+                  value={draft.branch || null}
+                  onChange={(v) => setDraft({ branch: v ?? "", location: "" })}
+                />
+                <TSearchableSelect
+                  label="Location"
+                  value={draft.location}
+                  onChange={(v) => setDraft({ ...draft, location: (v as string | null) ?? "" })}
+                  options={allLocations
+                    .filter((l) => !draft.branch || l.branch_code === draft.branch)
+                    .map((l) => ({ value: String(l.id), label: l.name || "" }))}
+                  noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
+                />
+              </>
+            )}
+          </TFilterDraft>
+          <TSearchableSelect
+            label="Movement Type"
+            value={filters.movement_type}
+            onChange={(v) => setFilters({ movement_type: (v as string | null) ?? "" })}
+            options={MOVEMENT_TYPES.map((m) => ({ value: m.value, label: m.label }))}
+          />
+          <TSearchableSelect
+            label="Document Type"
+            value={filters.reference_type}
+            onChange={(v) => setFilters({ reference_type: (v as string | null) ?? "" })}
+            options={referenceTypeOptions}
+          />
+          <TDatePicker label="Date From" value={filters.date_from} onChange={(v) => setFilters({ date_from: v ?? "" })} />
+          <TDatePicker label="Date To" value={filters.date_to} onChange={(v) => setFilters({ date_to: v ?? "" })} />
+        </TSearchBar>
+      </Box>
+      {linkChips.length > 0 && (
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+          {linkChips.map((c) => (
+            <Chip
+              key={c.key}
+              size="small"
+              label={c.label}
+              onDelete={() =>
+                c.key === "reference"
+                  ? setFilters({ reference_id: "", reference_type: "" })
+                  : setFilters({ [c.key]: "" })
+              }
+            />
+          ))}
+        </Box>
+      )}
 
       {isError && <Alert severity="error">Could not load stock movements. Try again in a moment.</Alert>}
 

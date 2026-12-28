@@ -8,14 +8,12 @@
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Autocomplete,
   Box,
   Button,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   MenuItem,
   Stack,
   Switch,
@@ -39,6 +37,8 @@ import {
   TStatusChip,
   useCrudMutation,
   useTConfirmDialog,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { useReferenceData } from "@/hooks";
@@ -306,30 +306,10 @@ export default function ReorderRulesPage() {
       <MasterDetailLayout
         title="Reordering Rules"
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search items..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            {(searchQuery || filterBranch) && (
-              <Button size="small" onClick={() => { setSearchQuery(""); setFilterBranch(null); }} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={() => { setSearchQuery(""); setFilterBranch(null); }}>
+            <TSearchField label="Search items" value={searchQuery} onChange={setSearchQuery} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+          </TSearchBar>
         }
         onRefresh={() => queryClient.invalidateQueries({ queryKey: ["reorder-rules"] })}
         isLoading={isLoading}

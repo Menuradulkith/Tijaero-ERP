@@ -199,6 +199,8 @@ class Permissions:
     PRODUCT_CREATE = ("products", "create")
     PRODUCT_UPDATE = ("products", "update")
     PRODUCT_DELETE = ("products", "delete")
+    BOM_APPROVAL_VIEW = ("bom_approvals", "view")
+    BOM_APPROVAL_APPROVE = ("bom_approvals", "approve")
     CATEGORY_VIEW = ("categories", "view")
     CATEGORY_CREATE = ("categories", "create")
     CATEGORY_UPDATE = ("categories", "update")

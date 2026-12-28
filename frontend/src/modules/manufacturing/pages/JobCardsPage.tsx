@@ -7,15 +7,12 @@
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PrintIcon from "@mui/icons-material/Print";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Autocomplete,
   Box,
-  Button,
   Checkbox,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   LinearProgress,
   MenuItem,
   Stack,
@@ -39,6 +36,9 @@ import {
   TSidePanel,
   TStatusChip,
   useCrudMutation,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { useReferenceData } from "@/hooks";
@@ -328,48 +328,34 @@ export default function JobCardsPage() {
       <MasterDetailLayout
         title="Job Cards"
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search job cards..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
-            <TextField
-              select
-              size="small"
-              value={filterWorkCenter}
-              onChange={(e) => setFilterWorkCenter(e.target.value === "" ? "" : Number(e.target.value))}
-              sx={{ width: 190, flexShrink: 0 }}
-              SelectProps={{ displayEmpty: true }}
-            >
-              <MenuItem value="">All Work Centers</MenuItem>
-              {workCenters.map((wc) => (
-                <MenuItem key={wc.id} value={wc.id}>{wc.code} - {wc.name}</MenuItem>
-              ))}
-            </TextField>
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            <FormControlLabel
-              control={<Checkbox size="small" checked={includeCompleted} onChange={(e) => setIncludeCompleted(e.target.checked)} />}
-              label={<Typography variant="body2">Show completed</Typography>}
-            />
-            {(searchQuery || filterBranch || filterWorkCenter) && (
-              <Button size="small" onClick={() => { setSearchQuery(""); setFilterBranch(null); setFilterWorkCenter(""); }}
-                sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterBranch || filterWorkCenter)} onClear={() => { setSearchQuery(""); setFilterBranch(null); setFilterWorkCenter(""); }}>
+            <TSearchField label="Search job cards" value={searchQuery} onChange={setSearchQuery} />
+            <TFilterDraft value={filterWorkCenter} onChange={(v) => setFilterWorkCenter(v === "" ? "" : Number(v))}>
+              {(draft, setDraft) => (
+                <TextField
+                  select
+                  size="small"
+                  label="Work Center"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value as typeof draft)}
+                >
+                  <MenuItem value="">All Work Centers</MenuItem>
+                  {workCenters.map((wc) => (
+                                  <MenuItem key={wc.id} value={wc.id}>{wc.code} - {wc.name}</MenuItem>
+                                ))}
+                </TextField>
+              )}
+            </TFilterDraft>
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            <TFilterDraft value={includeCompleted} onChange={setIncludeCompleted}>
+              {(draft, setDraft) => (
+                <FormControlLabel
+                  control={<Checkbox size="small" checked={draft} onChange={(e) => setDraft(e.target.checked)} />}
+                  label="Show completed"
+                />
+              )}
+            </TFilterDraft>
+          </TSearchBar>
         }
         onRefresh={() => queryClient.invalidateQueries({ queryKey: ["job-cards"] })}
         isLoading={isLoading}

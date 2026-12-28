@@ -8,13 +8,10 @@
 
 import ManageSearchIcon from "@mui/icons-material/ManageSearch";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Alert,
   Box,
-  Button,
   IconButton,
-  InputAdornment,
   Link,
   Paper,
   Table,
@@ -22,7 +19,6 @@ import {
   TableCell,
   TableHead,
   TableRow,
-  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -30,7 +26,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { EmptyState, FormSection, MasterDetailLayout, modernTableStyles, TChip, TStatusChip } from "@/components/tijaero";
+import { EmptyState, FormSection, MasterDetailLayout, modernTableStyles, TChip, TStatusChip, TSearchBar, TSearchField } from "@/components/tijaero";
 import { productionOrdersApi } from "@/modules/manufacturing/api";
 import type { TraceLot, TraceOrder } from "@/modules/manufacturing/types";
 import { ItemLink } from "@/modules/manufacturing/components/ItemFields";
@@ -81,7 +77,6 @@ function LotTable({ lots, empty, highlight }: { lots: TraceLot[]; empty: string;
 
 export default function BatchTracePage() {
   const navigate = useNavigate();
-  const [input, setInput] = useState("");
   const [batchNo, setBatchNo] = useState("");
 
   const { data, isFetching, isError, refetch } = useQuery({
@@ -91,13 +86,6 @@ export default function BatchTracePage() {
     staleTime: 0,
   });
 
-  const runSearch = () => {
-    const v = input.trim();
-    if (!v) return;
-    if (v === batchNo) refetch();
-    else setBatchNo(v);
-  };
-
   const openOrder = (o: TraceOrder) => navigate(`/manufacturing/orders?order=${o.order_id}`);
   const foundAs = data?.found_as || [];
 
@@ -106,34 +94,9 @@ export default function BatchTracePage() {
       title="Batch Trace"
       icon={<ManageSearchIcon />}
       titleSlot={
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flex: 1, minWidth: 0, flexWrap: "wrap" }}>
-          <TextField
-            size="small"
-            placeholder="Batch number..."
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") runSearch();
-            }}
-            inputProps={{ maxLength: 100 }}
-            sx={{ width: 240, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" color="action" />
-                </InputAdornment>
-              ),
-            }}
-          />
-          <Button variant="contained" size="small" onClick={runSearch} disabled={!input.trim() || isFetching}>
-            Trace
-          </Button>
-          {batchNo && (
-            <Button size="small" sx={{ textTransform: "none" }} onClick={() => { setInput(""); setBatchNo(""); }}>
-              Clear
-            </Button>
-          )}
-        </Box>
+        <TSearchBar canClear={!!batchNo} onClear={() => setBatchNo("")}>
+          <TSearchField label="Batch number" value={batchNo} onChange={(v) => setBatchNo(v.trim())} />
+        </TSearchBar>
       }
       onRefresh={batchNo ? () => refetch() : undefined}
       isLoading={isFetching}

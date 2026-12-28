@@ -13,7 +13,7 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Box, Typography, Button, ButtonGroup, Tooltip } from "@mui/material";
+import { Box, Typography, Button, Tooltip, TextField, MenuItem } from "@mui/material";
 import PrintIcon from "@mui/icons-material/Print";
 import {
   FormSection,
@@ -28,6 +28,8 @@ import {
   fmtLKR,
   EXPENSE_CATEGORIES,
   TDatePicker,
+  TSearchBar,
+  TFilterDraft,
 } from "@/components/tijaero";
 import { cashbookApi } from "@/modules/finance/api";
 import { CashbookEntryType, CashbookReport } from "@/modules/finance/types";
@@ -325,23 +327,6 @@ export default function CashbookPage() {
     [report],
   );
 
-  // Handle date preset changes
-  const handleDatePresetChange = (preset: DateRangePreset) => {
-    setDatePreset(preset);
-    if (preset !== "custom") {
-      const { from, to } = getDateRangeFromPreset(preset);
-      setDateFrom(from);
-      setDateTo(to);
-    }
-  };
-
-  // Handle custom date changes
-  const handleCustomDateChange = (field: "from" | "to", value: string) => {
-    setDatePreset("custom");
-    if (field === "from") setDateFrom(value);
-    else setDateTo(value);
-  };
-
   const branchName = branchCode
     ? branches.find((b) => b.branch_code === branchCode)?.branch_name || branchCode
     : "All Branches";
@@ -428,7 +413,7 @@ export default function CashbookPage() {
       titleSlot={
         // On a phone the preset buttons scroll sideways instead of being clipped
         // (the layout moves Print to its own row there).
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
+        <>
           <Box sx={{ flexShrink: 0 }}>
             <Typography variant="h6" fontWeight={700} sx={{ lineHeight: 1.2 }}>
               Cashbook
@@ -437,64 +422,65 @@ export default function CashbookPage() {
               Cash and bank, money in and out
             </Typography>
           </Box>
-          <ButtonGroup
-            size="small"
-            variant="outlined"
-            sx={{ flexShrink: 0, maxWidth: "100%", overflowX: "auto", "& .MuiButton-root": { flexShrink: 0 } }}
-          >
-            {PRESETS.map((p) => (
-              <Button
-                key={p.value}
-                variant={datePreset === p.value ? "contained" : "outlined"}
-                onClick={() => (p.value === "custom" ? setDatePreset("custom") : handleDatePresetChange(p.value))}
-                sx={{ textTransform: "none" }}
-              >
-                {p.label}
-              </Button>
-            ))}
-          </ButtonGroup>
-          <TDatePicker
-            size="small"
-            value={dateFrom}
-            onChange={(v) => handleCustomDateChange("from", v ?? "")}
-            inputProps={{ "aria-label": "From date" }}
-            sx={{ width: 150, flexShrink: 0 }}
-          />
-          <TDatePicker
-            size="small"
-            value={dateTo}
-            onChange={(v) => handleCustomDateChange("to", v ?? "")}
-            inputProps={{ "aria-label": "To date" }}
-            sx={{ width: 150, flexShrink: 0 }}
-          />
-          <Box sx={{ width: 170, flexShrink: 0 }}>
+          <TSearchBar>
+            <TFilterDraft
+              value={{ preset: datePreset, from: dateFrom, to: dateTo }}
+              onChange={(v) => {
+                setDatePreset(v.preset);
+                setDateFrom(v.from);
+                setDateTo(v.to);
+              }}
+            >
+              {(draft, setDraft) => (
+                <>
+                  <TextField
+                    select
+                    size="small"
+                    label="Period"
+                    value={draft.preset}
+                    onChange={(e) => {
+                      const preset = e.target.value as DateRangePreset;
+                      setDraft(preset === "custom" ? { ...draft, preset } : { preset, ...getDateRangeFromPreset(preset) });
+                    }}
+                  >
+                    {PRESETS.map((p) => (
+                      <MenuItem key={p.value} value={p.value}>
+                        {p.label}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <TDatePicker
+                    label="Date From"
+                    value={draft.from}
+                    onChange={(v) => setDraft({ ...draft, preset: "custom", from: v ?? "" })}
+                  />
+                  <TDatePicker
+                    label="Date To"
+                    value={draft.to}
+                    onChange={(v) => setDraft({ ...draft, preset: "custom", to: v ?? "" })}
+                  />
+                </>
+              )}
+            </TFilterDraft>
             <TSearchableSelect
-              label=""
+              label="Transaction Type"
               value={entryType || null}
               onChange={(v) => setEntryType(((v as CashbookEntryType | null) ?? "") as CashbookEntryType | "")}
               options={ENTRY_TYPES.filter((t) => t.value).map((t) => ({ value: t.value, label: t.label }))}
               showAllOption
               allOptionLabel="All Transactions"
-              placeholder="Search type..."
-              size="small"
             />
-          </Box>
-          <Box sx={{ width: 150, flexShrink: 0 }}>
             <TSearchableSelect
-              label=""
+              label="Method"
               value={paymentMethod || null}
               onChange={(v) => setPaymentMethod((v as string | null) ?? "")}
               options={PAYMENT_METHODS.filter((m) => m.value)}
               showAllOption
               allOptionLabel="All Methods"
-              placeholder="Search method..."
-              size="small"
             />
-          </Box>
-          <Box sx={{ width: 150, flexShrink: 0 }}>
-            <TBranchFilter branches={branches} value={branchCode} onChange={setBranchCode} label="" size="small" />
-          </Box>
-        </Box>
+            <TBranchFilter label="Branch" branches={branches} value={branchCode} onChange={setBranchCode} />
+          </TSearchBar>
+        </>
       }
       headerActions={
         <Tooltip title="Print report">

@@ -20,6 +20,7 @@ from app.modules.products.design_brief_service import _bad_request, _conflict, d
 from app.modules.products.design_detail_models import ProductDesignDetail, ProductDesignDetailLine
 from app.modules.products.design_detail_schemas import DesignDetailSave
 from app.modules.products import doc_history
+from app.modules.products.active import activate_if_complete
 
 
 class DesignDetailService:
@@ -136,6 +137,7 @@ class DesignDetailService:
         detail.updated_by = user_id
         detail.updated_at = now
         doc_history.log_status(db, user_id, "product_design_detail", product_id, "draft", "confirmed")
+        activate_if_complete(db, product_id, user_id)
         db.commit()
         return self._result(db, product_id)
 

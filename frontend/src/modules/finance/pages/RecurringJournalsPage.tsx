@@ -20,7 +20,6 @@ import EventRepeatIcon from "@mui/icons-material/EventRepeat";
 import PauseCircleOutlineIcon from "@mui/icons-material/PauseCircleOutline";
 import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
 import PlaylistAddCheckIcon from "@mui/icons-material/PlaylistAddCheck";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Alert,
   Box,
@@ -29,7 +28,6 @@ import {
   CircularProgress,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   MenuItem,
   Table,
   TableBody,
@@ -58,6 +56,8 @@ import {
   useRecordParam,
   useTabParam,
   TDatePicker,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { chartOfAccountsApi } from "@/modules/finance/api";
 import {
@@ -464,46 +464,20 @@ function RecurringTab({ nav, canWrite }: { nav: TabNav; canWrite: boolean }) {
             Back to Recurring Journals
           </Button>
         ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search recurring..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(search || status)} onClear={() => {
+            setSearch("");
+            setStatus(null);
+          }}>
+            <TSearchField label="Search recurring" value={search} onChange={setSearch} />
+            <TSearchableSelect
+              label="Status"
+              value={status}
+              onChange={(v) => setStatus(v as string | null)}
+              options={STATUS_OPTIONS}
+              showAllOption
+              allOptionLabel="All Statuses"
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={status}
-                onChange={(v) => setStatus(v as string | null)}
-                options={STATUS_OPTIONS}
-                showAllOption
-                allOptionLabel="All Statuses"
-                placeholder="Search status..."
-                size="small"
-              />
-            </Box>
-            {(search || status) && (
-              <Button
-                size="small"
-                onClick={() => {
-                  setSearch("");
-                  setStatus(null);
-                }}
-                sx={{ textTransform: "none" }}
-              >
-                Clear
-              </Button>
-            )}
-          </Box>
+          </TSearchBar>
         )
       }
       headerActions={

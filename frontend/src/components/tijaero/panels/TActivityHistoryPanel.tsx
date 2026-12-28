@@ -55,6 +55,8 @@ const DEFAULT_ACTION_LABELS: Record<string, string> = {
   update: "Updated",
   delete: "Deleted",
   confirm: "Confirmed",
+  submit: "Sent for approval",
+  approve: "Approved",
   reject: "Rejected",
   contact_added: "Contact person added",
   contact_updated: "Contact person updated",

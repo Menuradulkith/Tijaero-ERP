@@ -58,8 +58,9 @@ def test_filters_and_sort(superclient, seeded):
     assert _get(superclient, "products", q=q, brand_id=seeded["brand"]["id"])["total"] == 7
     desc = _get(superclient, "products", q=q, sort_by="selling_price", order="desc", size=2)["items"]
     assert [x["selling_price"] for x in desc] == [26, 25]
-    inactive = _get(superclient, "products", q=q, active="false")
-    assert inactive["total"] == 0
+    # new products start inactive (until their design documents are confirmed)
+    assert _get(superclient, "products", q=q, active="false")["total"] == 7
+    assert _get(superclient, "products", q=q, active="true")["total"] == 0
 
 
 def test_search_is_literal_and_bad_params_are_rejected(superclient, seeded):

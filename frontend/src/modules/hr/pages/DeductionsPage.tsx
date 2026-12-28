@@ -3,11 +3,10 @@
  */
 import { useCallback, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Button, IconButton, InputAdornment, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
+import { Box, Button, IconButton, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
 import MoneyOffIcon from "@mui/icons-material/MoneyOff";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import SearchIcon from "@mui/icons-material/Search";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 
@@ -28,6 +27,8 @@ import {
   useMasterDetailState,
   useTConfirmDialog,
   TRemarkField,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { salaryDeductionsApi, employeesApi } from "@/modules/hr/api";
@@ -305,27 +306,9 @@ export default function DeductionsPage() {
               Back to Deductions
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search employee, reason..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              />
-              {searchQuery && (
-                <Button size="small" onClick={() => setSearchQuery("")} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={!!(searchQuery)} onClear={() => setSearchQuery("")}>
+              <TSearchField label="Search employee, reason" value={searchQuery} onChange={setSearchQuery} />
+            </TSearchBar>
           )
         }
         headerActions={

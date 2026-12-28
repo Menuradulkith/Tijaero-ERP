@@ -99,6 +99,8 @@ class ReclassificationService:
         if asset.asigned_to:
             raise _bad("This asset is assigned to an employee; unassign it first.")
 
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(self.db, [asset.product_id], "moving it to sales stock")
         set_stock_reference(self.db, "reclassification", asset.id, asset.inventory_no)
         stock = self.db.query(SalesStock).filter(SalesStock.barcode == asset.barcode).with_for_update().first()
         if stock is not None:

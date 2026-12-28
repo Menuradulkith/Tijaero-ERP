@@ -31,7 +31,7 @@ import {
   BomStructureSave,
   BomStructurePage,
   BomWorkCenter,
-  DesignBriefStatus,
+  BomStructureStatus,
 } from "./types";
 
 export interface Paged<T> {
@@ -567,7 +567,7 @@ export const designDetailApi = {
 export const bomStructureApi = {
   /** Every product's BOM Structure, one page at a time (newest change first by default). */
   getPage: async (
-    query: Omit<PageQuery, "active"> & { status?: DesignBriefStatus | null },
+    query: Omit<PageQuery, "active"> & { status?: BomStructureStatus | null },
   ): Promise<BomStructurePage> => {
     const response = await apiClient.get<BomStructurePage>("/inventory/bom-structures/paged", {
       params: cleanParams(query),
@@ -592,17 +592,10 @@ export const bomStructureApi = {
     return response.data;
   },
 
-  confirm: async (productId: number, expectedVersion: string | null): Promise<BomStructure> => {
-    const response = await apiClient.post<BomStructure>(`/inventory/products/${productId}/bom-structure/confirm`, {
+  /** Send for approval. Approve / reject go through approvalsApi with the structure's approval_id. */
+  submit: async (productId: number, expectedVersion: string | null): Promise<BomStructure> => {
+    const response = await apiClient.post<BomStructure>(`/inventory/products/${productId}/bom-structure/submit`, {
       expected_version: expectedVersion,
-    });
-    return response.data;
-  },
-
-  reject: async (productId: number, expectedVersion: string | null, reason: string): Promise<BomStructure> => {
-    const response = await apiClient.post<BomStructure>(`/inventory/products/${productId}/bom-structure/reject`, {
-      expected_version: expectedVersion,
-      reason,
     });
     return response.data;
   },

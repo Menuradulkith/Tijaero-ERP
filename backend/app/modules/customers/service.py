@@ -337,6 +337,10 @@ class CouponService:
         """Create a new coupon"""
         coupon_data.cupon_code = coupon_data.cupon_code.strip()
         self._check_coupon_rules(db, coupon_data.model_dump())
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(
+            db, [*(coupon_data.product_ids or []), coupon_data.limit_validity_product_id], "adding it to a coupon"
+        )
         
         coupon = CustomerCuponCodes(
             cupon_code=coupon_data.cupon_code,
@@ -410,8 +414,10 @@ class CouponService:
         for field, value in update_data.items():
             setattr(coupon, field, value)
         
-        # Update product restrictions if provided
+        # Update product restrictions if provided (products already on the coupon may stay)
         if product_ids is not None:
+            from app.modules.products.active import ensure_products_active
+            ensure_products_active(db, set(product_ids) - {p.id for p in coupon.products}, "adding it to a coupon")
             if product_ids:  # If list is not empty
                 products = db.query(Product).filter(Product.id.in_(product_ids)).all()
                 coupon.products = products

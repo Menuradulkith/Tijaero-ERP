@@ -183,7 +183,7 @@ class TestOrders:
     def test_needs_an_active_bom_of_that_product(self, superclient, shop, make_product):
         body = {"product_id": shop["product"].id, "planned_quantity": 1, "branch_code": shop["branch"].branch_code, **DATES}
         r = superclient.post(f"{M}/orders", json=body)
-        assert r.status_code == 400 and "no active BOM" in r.json()["detail"]
+        assert r.status_code == 400 and "no approved BOM Structure" in r.json()["detail"]
         other = _bom(superclient, dict(shop, product=make_product()))
         r = superclient.post(f"{M}/orders", json={**body, "bom_id": other["id"]})
         assert r.status_code == 400 and "different product" in r.json()["detail"]

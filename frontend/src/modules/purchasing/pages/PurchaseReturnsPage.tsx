@@ -15,7 +15,6 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import DeleteIcon from "@mui/icons-material/Delete";
 import HistoryIcon from "@mui/icons-material/History";
 import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
-import SearchIcon from "@mui/icons-material/Search";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import {
   Alert,
@@ -74,6 +73,9 @@ import {
   useTConfirmDialog,
   TActivityHistoryPanel,
   continueOrReveal,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -1581,45 +1583,32 @@ export default function PurchaseReturnsPage() {
             Back to Purchase Returns
           </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search returns..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(searchQuery || filterBranch || filterStatus || filterSupplier)} onClear={handleClearFilters}>
+              <TSearchField label="Search returns" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter
+                label="Status"
+                options={RETURN_STATUS_FILTER_OPTIONS}
+                value={filterStatus}
+                onChange={setFilterStatus}
               />
-              <Box sx={{ width: 160, flexShrink: 0 }}>
-                <TStatusFilter options={RETURN_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All Statuses" size="small" />
-              </Box>
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <Autocomplete
-                  size="small"
-                  options={suppliers}
-                  getOptionLabel={(option) => option.company_name || ""}
-                  value={suppliers.find((s) => s.id === filterSupplier) || null}
-                  onChange={(_, newValue) => setFilterSupplier(newValue?.id || null)}
-                  renderInput={(params) => <TextField {...params} placeholder="All Suppliers" />}
-                  isOptionEqualToValue={(option, value) => option.id === value.id}
-                  fullWidth
-                />
-              </Box>
-              {(searchQuery || filterBranch || filterStatus || filterSupplier) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TFilterDraft
+                value={suppliers.find((s) => s.id === filterSupplier) || null}
+                onChange={(newValue) => setFilterSupplier(newValue?.id || null)}
+              >
+                {(draft, setDraft) => (
+                  <Autocomplete
+                    size="small"
+                    options={suppliers}
+                    getOptionLabel={(option) => option.company_name || ""}
+                    isOptionEqualToValue={(option, value) => option.id === value.id}
+                    value={draft}
+                    onChange={(_, v) => setDraft(v)}
+                    renderInput={(params) => <TextField {...params} label="Supplier" />}
+                  />
+                )}
+              </TFilterDraft>
+            </TSearchBar>
           )
         }
         onRefresh={() => {

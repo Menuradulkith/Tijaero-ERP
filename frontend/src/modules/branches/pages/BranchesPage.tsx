@@ -15,17 +15,14 @@
 import AddIcon from "@mui/icons-material/Add";
 import BusinessIcon from "@mui/icons-material/Business";
 import HistoryIcon from "@mui/icons-material/History";
-import SearchIcon from "@mui/icons-material/Search";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import {
-  Avatar,
   Box,
   Button,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   Switch,
   TextField,
   Tooltip,
@@ -53,11 +50,12 @@ import {
     TStatusFilter,
     type TFilterStatusOption,
     TDataGrid,
-    SelectableListItem,
     type TDataGridColumn,
     TPhoneField,
     normalizePhone,
     isValidPhone,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { formatDateTimeReadable } from "@/utils/formatters";
 import { usePermission } from "@/auth/components/PermissionGuard";
@@ -671,37 +669,10 @@ export default function BranchesPage() {
             Back to Branches
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Branch code or name"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TStatusFilter
-                options={BRANCH_STATUS_OPTIONS}
-                value={filterStatus}
-                onChange={setFilterStatus}
-                label=""
-                placeholder="All Status"
-                size="small"
-              />
-            </Box>
-            {(searchQuery || filterStatus) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
+            <TSearchField label="Search branch code or name" value={searchQuery} onChange={setSearchQuery} />
+            <TStatusFilter label="Status" options={BRANCH_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+          </TSearchBar>
           )
         }
         onRefresh={refetch}

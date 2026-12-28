@@ -54,15 +54,12 @@ import PaymentIcon from "@mui/icons-material/Payment";
 import PersonIcon from "@mui/icons-material/Person";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
-import DescriptionIcon from "@mui/icons-material/Description";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import DeleteIcon from "@mui/icons-material/Delete";
 import CreditCardIcon from "@mui/icons-material/CreditCard";
-import SearchIcon from "@mui/icons-material/Search";
 import WarningIcon from "@mui/icons-material/Warning";
 import AssessmentIcon from "@mui/icons-material/Assessment";
 import ReceiptIcon from "@mui/icons-material/Receipt";
-import AddIcon from "@mui/icons-material/Add";
 import RemoveCircleOutlineIcon from "@mui/icons-material/RemoveCircleOutline";
 import {
   TChip,
@@ -70,13 +67,14 @@ import {
   handleApiError,
   showErrorToast,
   showSuccessToast,
-  TStatCard,
-  TFilterPanel,
   TConfirmDialog,
   useConfirmDialog,
   fmtLKR,
   useRecordParam,
   TDatePicker,
+  TSearchBar,
+  TSearchField,
+  TBranchFilter,
 } from "@/components/tijaero";
 
 import {
@@ -1269,38 +1267,22 @@ export default function CustomerPaymentsPage() {
         </Typography>
 
         {/* Filters Section */}
-        <TFilterPanel>
-          <TextField
-            placeholder="Search invoice..."
-            size="small"
-            value={documentSearchQuery}
-            onChange={(e) => setDocumentSearchQuery(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" color="action" />
-                </InputAdornment>
-              ),
+        <Box sx={{ mb: 1.5 }}>
+          <TSearchBar
+            canClear={!!documentSearchQuery || selectedBranch !== "all"}
+            onClear={() => {
+              setDocumentSearchQuery("");
+              setSelectedBranch("all");
             }}
-            sx={{ minWidth: 250 }}
-          />
-          <Autocomplete
-            options={[{ branch_code: "all", branch_name: "All Branches" }, ...branches]}
-            isOptionEqualToValue={(option, value) => option.branch_code === value.branch_code}
-            getOptionLabel={(option) =>
-              option.branch_code === "all"
-                ? option.branch_name
-                : `${option.branch_name} (${option.branch_code})`
-            }
-            value={branches.find(b => b.branch_code === selectedBranch) || { branch_code: "all", branch_name: "All Branches" }}
-            onChange={(_, newValue) => setSelectedBranch(newValue?.branch_code || "all")}
-            renderInput={(params) => (
-              <TextField {...params} label="Filter by Branch" size="small" />
-            )}
-            sx={{ minWidth: 200 }}
-            disableClearable
-          />
-        </TFilterPanel>
+          >
+            <TSearchField label="Search invoice" value={documentSearchQuery} onChange={setDocumentSearchQuery} />
+            <TBranchFilter
+              branches={branches}
+              value={selectedBranch === "all" ? null : selectedBranch}
+              onChange={(v) => setSelectedBranch(v ?? "all")}
+            />
+          </TSearchBar>
+        </Box>
 
         <Divider sx={{ mb: 1 }} />
 

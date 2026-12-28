@@ -12,11 +12,9 @@ import CancelIcon from "@mui/icons-material/Cancel";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
 import PersonIcon from "@mui/icons-material/Person";
 import VerifiedIcon from "@mui/icons-material/Verified";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Box,
   Button,
-  InputAdornment,
   MenuItem,
   Paper,
   Table,
@@ -38,7 +36,6 @@ import {
   fmtLKR,
   FormSection,
   getStatusProps,
-  handleApiError,
   MasterDetailLayout,
   SearchableList,
   SelectableListItem,
@@ -49,6 +46,9 @@ import {
   modernTableStyles,
   useCrudMutation,
   useTConfirmDialog,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { usePermission } from "@/auth/permissions";
@@ -668,59 +668,45 @@ export default function CommissionPaymentApprovalsPage() {
         title="Commission Approvals"
         icon={<FactCheckIcon color="primary" />}
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search by payment no, agent..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
-            />
-            <TextField
-              select
-              size="small"
-              label="Status"
-              value={filterStatus || ""}
-              onChange={(e) => setFilterStatus(e.target.value || null)}
-              sx={{ width: 150, flexShrink: 0 }}
-            >
-              <MenuItem value="">All Statuses</MenuItem>
-              {STATUS_FILTER_OPTIONS.map((opt) => (
-                <MenuItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              select
-              size="small"
-              label="Filter by Agent"
-              value={filterAgentId || ""}
-              onChange={(e) =>
-                setFilterAgentId(e.target.value ? Number(e.target.value) : null)
-              }
-              sx={{ width: 180, flexShrink: 0 }}
-            >
-              <MenuItem value="">All Agents</MenuItem>
-              {agents.map((agent: any) => (
-                <MenuItem key={agent.id} value={agent.id}>
-                  {agent.customer_name}
-                </MenuItem>
-              ))}
-            </TextField>
-            {(searchQuery || filterStatus || filterAgentId) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterAgentId)} onClear={handleClearFilters}>
+            <TSearchField label="Search by payment no, agent" value={searchQuery} onChange={setSearchQuery} />
+            <TFilterDraft value={filterStatus || ""} onChange={(v) => setFilterStatus(v || null)}>
+              {(draft, setDraft) => (
+                <TextField
+                  select
+                  size="small"
+                  label="Status"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value as typeof draft)}
+                >
+                  <MenuItem value="">All Statuses</MenuItem>
+                  {STATUS_FILTER_OPTIONS.map((opt) => (
+                                  <MenuItem key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </MenuItem>
+                                ))}
+                </TextField>
+              )}
+            </TFilterDraft>
+            <TFilterDraft value={filterAgentId || ""} onChange={(v) => setFilterAgentId(v ? Number(v) : null)}>
+              {(draft, setDraft) => (
+                <TextField
+                  select
+                  size="small"
+                  label="Agent"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value as typeof draft)}
+                >
+                  <MenuItem value="">All Agents</MenuItem>
+                  {agents.map((agent: any) => (
+                                  <MenuItem key={agent.id} value={agent.id}>
+                                    {agent.customer_name}
+                                  </MenuItem>
+                                ))}
+                </TextField>
+              )}
+            </TFilterDraft>
+          </TSearchBar>
         }
         onRefresh={refetch}
         isLoading={isLoading}

@@ -12,8 +12,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import BlockIcon from "@mui/icons-material/Block";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import HubIcon from "@mui/icons-material/Hub";
-import SearchIcon from "@mui/icons-material/Search";
-import { Alert, Box, Button, Checkbox, FormControlLabel, InputAdornment, MenuItem, TextField } from "@mui/material";
+import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, TextField } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
@@ -31,6 +30,8 @@ import {
   TSearchableSelect,
   TStatusChip,
   useRecordParam,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { costCentersApi, type CostCenter, type CostCenterInput } from "@/modules/finance/api/costCenters";
@@ -275,34 +276,17 @@ export default function CostCentersTab({ canEdit, layout }: { canEdit: boolean; 
             Back to Cost Centers
           </Button>
         ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search cost centers..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 220, flexShrink: 0 }}
+          <TSearchBar canClear={!!search || !!status} onClear={() => { setSearch(""); setStatus(null); }}>
+            <TSearchField label="Search cost centers" value={search} onChange={setSearch} />
+            <TSearchableSelect
+              label="Status"
+              value={status}
+              onChange={(v) => setStatus(v as string | null)}
+              options={STATUS_OPTIONS}
+              showAllOption
+              allOptionLabel="All Statuses"
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={status}
-                onChange={(v) => setStatus(v as string | null)}
-                options={STATUS_OPTIONS}
-                showAllOption
-                allOptionLabel="All Statuses"
-                placeholder="Search status..."
-                size="small"
-              />
-            </Box>
-          </Box>
+          </TSearchBar>
         )
       }
       headerActions={

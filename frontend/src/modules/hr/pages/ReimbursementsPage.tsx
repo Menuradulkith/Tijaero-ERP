@@ -13,7 +13,6 @@ import {
     Receipt as ReceiptIcon,
     Cancel as RejectIcon,
     Verified as VerifyIcon,
-    Search as SearchIcon,
     ArrowBack as ArrowBackIcon,
     OpenInNew as OpenInNewIcon,
 } from "@mui/icons-material";
@@ -22,7 +21,6 @@ import {
     Box,
     Button,
     IconButton,
-    InputAdornment,
     MenuItem,
     Table,
     TableBody,
@@ -64,6 +62,8 @@ import {
     useMasterDetailState,
     fmtLKR,
     TRemarkField,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -1253,47 +1253,16 @@ export default function ReimbursementsPage() {
               Back to Reimbursements
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search by no, employee..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
+            <TSearchBar canClear={!!(searchQuery || filterBranch || filterStatus)} onClear={handleClearFilters}>
+              <TSearchField label="Search by no, employee" value={searchQuery} onChange={setSearchQuery} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TStatusFilter
+                label="Status"
+                options={REIMBURSEMENT_STATUS_FILTER_OPTIONS}
+                value={filterStatus}
+                onChange={setFilterStatus}
               />
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TBranchFilter
-                  branches={branches}
-                  value={filterBranch}
-                  onChange={setFilterBranch}
-                  label=""
-                  placeholder="All Branches"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={REIMBURSEMENT_STATUS_FILTER_OPTIONS}
-                  value={filterStatus}
-                  onChange={setFilterStatus}
-                  label=""
-                  placeholder="All Statuses"
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterBranch || filterStatus) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
           )
         }
         headerActions={

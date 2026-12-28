@@ -56,6 +56,13 @@ class MfgWorkCenter(Base, AuditMixin):
     # Its operations are costed per unit (BOM operation outside_unit_cost), not by time.
     is_outside = Column(Boolean, nullable=False, default=False)
     supplier_id = Column(Integer, ForeignKey("supplier.id"), nullable=True)
+    # Starting values for an operation planned on this center (s154); each BOM can change them.
+    # Run time is not here: it depends on the product.
+    default_setup_minutes = Column(Numeric(10, 2), nullable=True)
+    default_move_minutes = Column(Numeric(10, 2), nullable=True)
+    default_workers = Column(Integer, nullable=True)
+    # Outside work centers: the supplier's usual price per unit
+    default_outside_unit_cost = Column(Numeric(14, 2), nullable=True)
 
 
 class MfgBOM(Base, AuditMixin):
@@ -77,6 +84,8 @@ class MfgBOM(Base, AuditMixin):
     description = Column(Text, nullable=True)
     # An order may produce up to this % more than planned (yields vary in food / herbal work)
     overproduction_pct = Column(Numeric(5, 2), nullable=False, default=0)
+    # The approved product BOM Structure it was made from (s156, see structure_bom.py)
+    structure_id = Column(Integer, ForeignKey("product_bom_structures.id", ondelete="SET NULL"), nullable=True, index=True)
 
     product = relationship("Product", lazy="joined")
     item = relationship("Material", lazy="joined")

@@ -23,7 +23,6 @@ import {
   Tooltip,
   InputAdornment,
 } from "@mui/material";
-import SearchIcon from "@mui/icons-material/Search";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
@@ -91,6 +90,8 @@ import {
   TPhoneField,
   normalizePhone,
   isValidPhone,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { suppliersApi } from "@/modules/purchasing/api";
@@ -2300,48 +2301,17 @@ export default function SuppliersPage() {
               Back to Suppliers
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search suppliers..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterCountryId !== null)} onClear={handleClearFilters}>
+              <TSearchField label="Search suppliers" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter label="Status" options={SUPPLIER_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+              <TAutocomplete<CountryRef>
+                label="Country"
+                options={countries}
+                value={countries.find((c) => c.id === filterCountryId) || null}
+                onChange={(value) => setFilterCountryId((value as CountryRef | null)?.id ?? null)}
+                getOptionLabel={(c) => c.name}
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={SUPPLIER_STATUS_OPTIONS}
-                  value={filterStatus}
-                  onChange={setFilterStatus}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TAutocomplete<CountryRef>
-                  label=""
-                  placeholder="All Countries"
-                  options={countries}
-                  value={countries.find((c) => c.id === filterCountryId) || null}
-                  onChange={(value) => setFilterCountryId((value as CountryRef | null)?.id ?? null)}
-                  getOptionLabel={(c) => c.name}
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterStatus || filterCountryId !== null) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
           )
         }
         headerActions={

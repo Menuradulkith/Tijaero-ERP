@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 
 /**
@@ -13,48 +13,26 @@ export function useUrlFilters<K extends string>(keys: readonly K[]) {
     filters[k] = searchParams.get(k) || "";
   });
 
+  // A search bar applies several filters in one tick, before the URL has
+  // re-rendered, so each call builds on the previous call's result.
+  const latest = useRef(searchParams);
+  latest.current = searchParams;
+
   const setFilters = useCallback(
     (patch: Partial<Record<K, string>>) => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          (Object.keys(patch) as K[]).forEach((k) => {
-            const v = patch[k];
-            if (v) next.set(k, v);
-            else next.delete(k);
-          });
-          return next;
-        },
-        { replace: true },
-      );
+      const next = new URLSearchParams(latest.current);
+      (Object.keys(patch) as K[]).forEach((k) => {
+        const v = patch[k];
+        if (v) next.set(k, v);
+        else next.delete(k);
+      });
+      latest.current = next;
+      setSearchParams(next, { replace: true });
     },
     [setSearchParams],
   );
 
   return { filters, setFilters, hasParam: (k: K) => searchParams.has(k) };
-}
-
-/**
- * Free-text search box bound to a URL param: typing is local and the URL
- * (and so the server query) updates after a short pause.
- */
-export function useDebouncedUrlText(value: string, onCommit: (v: string) => void, delay = 350) {
-  const [text, setText] = useState(value);
-  const commitRef = useRef(onCommit);
-  commitRef.current = onCommit;
-
-  // URL changed from outside (e.g. Clear filters): follow it.
-  useEffect(() => {
-    setText(value);
-  }, [value]);
-
-  useEffect(() => {
-    if (text === value) return;
-    const t = setTimeout(() => commitRef.current(text), delay);
-    return () => clearTimeout(t);
-  }, [text, value, delay]);
-
-  return [text, setText] as const;
 }
 
 /** Number from a URL param, or undefined. */

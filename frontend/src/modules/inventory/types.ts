@@ -163,6 +163,8 @@ export interface PriceTierUpdate {
 // ── Product Design Brief ──────────────────────────────────────────────────────
 /** draft → confirmed (locked for good) | rejected (reason; editing returns it to draft). */
 export type DesignBriefStatus = "draft" | "confirmed" | "rejected";
+/** BOM Structure: sent for approval first; "confirmed" = approved (locked). */
+export type BomStructureStatus = DesignBriefStatus | "pending";
 
 export interface DesignBriefLine {
   id: number;
@@ -217,6 +219,9 @@ export interface DesignBriefItemOption {
   colour?: string | null;
   unit_dimensions?: string | null;
   design_required: boolean;
+  /** The preferred supplier's current price (only sent to users who may see cost prices). */
+  unit_price?: number | null;
+  price_supplier_name?: string | null;
 }
 
 // ── Product Design Detail (after the Design Brief is confirmed) ──────────────
@@ -275,7 +280,7 @@ export interface BomSubStructure {
   product_id: number;
   product_code: string;
   product_name: string;
-  status: DesignBriefStatus;
+  status: BomStructureStatus;
   steps: BomStep[];
 }
 
@@ -287,11 +292,14 @@ export interface BomMaterial {
   category_id?: number | null;
   category_name?: string | null;
   unit_of_measure?: string | null;
-  /** Per one unit of the product. */
+  /** Per one of its BOM. */
   quantity: number;
   scrap_pct: number;
   notes?: string | null;
   sort_order: number;
+  /** The preferred supplier's current price (only sent to users who may see cost prices). */
+  unit_price?: number | null;
+  price_supplier_name?: string | null;
   sub_structure?: BomSubStructure | null;
 }
 
@@ -307,15 +315,24 @@ export interface BomWorkCenter {
   working_hours_per_day: number;
   labor_rate_per_hour: number;
   overhead_rate_per_hour: number;
+  /** Fill the BOM's fields when the center is picked. */
+  default_setup_minutes?: number | null;
+  default_move_minutes?: number | null;
+  default_workers?: number | null;
+  default_outside_unit_cost?: number | null;
 }
 
-/** One step = one routing operation (Op 10, 20, 30... by position). */
+/** One BOM of the tree = one stage / routing operation; it is made after the BOMs under it. */
 export interface BomStep {
   id: number;
+  /** The BOM this one is made for; null = the root BOM. */
+  parent_id?: number | null;
+  /** How many of this BOM go into one of its parent. */
+  quantity: number;
   sort_order: number;
   name: string;
   work_area?: string | null;
-  /** Run time per unit (minutes). */
+  /** Run time per finished product (minutes). */
   minutes_per_unit?: number | null;
   instructions?: string | null;
   work_center_id?: number | null;
@@ -333,9 +350,13 @@ export interface BomStep {
 export interface BomStructure {
   id: number;
   product_id: number;
-  status: DesignBriefStatus;
+  status: BomStructureStatus;
   notes?: string | null;
   steps: BomStep[];
+  submitted_by_name?: string | null;
+  submitted_at?: string | null;
+  /** Set while pending: the approval to approve / reject. */
+  approval_id?: number | null;
   confirmed_by_name?: string | null;
   confirmed_at?: string | null;
   rejected_by_name?: string | null;
@@ -351,8 +372,11 @@ export interface BomStructure {
 export interface BomStructureSave {
   expected_version: string | null;
   notes?: string | null;
+  /** Parents before their children. */
   steps: {
     name: string;
+    parent_index: number | null;
+    quantity: number;
     work_area?: string | null;
     minutes_per_unit?: number | null;
     instructions?: string | null;
@@ -373,7 +397,7 @@ export interface BomStructureListRow {
   product_name: string;
   product_active: boolean;
   category_name?: string | null;
-  status: DesignBriefStatus;
+  status: BomStructureStatus;
   step_count: number;
   material_count: number;
   total_minutes?: number | null;
@@ -392,7 +416,7 @@ export interface BomStructurePage {
   size: number;
   pages: number;
   /** Per status for the current search (ignores the status filter). */
-  counts: { all: number; draft: number; confirmed: number; rejected: number };
+  counts: { all: number; draft: number; pending: number; confirmed: number; rejected: number };
 }
 
 export interface MinimumPrice {

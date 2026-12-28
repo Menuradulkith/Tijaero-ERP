@@ -18,12 +18,11 @@ import {
   CreditScore as CreditPaymentIcon,
   LocalAtm as CashIcon,
 } from "@mui/icons-material";
-import SearchIcon from "@mui/icons-material/Search";
-import { Box, InputAdornment, TextField, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { MasterDetailLayout, TDataGrid, type TDataGridColumn } from "@/components/tijaero";
+import { MasterDetailLayout, TDataGrid, type TDataGridColumn, TSearchBar, TSearchField } from "@/components/tijaero";
 
 interface PaymentMethodRow {
   id: string;
@@ -116,20 +115,9 @@ export default function CustomerPaymentMethodsPage() {
     <MasterDetailLayout
       title="Customer Payment Methods"
       titleSlot={
-        <TextField
-          size="small"
-          placeholder="Search payment methods..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon fontSize="small" color="action" />
-              </InputAdornment>
-            ),
-          }}
-          sx={{ width: 240, flexShrink: 0 }}
-        />
+        <TSearchBar canClear={!!search} onClear={() => setSearch("")}>
+          <TSearchField label="Search payment methods" value={search} onChange={setSearch} />
+        </TSearchBar>
       }
     >
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>

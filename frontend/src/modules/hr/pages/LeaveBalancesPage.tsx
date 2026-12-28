@@ -14,6 +14,8 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import type { GridPaginationModel } from "@mui/x-data-grid";
 import {
   FormSection, MasterDetailLayout, TDataGrid, type TDataGridColumn, TSidePanel, TStatusFilter, handleApiError, showErrorToast, showSuccessToast,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { fetchAllPages } from "@/utils/fetchAllPages";
@@ -136,25 +138,32 @@ export default function LeaveBalancesPage() {
         title="Leave Balances"
         icon={<EventAvailableIcon />}
         titleSlot={(
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField size="small" type="number" placeholder="Year" value={year} onChange={(e) => setYear(Number(e.target.value) || thisYear)} inputProps={{ min: 2000, max: 2100, "aria-label": "Year" }}
-              sx={{ width: 110, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }} />
-            <Box sx={{ width: 190, flexShrink: 0 }}>
-              <TStatusFilter
-                options={[{ value: null, label: "All Leave Types" }, ...types.map((t) => ({ value: String(t.id), label: t.name }))]}
-                value={typeId === "" ? null : String(typeId)} onChange={(v) => setTypeId(v ? Number(v) : "")}
-                label="" placeholder="All Leave Types" size="small" />
-            </Box>
-            <Box sx={{ width: 240, flexShrink: 0 }}>
-              <TStatusFilter
-                options={[{ value: null, label: "All Employees" }, ...(emps?.items ?? []).map((e) => ({ value: String(e.id), label: `${e.full_name ?? e.employee_id} (${e.employee_id})` }))]}
-                value={employeePk === "" ? null : String(employeePk)} onChange={(v) => setEmployeePk(v ? Number(v) : "")}
-                label="" placeholder="All Employees" size="small" />
-            </Box>
-            {filtersSet && (
-              <Button size="small" sx={{ textTransform: "none" }} onClick={() => { setYear(thisYear); setTypeId(""); setEmployeePk(""); }}>Clear</Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(filtersSet)} onClear={() => { setYear(thisYear); setTypeId(""); setEmployeePk(""); }}>
+            <TFilterDraft value={year} onChange={(v) => setYear(Number(v) || thisYear)}>
+              {(draft, setDraft) => (
+                <TextField
+                  size="small"
+                  type="number"
+                  inputProps={{ min: 2000, max: 2100, "aria-label": "Year" }}
+                  label="Year"
+                  value={draft}
+                  onChange={(e) => setDraft(Number(e.target.value))}
+                />
+              )}
+            </TFilterDraft>
+            <TStatusFilter
+              label="Leave Type"
+              options={[{ value: null, label: "All Leave Types" }, ...types.map((t) => ({ value: String(t.id), label: t.name }))]}
+              value={typeId === "" ? null : String(typeId)}
+              onChange={(v) => setTypeId(v ? Number(v) : "")}
+            />
+            <TStatusFilter
+              label="Employee"
+              options={[{ value: null, label: "All Employees" }, ...(emps?.items ?? []).map((e) => ({ value: String(e.id), label: `${e.full_name ?? e.employee_id} (${e.employee_id})` }))]}
+              value={employeePk === "" ? null : String(employeePk)}
+              onChange={(v) => setEmployeePk(v ? Number(v) : "")}
+            />
+          </TSearchBar>
         )}
         headerActions={canCreate ? (
           <>

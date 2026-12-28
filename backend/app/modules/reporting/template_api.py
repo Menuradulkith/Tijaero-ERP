@@ -163,6 +163,7 @@ _SAMPLE_SOURCES = {
     "journal-entry": ("app.modules.finance.accounting_models", "JournalEntry", "journal_entry_no"),
     "production-order": ("app.modules.manufacturing.models", "MfgProductionOrder", "order_no"),
     "job-card": ("app.modules.manufacturing.models", "MfgProductionOrder", "order_no"),
+    "bom-structure": ("app.modules.products.bom_structure_models", "ProductBomStructure", "product_code"),
     "voucher": ("app.modules.customers.models", "CustomerGiftVoucher", "barcode_no"),
 }
 

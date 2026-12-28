@@ -14,7 +14,6 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import FactoryIcon from "@mui/icons-material/Factory";
 import HistoryIcon from "@mui/icons-material/History";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Autocomplete,
   Box,
@@ -51,6 +50,8 @@ import {
   useCrudMutation,
   useMasterDetailState,
   useTConfirmDialog,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -72,6 +73,10 @@ const INITIAL_FORM_DATA: WorkCenterInput = {
   active: true,
   is_outside: false,
   supplier_id: null,
+  default_setup_minutes: null,
+  default_move_minutes: null,
+  default_workers: null,
+  default_outside_unit_cost: null,
 };
 
 const ACTIVE_FILTER_OPTIONS = [
@@ -83,6 +88,17 @@ const KIND_FILTER_OPTIONS = [
   { value: "inhouse", label: "In-house" },
   { value: "outside", label: "Outside work" },
 ];
+
+// The BOM defaults are optional: empty stays empty, not 0.
+const numberOrNull = (value: string | number | null | undefined) => {
+  const n = value == null || value === "" ? NaN : Number(value);
+  return isNaN(n) ? null : n;
+};
+const twoDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
+const defaultError = (n: number | null) =>
+  n == null ? null : n < 0 ? "0 or more" : !twoDecimals(n) ? "Max 2 decimals" : null;
+const workersError = (n: number | null) =>
+  n == null || (Number.isInteger(n) && n >= 1 && n <= 1000) ? null : "1 to 1000";
 
 const resetFormFromWorkCenter = (wc: WorkCenter): WorkCenterInput => ({
   code: wc.code,
@@ -97,6 +113,10 @@ const resetFormFromWorkCenter = (wc: WorkCenter): WorkCenterInput => ({
   active: wc.active,
   is_outside: !!wc.is_outside,
   supplier_id: wc.supplier_id ?? null,
+  default_setup_minutes: numberOrNull(wc.default_setup_minutes),
+  default_move_minutes: numberOrNull(wc.default_move_minutes),
+  default_workers: wc.default_workers ?? null,
+  default_outside_unit_cost: numberOrNull(wc.default_outside_unit_cost),
 });
 
 // A browse-table row with display values precomputed so the grid's own
@@ -228,7 +248,7 @@ export default function WorkCentersPage() {
 
   const createMutation = useCrudMutation({
     mutationFn: workCentersApi.create,
-    invalidateQueryKeys: [["mfg-work-centers"], ["work-centers"], ["job-cards"]],
+    invalidateQueryKeys: [["mfg-work-centers"], ["work-centers"], ["bom-work-centers"], ["job-cards"]],
     successMessage: "Work center created",
     errorMessage: "Failed to create work center",
     onSuccess: afterSave,
@@ -236,7 +256,7 @@ export default function WorkCentersPage() {
 
   const updateMutation = useCrudMutation({
     mutationFn: workCentersApi.update,
-    invalidateQueryKeys: [["mfg-work-centers"], ["work-centers"], ["job-cards"]],
+    invalidateQueryKeys: [["mfg-work-centers"], ["work-centers"], ["bom-work-centers"], ["job-cards"]],
     successMessage: "Work center updated",
     errorMessage: "Failed to update work center",
     onSuccess: afterSave,
@@ -244,7 +264,7 @@ export default function WorkCentersPage() {
 
   const deleteMutation = useCrudMutation({
     mutationFn: workCentersApi.delete,
-    invalidateQueryKeys: [["mfg-work-centers"], ["work-centers"], ["job-cards"]],
+    invalidateQueryKeys: [["mfg-work-centers"], ["work-centers"], ["bom-work-centers"], ["job-cards"]],
     successMessage: "Work center deleted",
     errorMessage: "Failed to delete work center",
     onSuccess: () => setSelectedWorkCenter(null),
@@ -262,7 +282,11 @@ export default function WorkCentersPage() {
     formData.efficiency_pct >= 1 && formData.efficiency_pct <= 300 &&
     formData.working_hours_per_day > 0 && formData.working_hours_per_day <= 24 &&
     formData.labor_rate_per_hour >= 0 &&
-    formData.overhead_rate_per_hour >= 0;
+    formData.overhead_rate_per_hour >= 0 &&
+    !defaultError(formData.default_setup_minutes) &&
+    !defaultError(formData.default_move_minutes) &&
+    !workersError(formData.default_workers) &&
+    (!formData.is_outside || !defaultError(formData.default_outside_unit_cost));
 
   const handleSave = useCallback(() => {
     if (savingRef.current) return;
@@ -274,6 +298,7 @@ export default function WorkCentersPage() {
       branch_code: formData.branch_code || null,
       // A supplier only belongs to an outside work center
       supplier_id: formData.is_outside ? formData.supplier_id || null : null,
+      default_outside_unit_cost: formData.is_outside ? formData.default_outside_unit_cost : null,
     };
     savingRef.current = true;
     const settle = { onSettled: () => { savingRef.current = false; } };
@@ -567,7 +592,7 @@ export default function WorkCentersPage() {
               />
               <Typography variant="body2" color="text.secondary" sx={{ alignSelf: "center" }}>
                 {formData.is_outside
-                  ? "Washing, embroidery, lamination and similar steps done by another company. Costed per unit: set the outside price on each BOM operation. Labour and overhead rates are not used."
+                  ? "Washing, embroidery, lamination and similar steps done by another company. Costed per unit, not by time. Labour and overhead rates are not used."
                   : "Switch on when another company does this step for you."}
               </Typography>
             </FormSection>
@@ -615,7 +640,7 @@ export default function WorkCentersPage() {
             {formData.is_outside ? (
               <FormSection title="Costing" columns={1}>
                 <Typography variant="body2" color="text.secondary">
-                  Outside work is costed per unit. Enter the supplier&apos;s price per unit on each BOM operation that uses this work center.
+                  Outside work is costed per unit. Set the supplier&apos;s usual price under BOM Defaults; each BOM can change it.
                 </Typography>
               </FormSection>
             ) : (
@@ -647,6 +672,58 @@ export default function WorkCentersPage() {
               />
             </FormSection>
             )}
+
+            {/* Copied into a BOM when this center is picked there */}
+            <FormSection title="BOM Defaults" columns={formData.is_outside ? 4 : 3}>
+              <TextField
+                label="Setup Time"
+                size="small"
+                type="number"
+                value={formData.default_setup_minutes ?? ""}
+                onChange={(e) => setFormData({ ...formData, default_setup_minutes: numberOrNull(e.target.value) })}
+                disabled={readOnly}
+                inputProps={{ min: 0, step: "any" }}
+                InputProps={{ endAdornment: <InputAdornment position="end">min</InputAdornment> }}
+                error={!!defaultError(formData.default_setup_minutes)}
+                helperText={defaultError(formData.default_setup_minutes) || "Per batch"}
+              />
+              <TextField
+                label="Workers"
+                size="small"
+                type="number"
+                value={formData.default_workers ?? ""}
+                onChange={(e) => setFormData({ ...formData, default_workers: numberOrNull(e.target.value) })}
+                disabled={readOnly}
+                inputProps={{ min: 1, step: 1 }}
+                error={!!workersError(formData.default_workers)}
+                helperText={workersError(formData.default_workers) || "People on one operation"}
+              />
+              <TextField
+                label="Move / Wait Time"
+                size="small"
+                type="number"
+                value={formData.default_move_minutes ?? ""}
+                onChange={(e) => setFormData({ ...formData, default_move_minutes: numberOrNull(e.target.value) })}
+                disabled={readOnly}
+                inputProps={{ min: 0, step: "any" }}
+                InputProps={{ endAdornment: <InputAdornment position="end">min</InputAdornment> }}
+                error={!!defaultError(formData.default_move_minutes)}
+                helperText={defaultError(formData.default_move_minutes) || "Before the next operation"}
+              />
+              {formData.is_outside && (
+                <TextField
+                  label={`Outside Price / Unit (${currencySymbol})`}
+                  size="small"
+                  type="number"
+                  value={formData.default_outside_unit_cost ?? ""}
+                  onChange={(e) => setFormData({ ...formData, default_outside_unit_cost: numberOrNull(e.target.value) })}
+                  disabled={readOnly}
+                  inputProps={{ min: 0, step: "any" }}
+                  error={!!defaultError(formData.default_outside_unit_cost)}
+                  helperText={defaultError(formData.default_outside_unit_cost) || "The supplier's usual price"}
+                />
+              )}
+            </FormSection>
 
             <FormSection title="Description" columns={1}>
               <TRemarkField
@@ -721,36 +798,12 @@ export default function WorkCentersPage() {
               Back to Work Centers
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search work centers..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter options={ACTIVE_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All Statuses" size="small" />
-              </Box>
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter options={KIND_FILTER_OPTIONS} value={filterKind} onChange={setFilterKind} label="" placeholder="All Types" size="small" />
-              </Box>
-              <Box sx={{ width: 160, flexShrink: 0 }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              {(searchQuery || filterStatus || filterBranch || filterKind) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterKind)} onClear={handleClearFilters}>
+              <TSearchField label="Search work centers" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter label="Status" options={ACTIVE_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+              <TStatusFilter label="Type" options={KIND_FILTER_OPTIONS} value={filterKind} onChange={setFilterKind} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            </TSearchBar>
           )
         }
         onRefresh={() => queryClient.invalidateQueries({ queryKey: ["mfg-work-centers"] })}

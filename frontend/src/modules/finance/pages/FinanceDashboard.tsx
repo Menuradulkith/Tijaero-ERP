@@ -62,7 +62,7 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import { TChip, TCurrency, TPageSkeleton, TBranchFilter, fmtLKR } from '@/components/tijaero';
+import { TChip, TCurrency, TPageSkeleton, TBranchFilter, fmtLKR, TSearchBar } from '@/components/tijaero';
 import { KpiSparkCard } from '@/components/dashboard';
 import { cashbookApi, bankDepositsApi } from '../api';
 import { CashbookEntry } from '../types';
@@ -567,12 +567,10 @@ export default function FinanceDashboard() {
           </Stack>
         </Box>
         <Stack direction="row" spacing={1} alignItems="center">
-          <Box sx={{ minWidth: 240 }}>
-            <TBranchFilter
-              branches={branches}
-              value={branchCode}
-              onChange={setBranchCode}
-            />
+          <Box sx={{ width: 260 }}>
+            <TSearchBar>
+              <TBranchFilter branches={branches} value={branchCode} onChange={setBranchCode} />
+            </TSearchBar>
           </Box>
           <Tooltip title="Refresh Data">
             <IconButton

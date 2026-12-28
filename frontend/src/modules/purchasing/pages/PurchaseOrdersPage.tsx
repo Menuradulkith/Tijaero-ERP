@@ -31,7 +31,6 @@ import {
     DialogContent,
     DialogTitle,
     IconButton,
-    InputAdornment,
     Paper,
     Table,
     TableBody,
@@ -42,7 +41,6 @@ import {
     Tooltip,
     Typography,
 } from "@mui/material";
-import SearchIcon from "@mui/icons-material/Search";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { GridPaginationModel } from "@mui/x-data-grid";
@@ -80,6 +78,8 @@ import {
     useTConfirmDialog,
     TActivityHistoryPanel,
   continueOrReveal,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -2210,36 +2210,17 @@ export default function PurchaseOrdersPage() {
               Back to Purchase Orders
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search PO No"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
+            <TSearchBar canClear={!!(searchQuery || filterBranch || filterSupplier || filterStatus)} onClear={handleClearFilters}>
+              <TSearchField label="Search PO No" value={searchQuery} onChange={setSearchQuery} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TSupplierFilter
+                label="Supplier"
+                suppliers={suppliers || []}
+                value={filterSupplier}
+                onChange={setFilterSupplier}
               />
-              <Box sx={{ width: 160, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              <Box sx={{ width: 180, flexShrink: 0 }}>
-                <TSupplierFilter suppliers={suppliers || []} value={filterSupplier} onChange={setFilterSupplier} label="" placeholder="All Suppliers" size="small" />
-              </Box>
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TStatusFilter options={PO_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All Statuses" size="small" />
-              </Box>
-              {(searchQuery || filterBranch || filterSupplier || filterStatus) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+              <TStatusFilter label="Status" options={PO_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+            </TSearchBar>
           )
         }
         headerActions={

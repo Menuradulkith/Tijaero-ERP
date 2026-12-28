@@ -6,7 +6,6 @@ import {
   Button,
   TextField,
   MenuItem,
-  InputAdornment,
   IconButton,
   Tooltip,
   Table,
@@ -30,7 +29,6 @@ import {
   AccountBalance as StatutoryIcon,
   DoneAll as CompleteIcon,
   Send as SubmitIcon,
-  Search as SearchIcon,
   ArrowBack as ArrowBackIcon,
   OpenInNew as OpenInNewIcon,
   Payments as PayrollIcon,
@@ -55,6 +53,9 @@ import {
   useTConfirmDialog,
   type TDataGridColumn,
   type TFilterStatusOption,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 import { payrollBatchApi, statutoryReturnsApi } from "@/modules/hr/api";
 import { usePermission } from "@/auth/permissions";
@@ -852,54 +853,28 @@ export default function PayrollProcessingPage() {
               Back to Payroll Batches
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search batch / period"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              />
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={STATUS_FILTER_OPTIONS}
-                  value={filterStatus}
-                  onChange={setFilterStatus}
-                  label=""
-                  placeholder="All Statuses"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 130, flexShrink: 0 }}>
-                <TextField
-                  select
-                  size="small"
-                  fullWidth
-                  value={filterYear}
-                  onChange={(e) => setFilterYear(e.target.value)}
-                  SelectProps={{ displayEmpty: true }}
-                >
-                  <MenuItem value="">All Years</MenuItem>
-                  {yearOptions.map((y) => (
-                    <MenuItem key={y} value={String(y)}>
-                      {y}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              </Box>
-              {hasFilters && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={hasFilters} onClear={handleClearFilters}>
+              <TSearchField label="Search batch / period" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter label="Status" options={STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+              <TFilterDraft value={filterYear} onChange={(v) => setFilterYear(v)}>
+                {(draft, setDraft) => (
+                  <TextField
+                    select
+                    size="small"
+                    label="Year"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value as typeof draft)}
+                  >
+                    <MenuItem value="">All Years</MenuItem>
+                    {yearOptions.map((y) => (
+                                        <MenuItem key={y} value={String(y)}>
+                                          {y}
+                                        </MenuItem>
+                                      ))}
+                  </TextField>
+                )}
+              </TFilterDraft>
+            </TSearchBar>
           )
         }
         headerActions={

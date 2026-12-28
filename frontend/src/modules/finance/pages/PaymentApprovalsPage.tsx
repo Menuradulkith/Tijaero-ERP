@@ -23,7 +23,6 @@ import {
   DialogContent,
   DialogActions,
   IconButton,
-  InputAdornment,
   Tooltip,
 } from "@mui/material";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
@@ -32,7 +31,6 @@ import CancelIcon from "@mui/icons-material/Cancel";
 import HistoryIcon from "@mui/icons-material/History";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import PaymentIcon from "@mui/icons-material/Payment";
-import SearchIcon from "@mui/icons-material/Search";
 
 // Import tijaero components
 import {
@@ -47,7 +45,6 @@ import {
   TStatusFilter,
   SortOption,
   TDetailSkeleton,
-  showSuccessToast,
   showErrorToast,
   modernTableStyles,
   TConfirmDialog,
@@ -55,6 +52,8 @@ import {
   useCrudMutation,
   fmtLKR,
   TActivityHistoryPanel,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 
@@ -819,33 +818,16 @@ export default function PaymentApprovalsPage() {
         title="Payment Approvals"
         icon={<FactCheckIcon color="primary" />}
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search payments..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+            <TSearchField label="Search payments" value={searchQuery} onChange={setSearchQuery} />
+            <TStatusFilter
+              label="Status"
+              options={PAYMENT_STATUS_FILTER_OPTIONS}
+              value={filterStatus}
+              onChange={setFilterStatus}
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TStatusFilter options={PAYMENT_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" size="small" />
-            </Box>
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" size="small" />
-            </Box>
-            {(searchQuery || filterStatus || filterBranch) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+          </TSearchBar>
         }
         onRefresh={() => {
           queryClient.invalidateQueries({ queryKey: ["supplier-payments"] });

@@ -19,7 +19,6 @@ import {
   Button,
   Card,
   CardContent,
-  InputAdornment,
   Paper,
   Skeleton,
   Tab,
@@ -29,7 +28,6 @@ import {
   TableHead,
   TableRow,
   Tabs,
-  TextField,
   Typography,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
@@ -51,6 +49,8 @@ import {
   TDetailSkeleton,
   modernTableStyles,
   TDatePicker,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { generalLedgerApi, chartOfAccountsApi } from "@/modules/finance/api";
@@ -811,58 +811,22 @@ export default function GeneralLedgerPage() {
       title="General Ledger"
       icon={<AccountBalanceIcon color="primary" />}
       titleSlot={
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-          <TextField
-            size="small"
-            placeholder="Search accounts..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" color="action" />
-                </InputAdornment>
-              ),
-            }}
-            sx={{ width: 190, flexShrink: 0 }}
+        <TSearchBar canClear={!!(searchQuery || filterAccountType || docSearch)} onClear={handleClearFilters}>
+          <TSearchField label="Search accounts" value={searchQuery} onChange={setSearchQuery} />
+          <TSearchField label="Find document (INV-, EXP-, JE-...)" value={docSearch} onChange={setDocSearch} />
+          <TSearchableSelect
+            label="Type"
+            value={filterAccountType}
+            onChange={(val) => setFilterAccountType(val as string | null)}
+            options={ACCOUNT_TYPE_OPTIONS.map((t) => ({
+              value: t.value,
+              label: t.label,
+              color: t.color,
+            }))}
+            showAllOption
+            allOptionLabel="All Types"
           />
-          <TextField
-            size="small"
-            placeholder="Find document (INV-, EXP-, JE-...)"
-            value={docSearch}
-            onChange={(e) => setDocSearch(e.target.value)}
-            inputProps={{ "aria-label": "Find a document by its number", maxLength: 100 }}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" color="action" />
-                </InputAdornment>
-              ),
-            }}
-            sx={{ width: 250, flexShrink: 0 }}
-          />
-          <Box sx={{ width: 170, flexShrink: 0 }}>
-            <TSearchableSelect
-              label=""
-              value={filterAccountType}
-              onChange={(val) => setFilterAccountType(val as string | null)}
-              options={ACCOUNT_TYPE_OPTIONS.map((t) => ({
-                value: t.value,
-                label: t.label,
-                color: t.color,
-              }))}
-              showAllOption
-              allOptionLabel="All Types"
-              placeholder="Search types..."
-              size="small"
-            />
-          </Box>
-          {(searchQuery || filterAccountType || docSearch) && (
-            <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-              Clear
-            </Button>
-          )}
-        </Box>
+        </TSearchBar>
       }
       onRefresh={handleRefresh}
       isLoading={accountsLoading || glLoading || docLoading}

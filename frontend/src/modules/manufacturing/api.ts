@@ -9,8 +9,6 @@ import {
   QuoteDemandLine,
   ReorderRule,
   ReorderRuleInput,
-  BOMInput,
-  BOMUpdateInput,
   JobCard,
   ManufacturingDashboard,
   MaterialMoveInput,
@@ -63,20 +61,6 @@ export const workCentersApi = {
 export const bomsApi = {
   getAll: async (params?: { q?: string; status?: string; product_id?: number; material_id?: number }): Promise<BOM[]> =>
     (await apiClient.get(`${BASE}/boms`, { params })).data,
-  getById: async (id: number): Promise<BOM> => (await apiClient.get(`${BASE}/boms/${id}`)).data,
-  create: async (data: BOMInput): Promise<BOM> => (await apiClient.post(`${BASE}/boms`, data)).data,
-  update: async ({ id, data }: { id: number; data: BOMUpdateInput }): Promise<BOM> =>
-    (await apiClient.put(`${BASE}/boms/${id}`, data)).data,
-  delete: async (id: number): Promise<void> => {
-    await apiClient.delete(`${BASE}/boms/${id}`);
-  },
-  activate: async (id: number): Promise<BOM> => (await apiClient.post(`${BASE}/boms/${id}/activate`)).data,
-  setDefault: async (id: number): Promise<BOM> => (await apiClient.post(`${BASE}/boms/${id}/set-default`)).data,
-  archive: async (id: number): Promise<BOM> => (await apiClient.post(`${BASE}/boms/${id}/archive`)).data,
-  copy: async ({ id, version }: { id: number; version: string }): Promise<BOM> =>
-    (await apiClient.post(`${BASE}/boms/${id}/copy`, { version })).data,
-  updateProductCost: async (id: number): Promise<BOM> =>
-    (await apiClient.post(`${BASE}/boms/${id}/update-product-cost`)).data,
 };
 
 export const productionOrdersApi = {

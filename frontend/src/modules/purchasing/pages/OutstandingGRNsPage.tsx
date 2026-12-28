@@ -12,7 +12,6 @@ import { exportToCSV } from "@/utils/csvExport";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { useNavigate } from "react-router-dom";
 import {
-  Autocomplete,
   Box,
   Button,
   Card,
@@ -27,7 +26,6 @@ import {
   TableHead,
   TableRow,
   TableSortLabel,
-  TextField,
   Typography,
 } from "@mui/material";
 import AssessmentIcon from "@mui/icons-material/Assessment";
@@ -42,8 +40,10 @@ import {
   DetailPanelHeader,
   fmtLKR,
   handleApiError,
-  modernTableStyles,
   showErrorToast,
+  TSearchBar,
+  TBranchFilter,
+  TSupplierFilter,
 } from "@/components/tijaero";
 
 import {
@@ -335,55 +335,20 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
 
       <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
         {/* Filters */}
-        <Paper sx={{ p: 2, mb: 2 }}>
-          <Box
-            sx={{
-              display: "flex",
-              gap: 2,
-              flexWrap: "wrap",
-              alignItems: "center",
-            }}
-          >
-            <Autocomplete
-              size="small"
-              options={suppliers}
-              getOptionLabel={(o) => o.company_name}
-              value={selectedSupplier}
-              onChange={(_, v) => setSelectedSupplier(v)}
-              renderInput={(params) => (
-                <TextField {...params} label="Filter by Supplier" />
-              )}
-              sx={{ minWidth: 250 }}
+        <Box sx={{ mb: 2 }}>
+          <TSearchBar canClear={!!selectedSupplier || selectedBranch !== "all"} onClear={handleReset}>
+            <TSupplierFilter
+              suppliers={suppliers}
+              value={selectedSupplier?.id ?? null}
+              onChange={(id) => setSelectedSupplier(suppliers.find((s) => s.id === id) || null)}
             />
-            <Autocomplete
-              size="small"
-              options={[
-                { branch_code: "all", branch_name: "All Branches" },
-                ...branches,
-              ]}
-              getOptionLabel={(o) =>
-                o.branch_code === "all"
-                  ? o.branch_name
-                  : `${o.branch_name} (${o.branch_code})`
-              }
-              value={
-                branches.find((b) => b.branch_code === selectedBranch) || {
-                  branch_code: "all",
-                  branch_name: "All Branches",
-                }
-              }
-              onChange={(_, v) => setSelectedBranch(v?.branch_code || "all")}
-              renderInput={(params) => (
-                <TextField {...params} label="Filter by Branch" />
-              )}
-              sx={{ minWidth: 220 }}
-              disableClearable
+            <TBranchFilter
+              branches={branches}
+              value={selectedBranch === "all" ? null : selectedBranch}
+              onChange={(v) => setSelectedBranch(v ?? "all")}
             />
-            <Button size="small" variant="text" onClick={handleReset}>
-              Reset
-            </Button>
-          </Box>
-        </Paper>
+          </TSearchBar>
+        </Box>
 
         {/* Summary Cards */}
         <Grid container spacing={2} sx={{ mb: 2 }}>

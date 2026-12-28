@@ -119,6 +119,40 @@ export const TPrintPreviewDialog: React.FC<TPrintPreviewDialogProps> = ({
         return urlObj.pathname + urlObj.search;
     }, [documentType, documentId, showHeader, showDiscount, showSignatures, templateId, customRemarks, token]);
 
+    // Loaded here and shown with srcDoc: the API forbids framing its pages (X-Frame-Options: DENY).
+    const [previewHtml, setPreviewHtml] = useState("");
+    const [previewError, setPreviewError] = useState<string | null>(null);
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
+        // Short wait so typing remarks does not load the document on every key.
+        const timer = setTimeout(async () => {
+            try {
+                const res = await fetch(reportUrl, { signal: controller.signal });
+                const body = await res.text();
+                if (controller.signal.aborted) return;
+                if (res.ok) {
+                    setPreviewHtml(body);
+                    setPreviewError(null);
+                    return;
+                }
+                let detail: unknown;
+                try {
+                    detail = JSON.parse(body).detail;
+                } catch {
+                    // Not a JSON error: use the general message.
+                }
+                setPreviewError(typeof detail === "string" ? detail : "Could not load the preview.");
+            } catch {
+                if (!controller.signal.aborted) setPreviewError("Could not load the preview.");
+            }
+        }, 200);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [open, reportUrl]);
+
     const handlePrint = () => {
         const printUrl = new URL(reportUrl, window.location.origin);
         printUrl.pathname = `${printUrl.pathname}/pdf`;
@@ -267,13 +301,20 @@ export const TPrintPreviewDialog: React.FC<TPrintPreviewDialogProps> = ({
                             borderRadius: 1
                         }}
                     >
-                        <iframe
-                            src={reportUrl}
-                            width="100%"
-                            height="100%"
-                            style={{ border: "none" }}
-                            title="Print Preview"
-                        />
+                        {previewError ? (
+                            <Typography color="error" sx={{ p: 3 }}>
+                                {previewError}
+                            </Typography>
+                        ) : (
+                            <iframe
+                                srcDoc={previewHtml}
+                                sandbox="allow-same-origin"
+                                width="100%"
+                                height="100%"
+                                style={{ border: "none" }}
+                                title="Print Preview"
+                            />
+                        )}
                     </Paper>
                 </Box>
 

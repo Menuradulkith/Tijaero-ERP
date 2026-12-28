@@ -16,6 +16,7 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TDatePicker,
+  TSearchBar,
 } from "@/components/tijaero";
 import { costCentersApi } from "@/modules/finance/api/costCenters";
 import { localDateISO } from "@/utils/formatters";
@@ -92,25 +93,10 @@ export default function CostCenterProfitPage() {
     <MasterDetailLayout
       title="Profit by Cost Center"
       titleSlot={
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-          <TDatePicker
-            size="small"
-            value={dateFrom}
-            onChange={(v) => setDateFrom(v ?? "")}
-            inputProps={{ "aria-label": "From date" }}
-            sx={{ width: 150, flexShrink: 0 }}
-          />
-          <Typography variant="body2" color="text.secondary">
-            to
-          </Typography>
-          <TDatePicker
-            size="small"
-            value={dateTo}
-            onChange={(v) => setDateTo(v ?? "")}
-            inputProps={{ "aria-label": "To date" }}
-            sx={{ width: 150, flexShrink: 0 }}
-          />
-        </Box>
+        <TSearchBar>
+          <TDatePicker label="Date From" value={dateFrom} onChange={(v) => setDateFrom(v ?? "")} />
+          <TDatePicker label="Date To" value={dateTo} onChange={(v) => setDateTo(v ?? "")} />
+        </TSearchBar>
       }
       onRefresh={valid ? () => refetch() : undefined}
       isLoading={isFetching}
