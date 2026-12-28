@@ -298,6 +298,8 @@ class PayrollSettingsIn(BaseModel):
     ot_multiplier: Annotated[Decimal, BeforeValidator(_money), Field(ge=1, le=5)] = Decimal("1.5")
     ot_divisor: int = Field(240, ge=100, le=400)
     deduct_late: bool = False
+    deduct_absence: bool = False
+    ot_min_minutes: int = Field(0, ge=0, le=240)
     stamp_duty_amount: Annotated[Decimal, BeforeValidator(_money), Field(ge=0, le=10000)] = Decimal("25")
     stamp_duty_threshold: Money = Decimal("25000")
     gratuity_enabled: bool = True

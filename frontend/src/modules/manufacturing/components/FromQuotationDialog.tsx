@@ -131,7 +131,7 @@ export default function FromQuotationDialog({ open, branchCode, onClose, onCreat
       submitText="Create Production Order"
     >
       <Typography variant="body2" color="text.secondary">
-        Open lines of approved quotations for items with an active BOM. The output is reserved for the customer's line.
+        Open lines of approved quotations for products with an active BOM. The output is reserved for the customer's line.
       </Typography>
       <TextField
         size="small"
@@ -166,7 +166,7 @@ export default function FromQuotationDialog({ open, branchCode, onClose, onCreat
             {rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={8} sx={modernTableStyles.emptyCell}>
-                  {isLoading ? "Loading..." : "No open quotation lines for manufactured items"}
+                  {isLoading ? "Loading..." : "No open quotation lines for products with an active BOM"}
                 </TableCell>
               </TableRow>
             ) : (

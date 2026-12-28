@@ -532,6 +532,7 @@ class PayrollService:
             approved_by=b.approved_by,
             approved_date=str(b.approved_date) if b.approved_date else None,
             salary_payment_date=str(b.salary_payment_date) if b.salary_payment_date else None,
+            attendance_from=b.attendance_from, attendance_to=b.attendance_to,
             salary_payment_reference=b.salary_payment_reference,
             statutory_payment_date=str(b.statutory_payment_date) if b.statutory_payment_date else None,
             statutory_payment_reference=b.statutory_payment_reference,
@@ -563,7 +564,7 @@ class PayrollService:
         sales_commission: Decimal = Decimal("0"),
         factor: Decimal = Decimal("1"),
         nopay_days: Decimal = Decimal("0"),
-        days_in_month: int = 30,
+        days_in_month: int = 30,   # divisor of a no-pay day: the month's working days (same unit as nopay_days)
         epf_applicable: bool = True,
         settings=None,
         ot_minutes: int = 0,
@@ -601,7 +602,8 @@ class PayrollService:
         hourly = rate_base / Decimal(settings.ot_divisor or 240)
         ot_hours = q2(Decimal(ot_minutes) / 60) if (settings.pay_overtime and ot_eligible and ot_minutes > 0) else z
         overtime = q2(hourly * ot_hours * Decimal(settings.ot_multiplier)) if ot_hours else z
-        nopay = q2(rate_base / Decimal(days_in_month) * nopay_days) if nopay_days > 0 else z
+        # Never more than the month's (pro-rated) EPF earnings: a whole month away is a whole month unpaid
+        nopay = min(q2(rate_base / Decimal(days_in_month or 30) * nopay_days), basic + liable) if nopay_days > 0 else z
         late_auto = q2(hourly * Decimal(late_minutes) / 60) if (settings.deduct_late and late_minutes > 0) else z
 
         gross_salary = basic + allowances + sales_commission + overtime
@@ -623,11 +625,12 @@ class PayrollService:
             late_deductions += d.late_deductions or z
             salary_advance_repayment += d.salary_advance_repayment or z
             loan_repayment += d.loan_repayment or z
+            parts = (d.late_deductions or z) + (d.salary_advance_repayment or z) + (d.loan_repayment or z)
             if d.other_deductions is not None:
                 other_deductions += d.other_deductions
-            elif not any([d.late_deductions, d.salary_advance_repayment, d.loan_repayment]):
-                # No component breakdown: the headline amount is a general deduction.
-                other_deductions += d.amount or z
+            elif (d.amount or z) > parts:
+                # What the headline amount holds beyond its components is a general deduction
+                other_deductions += (d.amount or z) - parts
 
         total_deductions = (epf_employee + etf_employee + stamp_duty + apit + late_deductions + salary_advance_repayment
                             + loan_repayment + other_deductions + nopay)
@@ -702,14 +705,36 @@ class PayrollService:
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"payroll-run-{payroll.payroll_year}-{payroll.payroll_month:02d}"})
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"payroll-{payroll.employee_id}-{payroll.payroll_year}-{payroll.payroll_month}"})
         self._check_manual_period(payroll.employee_id, payroll.payroll_month, payroll.payroll_year)
+        batch = self.db.query(PayrollBatch).filter(
+            PayrollBatch.payroll_month == payroll.payroll_month, PayrollBatch.payroll_year == payroll.payroll_year,
+            PayrollBatch.status != "cancelled").with_for_update().first()
+        if batch is not None and batch.status != "draft":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Payroll {batch.batch_no} for {payroll.payroll_year}-{payroll.payroll_month:02d} is already "
+                                       f"{batch.status.replace('_', ' ')}; a record can no longer be added to it")
         db_payroll = EmployeePayroll(**self._manual_values(payroll), status="draft", created_by=user_id)
         db_payroll.created_at = tz.now()
+        if batch is not None:   # joins the month's draft batch, so it is approved, paid and posted with it
+            db_payroll.payroll_batch_no = batch.batch_no
         self.db.add(db_payroll)
         self.db.flush()
+        if batch is not None:
+            self._refresh_totals(batch)
         _audit(self.db, user_id, "create", "payroll", db_payroll.id, employee=payroll.employee_id, net=str(db_payroll.net_salary))
         self.db.commit()
         self.db.refresh(db_payroll)
         return self._payroll_to_response(db_payroll)
+
+    def _refresh_totals(self, batch: PayrollBatch) -> None:
+        """Batch totals from its (not cancelled) records."""
+        z = Decimal("0")
+        rows = self.db.query(EmployeePayroll).filter(EmployeePayroll.payroll_batch_no == batch.batch_no,
+                                                     func.coalesce(EmployeePayroll.status, "draft") != "cancelled").all()
+        tot = lambda f: sum((Decimal(getattr(r, f) or 0) for r in rows), z)  # noqa: E731
+        batch.total_employees = len(rows)
+        batch.total_gross_salary, batch.total_deductions, batch.total_net_salary = tot("gross_salary"), tot("total_deductions"), tot("net_salary")
+        batch.total_employer_epf, batch.total_employer_etf = tot("epf_employer"), tot("etf_employer")
+        batch.total_employer_cost, batch.total_apit = tot("total_employer_cost"), tot("less_apit")
 
     def get_payroll(self, payroll_id: int) -> schemas.EmployeePayrollResponse:
         payroll = self.db.query(EmployeePayroll).filter(EmployeePayroll.id == payroll_id).first()
@@ -804,24 +829,19 @@ class PayrollService:
                 continue                         # not employed during this month
             worked = (last - first).days + 1
             eligible.append((profile, emp, Decimal(worked) / Decimal(days_in_month)))
-        if not eligible:
+        # Manual payroll records of the month (entered by hand, not in a batch yet) join this batch as they
+        # are, so they are approved, paid, reported and posted with everyone else; their employees are not recalculated.
+        manual_rows = self.db.query(EmployeePayroll).filter(
+            EmployeePayroll.payroll_month == month, EmployeePayroll.payroll_year == year,
+            EmployeePayroll.payroll_batch_no.is_(None), func.coalesce(EmployeePayroll.status, "draft") == "draft").all()
+        manual = {r.employee_id for r in manual_rows}
+        eligible = [e for e in eligible if e[0].employee_id not in manual]
+        if not eligible and not manual_rows:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                 detail="No employee with a salary profile is in service for this month. Set up salary profiles first.")
-
-        # An employee already paid by a manual payroll record for this month is skipped (same rule as _check_manual_period)
-        manual = {code for (code,) in self.db.query(EmployeePayroll.employee_id).filter(
-            EmployeePayroll.payroll_month == month, EmployeePayroll.payroll_year == year,
-            func.coalesce(EmployeePayroll.status, "draft") != "cancelled",
-            EmployeePayroll.employee_id.in_([e[0].employee_id for e in eligible]),
-        )}
-        if manual:
-            eligible = [e for e in eligible if e[0].employee_id not in manual]
-            if not eligible:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                                    detail=f"Every employee in service already has a payroll record for {year}-{month:02d}")
         description = data.description or f"Payroll for {year}-{month:02d}"
         if manual:
-            description = f"{description}\n[Skipped - already has a manual payroll record: {', '.join(sorted(manual))}]"[:2000]
+            description = f"{description}\n[Includes manual payroll records: {', '.join(sorted(manual))}]"[:2000]
 
         # Create the batch
         batch_no = self._generate_batch_no(month, year)
@@ -834,6 +854,9 @@ class PayrollService:
             created_by=user_id,
             created_at=tz.now(),
         )
+        from .sl_payroll import absent_days, attendance_window, working_days
+        # Attendance (overtime, late cuts, absence) is paid up to today; later days go into next month's run
+        batch.attendance_from, batch.attendance_to = attendance_window(self.db, year, month, today)
         self.db.add(batch)
         self.db.flush()
 
@@ -851,10 +874,12 @@ class PayrollService:
         count = 0
 
         # Get all approved sales commissions for this period (keyed by employee_id)
+        # Approved commissions that no payroll has taken yet, for this month or earlier (one approved after
+        # its own month's run is paid here). Each is tied to the record that pays it, further down.
         approved_commissions = self.db.query(SalesOfficerMonthlyCommission).filter(
-            SalesOfficerMonthlyCommission.fiscal_year == year,
-            SalesOfficerMonthlyCommission.fiscal_month == month,
+            SalesOfficerMonthlyCommission.fiscal_year * 100 + SalesOfficerMonthlyCommission.fiscal_month <= year * 100 + month,
             SalesOfficerMonthlyCommission.status == "approved",
+            SalesOfficerMonthlyCommission.paid_in_payroll_id.is_(None),
         ).all()
         # Build map: employee_id (int) -> total commission amount
         commission_map: Dict[int, Decimal] = {}
@@ -884,10 +909,19 @@ class PayrollService:
         from .models import HRLoanRecovery
         from app.modules.hr_core.models import HREmploymentType
         settings = payroll_settings(self.db)
-        att = attendance_minutes(self.db, [p.employee_id for p in profiles], period_start, period_end)
+        emps = [e[1] for e in eligible]
+        att = attendance_minutes(self.db, [p.employee_id for p in profiles], batch.attendance_from, batch.attendance_to,
+                                 min_ot=settings.ot_min_minutes or 0)
         # Everything looked up per employee is loaded up front, so a run costs a fixed number of queries.
         salaries = salaries_for_period(self.db, profiles, period_end)
-        nopay = self._nopay_days([e[1] for e in eligible], period_start, period_end)
+        nopay = self._nopay_days(emps, period_start, period_end)
+        # A no-pay day costs salary / working days of the month, so a whole month away is a whole month unpaid
+        month_days = working_days(self.db, emps, period_start, period_end)
+        if settings.deduct_absence:   # working days with no attendance and no leave are no-pay too
+            window_days = working_days(self.db, emps, batch.attendance_from, batch.attendance_to)
+            for code, days in absent_days(self.db, emps, batch.attendance_from, batch.attendance_to, window_days).items():
+                nopay[code] = nopay.get(code, Decimal("0")) + days
+        negative = []
 
         def _leaving(emp: Employee) -> bool:
             return bool(emp.last_working_date and emp.last_working_date <= period_end
@@ -895,6 +929,7 @@ class PayrollService:
 
         dues = loan_rules.dues_for_period(self.db, {e[1].id: _leaving(e[1]) for e in eligible}, period_str)
         pending_recoveries = []   # (payroll record, loan, amount, balance before), written after the loop
+        commission_records: Dict[int, EmployeePayroll] = {}   # employee pk -> the record that pays their commission
         for et in {e[1].employment_type_id for e in eligible} - {None}:
             self.db.get(HREmploymentType, et)   # warm the identity map: emp.employment_type then needs no query
 
@@ -922,7 +957,8 @@ class PayrollService:
             args = dict(
                 salary=salaries[profile.employee_id], deductions=period_deductions,
                 sales_commission=sales_commission, factor=factor,
-                nopay_days=nopay.get(profile.employee_id, Decimal("0")), days_in_month=days_in_month,
+                nopay_days=nopay.get(profile.employee_id, Decimal("0")),
+                days_in_month=len(month_days.get(profile.employee_id) or ()) or days_in_month,
                 epf_applicable=(et.epf_etf_applicable if et is not None else True), settings=settings,
                 ot_minutes=ot_mins, late_minutes=late_mins, ot_eligible=emp_obj.overtime_eligible is not False,
             )
@@ -953,6 +989,9 @@ class PayrollService:
             )
             self.db.add(payroll_record)
             pending_recoveries += [(payroll_record, loan, take, balance) for loan, take, balance in recoveries]
+            commission_records[emp_internal_id] = payroll_record
+            if calc["net_salary"] < 0:
+                negative.append(f"{profile.employee_id} ({calc['net_salary']})")
 
             total_gross += calc["gross_salary"]
             total_deductions += calc["total_deductions"]
@@ -963,8 +1002,27 @@ class PayrollService:
             total_apit += calc["less_apit"]
             count += 1
 
+        if negative:
+            # Nobody can be paid a negative salary, and it would understate the bank transfer of the others
+            self.db.rollback()   # nothing of the half-built batch stays
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Deductions are more than the pay of: " + ", ".join(negative[:10])
+                                       + ". Reduce or move their deductions / no-pay, then run payroll again.")
+        for r in manual_rows:
+            r.payroll_batch_no = batch_no
+            total_gross += Decimal(r.gross_salary or 0)
+            total_deductions += Decimal(r.total_deductions or 0)
+            total_net += Decimal(r.net_salary or 0)
+            total_employer_epf += Decimal(r.epf_employer or 0)
+            total_employer_etf += Decimal(r.etf_employer or 0)
+            total_employer_cost += Decimal(r.total_employer_cost or 0)
+            total_apit += Decimal(r.less_apit or 0)
+            count += 1
+        self.db.flush()   # the payroll records get their ids, in one batch
+        for comm in approved_commissions:
+            if comm.employee_id in commission_records:
+                comm.paid_in_payroll_id = commission_records[comm.employee_id].id
         if pending_recoveries:
-            self.db.flush()   # the payroll records get their ids, in one batch
             for record, loan, take, balance in pending_recoveries:
                 self.db.add(HRLoanRecovery(loan_id=loan.id, period=period_str, amount=take, payroll_id=record.id,
                                            created_by=user_id, updated_by=user_id))
@@ -1101,16 +1159,13 @@ class PayrollService:
         
         # Mark approved sales commissions as paid for employees in this batch
         # paid_in_payroll_id points at the employee's own payroll record, not the batch
-        for pr in payroll_records:
-            internal_id = self.db.query(Employee.id).filter(Employee.employee_id == pr.employee_id).scalar()
-            if internal_id is None:
-                continue
+        # Only the commissions the run put into these records: one approved after the run was never
+        # in anybody's pay and waits for the next payroll
+        if payroll_records:
             self.db.query(SalesOfficerMonthlyCommission).filter(
-                SalesOfficerMonthlyCommission.fiscal_year == batch.payroll_year,
-                SalesOfficerMonthlyCommission.fiscal_month == batch.payroll_month,
-                SalesOfficerMonthlyCommission.employee_id == internal_id,
+                SalesOfficerMonthlyCommission.paid_in_payroll_id.in_([pr.id for pr in payroll_records]),
                 SalesOfficerMonthlyCommission.status == "approved",
-            ).update({"status": "paid", "paid_in_payroll_id": pr.id, "updated_at": tz.now()}, synchronize_session=False)
+            ).update({"status": "paid", "updated_at": tz.now()}, synchronize_session=False)
 
         self.db.commit()
         self.db.refresh(batch)
@@ -1232,8 +1287,12 @@ class PayrollService:
         batch.status = DocumentStatus.CANCELLED
         _audit(self.db, user_id, "cancel", "payroll_batch", batch.id, batch=batch.batch_no)
         from . import loans as loan_rules
-        loan_rules.release_batch(self.db, [pid for (pid,) in self.db.query(EmployeePayroll.id).filter(
-            EmployeePayroll.payroll_batch_no == batch.batch_no)])
+        record_ids = [pid for (pid,) in self.db.query(EmployeePayroll.id).filter(EmployeePayroll.payroll_batch_no == batch.batch_no)]
+        loan_rules.release_batch(self.db, record_ids)
+        if record_ids:   # its commissions wait for the next run again
+            self.db.query(SalesOfficerMonthlyCommission).filter(
+                SalesOfficerMonthlyCommission.paid_in_payroll_id.in_(record_ids), SalesOfficerMonthlyCommission.status == "approved",
+            ).update({"paid_in_payroll_id": None}, synchronize_session=False)
         self.db.query(EmployeePayroll).filter(
             EmployeePayroll.payroll_batch_no == batch.batch_no
         ).update({"status": "cancelled"})
@@ -1395,6 +1454,10 @@ class SalaryProfileService:
         db_profile = self.db.query(EmployeeSalaryProfile).filter(EmployeeSalaryProfile.id == profile_id).with_for_update().first()
         if not db_profile:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Salary profile not found")
+        if self.db.query(EmployeePayroll.id).filter(EmployeePayroll.employee_id == db_profile.employee_id,
+                                                    func.coalesce(EmployeePayroll.status, "draft") != "cancelled").first():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="This employee has payroll records; the salary profile cannot be deleted (change it with a revision)")
         _audit(self.db, user_id, "delete", "salary_profile", db_profile.id, employee=db_profile.employee_id)
         self.db.delete(db_profile)
         self.db.commit()

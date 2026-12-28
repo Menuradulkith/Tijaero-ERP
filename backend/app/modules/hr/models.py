@@ -61,6 +61,10 @@ class PayrollBatch(Base, AuditMixin):
     statutory_payment_date = Column(Date, nullable=True)
     statutory_payment_reference = Column(String(200), nullable=True)
     completed_date = Column(TIMESTAMP, nullable=True)
+    # Attendance days this batch paid (overtime, late cuts, absence). Days of the month after
+    # attendance_to stay open and go into the next month's run. NULL (old batches) = whole month.
+    attendance_from = Column(Date, nullable=True)
+    attendance_to = Column(Date, nullable=True)
 
 
 class Reimbursements(Base, AuditMixin):
@@ -128,6 +132,10 @@ class HRPayrollSettings(Base, AuditMixin):
     ot_divisor = Column(Integer, nullable=False, default=240)
     # Late minutes from attendance cut at the plain hourly rate
     deduct_late = Column(Boolean, nullable=False, default=False)
+    # Working days with no attendance and no leave are cut as no-pay
+    deduct_absence = Column(Boolean, nullable=False, default=False)
+    # Overtime shorter than this on a working day is not paid (0 = every minute counts)
+    ot_min_minutes = Column(Integer, nullable=False, default=0)
     # Stamp duty on the salary receipt when gross pay is above the threshold
     stamp_duty_amount = Column(Numeric(10, 2), nullable=False, default=25)
     stamp_duty_threshold = Column(Numeric(15, 2), nullable=False, default=25000)

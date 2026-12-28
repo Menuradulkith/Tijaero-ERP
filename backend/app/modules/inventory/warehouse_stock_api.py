@@ -11,7 +11,7 @@ from math import ceil
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, case, func, literal, or_
+from sqlalchemy import and_, case, func, literal, not_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.auth.dependencies import get_current_user, get_user_branch_filter
@@ -24,6 +24,7 @@ from app.modules.common.models import Locations
 from app.modules.inventory.costing import stock_cost_expr
 from app.modules.inventory.ledger import ON_HAND_STATUSES
 from app.modules.inventory.models import SalesStock, StockTransaction
+from app.modules.manufacturing.models import MfgBOMItem
 from app.modules.materials.models import Material, MaterialCategory
 from app.modules.products.models import Category, ItemsBrand, Product
 from app.utils.csv_export import build_csv_response
@@ -70,7 +71,7 @@ _COST = stock_cost_expr()
 
 # Stock is keyed by item (central stock phase 2): rows of an item group together
 # whichever product they came in under; a row without an item (should not exist
-# after s142) groups by its product as before.
+# after s142, except products made in production) groups by its product as before.
 _LINKED = SalesStock.material_id.isnot(None)
 _UNLINKED_PID = case((SalesStock.material_id.is_(None), SalesStock.product_id))
 _ItemBrand = aliased(ItemsBrand)
@@ -78,6 +79,19 @@ _ItemBrand = aliased(ItemsBrand)
 
 def _pick(item_col, product_col):
     return case((_LINKED, item_col), else_=product_col)
+
+
+def _linked_product(*conditions):
+    """EXISTS: a product linked to the stock row's item (and meeting the conditions)."""
+    p = aliased(Product)
+    return select(p.id).where(p.material_id == SalesStock.material_id, *(c(p) for c in conditions)).exists()
+
+
+def _is_product_stock():
+    """Stock of something sold rather than used to make products: a product's own stock, or an
+    item that a product is linked to and that is not a component of any BOM."""
+    component = select(MfgBOMItem.id).where(MfgBOMItem.material_id == SalesStock.material_id).exists()
+    return or_(SalesStock.material_id.is_(None), and_(_linked_product(), not_(component)))
 
 
 @router.get("/kpis")
@@ -151,6 +165,7 @@ def warehouse_on_hand(
     category_id: Optional[int] = None,
     brand_id: Optional[int] = None,
     bucket: Optional[str] = None,
+    kind: Optional[str] = Query(None, pattern="^(items|products)$"),
     sort_by: str = "item_name",
     order: str = Query("asc", pattern="^(asc|desc)$"),
     db: Session = Depends(get_db),
@@ -169,7 +184,11 @@ def warehouse_on_hand(
     filters = [SalesStock.is_active.is_(True), SalesStock.status.in_(_LIVE), scope]
     if location_id:
         filters.append(SalesStock.location_id == location_id)
-    if category_id:  # the item's (material) category; the product's for a row without an item
+    if kind:  # items: what products are made from; products: what is sold (None = both)
+        filters.append(_is_product_stock() if kind == "products" else not_(_is_product_stock()))
+    if category_id and kind == "products":  # product categories, also for a product linked to an item
+        filters.append(_pick(_linked_product(lambda p: p.category_id == category_id), Product.category_id == category_id))
+    elif category_id:  # the item's (material) category; the product's for a row without an item
         filters.append(_pick(Material.category_id, Product.category_id) == category_id)
     if brand_id:
         filters.append(_pick(Material.items_brand_id, Product.items_brand_id) == brand_id)

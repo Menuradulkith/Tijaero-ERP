@@ -1,12 +1,14 @@
 /**
- * Manufacturing works on Item Catalog items (materials): a BOM makes an item from
- * component items, production orders make an item, reorder rules and MRP are per
- * item. Rows saved before that only carry a product, so every helper falls back to
- * the product's code / name. The linked name and picker components are in
+ * Manufacturing uses Item Catalog items (materials) as components and makes either an
+ * item or a product (a product has its own stock, separate from the Item Catalog), so
+ * every helper falls back to the product's code / name. The linked name and picker components are in
  * components/ItemFields.tsx.
  */
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { usePermission } from "@/auth/permissions";
+import { productsApi } from "@/modules/inventory/api";
+import type { Product } from "@/modules/inventory/types";
 import { materialsApi, type Material } from "@/modules/materials/api";
 
 export interface MfgItemLike {
@@ -42,11 +44,11 @@ export const mfgItemUom = (r: MfgItemLike): string => r.unit_of_measure || "-";
 export const itemOptionLabel = (m?: Pick<Material, "item_code" | "name"> | null): string =>
   m ? (m.item_code ? `${m.item_code} — ${m.name}` : m.name) : "";
 
-/** An MRP row's key: item (or, for an old product-only row, product) + branch. */
+/** An MRP row's key: item (or, for a product made without one, product) + branch. */
 export const mrpLineKey = (l: MfgItemLike & { branch_code: string }): string =>
   `${l.material_id ? `m${l.material_id}` : `p${l.product_id ?? 0}`}:${l.branch_code}`;
 
-/** What an MRP firm line sends: the item, or the product only for an old product-only row. */
+/** What an MRP firm line sends: the item, or the product for a product made without one. */
 export const mrpLineRef = (l: MfgItemLike): { material_id?: number; product_id?: number } =>
   l.material_id ? { material_id: l.material_id } : l.product_id ? { product_id: l.product_id } : {};
 
@@ -67,4 +69,18 @@ export function useMfgItems(enabled = true) {
   const items: Material[] = useMemo(() => (data || []).filter((m) => m.item_type !== "expense"), [data]);
   const itemById = useMemo(() => new Map(items.map((m) => [m.id, m])), [items]);
   return { items, itemById, isLoading };
+}
+
+/** Active products that can be produced (services are left out), plus a lookup by id. */
+export function useMfgProducts() {
+  const canView = usePermission("products", "view");
+  const { data, isLoading } = useQuery({
+    queryKey: ["products", "active-all"],
+    queryFn: () => productsApi.getAll(0, 100000, true),
+    staleTime: 60 * 1000,
+    enabled: canView,
+  });
+  const products: Product[] = useMemo(() => (data || []).filter((p) => p.item_type !== "service"), [data]);
+  const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  return { products, productById, isLoading };
 }

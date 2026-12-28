@@ -445,13 +445,27 @@ class TimeService:
         self.db.delete(row)
         self.db.commit()
 
+    def _list_for_year(self, pinned: Optional[m.HRHolidayList], year: int) -> Optional[int]:
+        """A holiday list belongs to one year. In another year the employee's list gives way to the
+        list of the same name for that year ("Head office 2026" -> "Head office 2027"), else to that
+        year's default list."""
+        if pinned is not None and pinned.year == year:
+            return pinned.id
+        L = m.HRHolidayList
+        if pinned is not None:
+            twin = self.db.query(L.id).filter(L.year == year, L.active.is_(True),
+                                              L.name == pinned.name.replace(str(pinned.year), str(year))).first()
+            if twin:
+                return twin[0]
+        default = self.db.query(L.id).filter(L.is_default.is_(True), L.year == year).first()
+        return default[0] if default else None
+
     def holiday_dates(self, list_id: Optional[int], start: date, end: date) -> set:
-        if not list_id:
-            default = self.db.query(m.HRHolidayList.id).filter(m.HRHolidayList.is_default.is_(True), m.HRHolidayList.year == start.year).first()
-            list_id = default[0] if default else None
-        if not list_id:
+        pinned = self.db.query(m.HRHolidayList).filter(m.HRHolidayList.id == list_id).first() if list_id else None
+        ids = {self._list_for_year(pinned, y) for y in range(start.year, end.year + 1)} - {None}
+        if not ids:
             return set()
-        rows = self.db.query(m.HRHoliday.holiday_date).filter(m.HRHoliday.holiday_list_id == list_id,
+        rows = self.db.query(m.HRHoliday.holiday_date).filter(m.HRHoliday.holiday_list_id.in_(ids),
                                                               m.HRHoliday.holiday_date.between(start, end)).all()
         return {r[0] for r in rows}
 
@@ -674,10 +688,10 @@ class LeavePolicyService:
                     prev = self.db.query(m.HRLeaveAllocation).filter(
                         m.HRLeaveAllocation.employee_pk == emp.id, m.HRLeaveAllocation.leave_type_id == lt.id,
                         m.HRLeaveAllocation.year == data.year - 1).first()
-                    if prev:
-                        used, pending = self._usage(emp, lt, data.year - 1)
-                        left = prev.allocated + prev.carried_forward + prev.adjustment - used - pending
-                        carried = float(max(0.0, min(left, lt.carry_forward_max)))
+                    used, pending = self._usage(emp, lt, data.year - 1)
+                    # no allocation row for last year: the employee was on the type's standard entitlement
+                    base = (prev.allocated + prev.carried_forward + prev.adjustment) if prev else self._entitlement_for(emp, lt, data.year - 1)
+                    carried = float(max(0.0, min(base - used - pending, lt.carry_forward_max)))
                 row = self.db.query(m.HRLeaveAllocation).filter(
                     m.HRLeaveAllocation.employee_pk == emp.id, m.HRLeaveAllocation.leave_type_id == lt.id,
                     m.HRLeaveAllocation.year == data.year).with_for_update().first()
@@ -792,6 +806,15 @@ class LieuLeaveService:
         att = self.db.query(Attendance).filter(Attendance.employee_id == emp.employee_id, Attendance.date == data.worked_date).first()
         if not att or not (att.work_mins or 0) > 0:
             raise HTTPException(status_code=400, detail=f"No attendance with working time on {data.worked_date}")
+        if (att.ot_mins or 0) > 0:
+            # The day is compensated once: by overtime pay or by a lieu day, not both
+            from app.modules.attendance.service import _payroll_open
+            try:
+                _payroll_open(self.db, data.worked_date)
+            except HTTPException:
+                raise HTTPException(status_code=400, detail=f"Work on {data.worked_date} was already paid as overtime by payroll; "
+                                                            "a lieu day cannot be given as well")
+            att.ot_mins = 0
         tag = f"[lieu {data.worked_date.isoformat()}]"
         row = self.db.query(m.HRLeaveAllocation).filter(
             m.HRLeaveAllocation.employee_pk == emp.id, m.HRLeaveAllocation.leave_type_id == lt.id,

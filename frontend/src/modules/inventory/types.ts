@@ -437,7 +437,7 @@ export interface ProductCreate {
   required_certificate?: string;
   // Initial minimum selling price, saved in the same transaction as the product.
   minimum_selling_price?: number;
-  // Linked Item Catalog item; omit to let the backend create one for a stocked product.
+  // Linked Item Catalog item; omitted = not linked (saving a product never creates an item).
   material_id?: number;
 }
 

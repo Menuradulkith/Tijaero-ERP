@@ -1,6 +1,6 @@
 /** UI pieces shared by the Design Brief and Design Detail tabs. */
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Autocomplete,
@@ -230,7 +230,10 @@ export function AuditCaption({
   );
 }
 
-/** Card holding the lines table: title + count on the left, "Add Item" on the right while editing. */
+/**
+ * Card holding the lines: title + count on top, "Add Item" below the last line while editing, so the
+ * next item can be added right where the user is (no scrolling back up).
+ */
 export function LinesCard({
   title,
   icon,
@@ -250,6 +253,15 @@ export function LinesCard({
   hint?: string;
   children: ReactNode;
 }) {
+  const footerRef = useRef<HTMLDivElement>(null);
+  const justAdded = useRef(false);
+  // After "Add Item", bring the new line and the button (now below it) into view.
+  useEffect(() => {
+    if (!justAdded.current) return;
+    justAdded.current = false;
+    footerRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [count]);
+
   return (
     <Paper variant="outlined" sx={{ overflow: "hidden" }}>
       <Box
@@ -265,20 +277,25 @@ export function LinesCard({
             {hint}
           </Typography>
         )}
-        {editing && (
+      </Box>
+      {children}
+      {editing && (
+        <Box ref={footerRef} sx={{ px: 2, py: 1.5, borderTop: 1, borderColor: "divider" }}>
           <Button
-            size="small"
-            variant="contained"
+            fullWidth
+            variant="outlined"
             startIcon={<AddIcon />}
-            onClick={onAdd}
+            onClick={() => {
+              justAdded.current = true;
+              onAdd();
+            }}
             disabled={disabled}
-            sx={{ ml: "auto" }}
+            sx={{ borderStyle: "dashed" }}
           >
             Add Item
           </Button>
-        )}
-      </Box>
-      {children}
+        </Box>
+      )}
     </Paper>
   );
 }

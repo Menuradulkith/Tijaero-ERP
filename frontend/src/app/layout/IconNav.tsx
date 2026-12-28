@@ -54,6 +54,7 @@ const PAGE_PERMISSIONS: Record<string, { resource: string; action: string }> = {
   "/product-catalogs/brands": { resource: "brands", action: "view" },
   "/warehouse": { resource: "sales_stock", action: "view" },
   "/warehouse/stock": { resource: "sales_stock", action: "view" },
+  "/warehouse/product-stock": { resource: "sales_stock", action: "view" },
   "/warehouse/movements": { resource: "sales_stock", action: "view" },
   "/warehouse/stock-counts": { resource: "stock_count", action: "view" },
 };
@@ -210,6 +211,12 @@ const allPages = [
     text: "Stock",
     path: "/warehouse/stock",
     keywords: ["stocks", "stock summary", "on hand", "stock position", "lots", "serials", "inventory"],
+    module: "/warehouse",
+  },
+  {
+    text: "Product Stock",
+    path: "/warehouse/product-stock",
+    keywords: ["finished goods", "product on hand", "products in stock"],
     module: "/warehouse",
   },
   {

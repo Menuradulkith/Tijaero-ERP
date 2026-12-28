@@ -576,7 +576,7 @@ def _po_item_material(db: Session, it: Dict):
     """The Item Catalog item a PO line buys: material_id, or the item of product_id."""
     from app.modules.materials.models import Material
     from app.modules.products.models import Product
-    from app.modules.purchasing.items import ensure_product_item
+    from app.modules.purchasing.items import product_item_id
 
     if it.get("material_id"):
         material = db.query(Material).filter(Material.id == int(it["material_id"])).first()
@@ -588,7 +588,7 @@ def _po_item_material(db: Session, it: Dict):
     product = db.query(Product).filter(Product.id == int(it["product_id"])).first()
     if not product:
         raise ToolError(f"Product {it['product_id']} not found.")
-    mid = ensure_product_item(db, product)
+    mid = product_item_id(product)
     if not mid:
         raise ToolError(f"Product '{product.name}' has no Item Catalog item, so it cannot be bought.")
     return db.get(Material, mid)

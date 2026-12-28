@@ -128,14 +128,96 @@ def revisions_of(db: Session, employee_id: str) -> List[dict]:
 
 
 # ─────────────────────────────── attendance ───────────────────────────────
-def attendance_minutes(db: Session, employee_ids: List[str], start: date, end: date) -> Dict[str, tuple]:
-    """employee_id -> (overtime minutes, late minutes) inside the period."""
-    if not employee_ids:
+def attendance_minutes(db: Session, employee_ids: List[str], start: date, end: date, min_ot: int = 0) -> Dict[str, tuple]:
+    """employee_id -> (overtime minutes, late minutes) inside the period.
+
+    A day's overtime below ``min_ot`` minutes is not paid. Late minutes on a day with approved leave
+    (a half day taken in the morning, say) are not cut: the leave already covers that time."""
+    from sqlalchemy import and_, case, exists
+    from app.modules.attendance.models import Leaves
+
+    if not employee_ids or end < start:
         return {}
-    rows = (db.query(Attendance.employee_id, func.coalesce(func.sum(Attendance.ot_mins), 0), func.coalesce(func.sum(Attendance.late_mins), 0))
+    on_leave = exists().where(and_(Leaves.employee_id == Attendance.employee_id, Leaves.status == "approved",
+                                   Leaves.from_date <= Attendance.date, Leaves.to_date >= Attendance.date))
+    ot = case((func.coalesce(Attendance.ot_mins, 0) >= max(min_ot, 1), Attendance.ot_mins), else_=0)
+    late = case((on_leave, 0), else_=func.coalesce(Attendance.late_mins, 0))
+    rows = (db.query(Attendance.employee_id, func.coalesce(func.sum(ot), 0), func.coalesce(func.sum(late), 0))
             .filter(Attendance.employee_id.in_(employee_ids), Attendance.date >= start, Attendance.date <= end)
             .group_by(Attendance.employee_id).all())
-    return {e: (int(ot or 0), int(late or 0)) for e, ot, late in rows}
+    return {e: (int(o or 0), int(l or 0)) for e, o, l in rows}
+
+
+def month_end(year: int, month: int) -> date:
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def attendance_cutoff(batch: PayrollBatch) -> date:
+    """Last attendance day the batch paid (old batches: the whole month)."""
+    return batch.attendance_to or month_end(batch.payroll_year, batch.payroll_month)
+
+
+def attendance_window(db: Session, year: int, month: int, today: date) -> tuple:
+    """Attendance days a run for this month pays: from the day after last month's cut-off (so the days
+    worked after an early run are not lost) up to today or the month end."""
+    start = date(year, month, 1)
+    py, pm = (year, month - 1) if month > 1 else (year - 1, 12)
+    prev = (db.query(PayrollBatch).filter(PayrollBatch.payroll_year == py, PayrollBatch.payroll_month == pm,
+                                          PayrollBatch.status != "cancelled").first())
+    if prev is not None and prev.attendance_to and prev.attendance_to < month_end(py, pm):
+        start = date.fromordinal(prev.attendance_to.toordinal() + 1)
+    return start, min(month_end(year, month), today)
+
+
+def working_days(db: Session, emps: List[Employee], start: date, end: date) -> Dict[str, set]:
+    """employee code -> the dates between start and end that are working days on their shift and
+    holiday list (a few queries per distinct shift / holiday list, not per employee)."""
+    from app.modules.hr_core.models import HRShift
+    from app.modules.hr_core.service import TimeService
+
+    if end < start:
+        return {e.employee_id: set() for e in emps}
+    time_svc = TimeService(db)
+    default = time_svc.default_shift()
+    shifts = {s.id: s for s in db.query(HRShift).filter(HRShift.id.in_({e.shift_id for e in emps if e.shift_id}))} if emps else {}
+    span = [date.fromordinal(o) for o in range(start.toordinal(), end.toordinal() + 1)]
+    cache: Dict[tuple, set] = {}
+    out = {}
+    for e in emps:
+        key = (e.shift_id, e.holiday_list_id)
+        if key not in cache:
+            shift = shifts.get(e.shift_id) or default
+            offs = {int(x) for x in (shift.weekly_off_days if shift else "6").split(",") if x != ""}
+            holidays = time_svc.holiday_dates(e.holiday_list_id, start, end)
+            cache[key] = {d for d in span if d.weekday() not in offs and d not in holidays}
+        out[e.employee_id] = cache[key]
+    return out
+
+
+def absent_days(db: Session, emps: List[Employee], start: date, end: date, working: Dict[str, set]) -> Dict[str, Decimal]:
+    """Working days inside [start, end] with neither attendance nor approved leave, per employee code
+    (only while the employee was employed)."""
+    from app.modules.attendance.models import Leaves
+
+    if not emps or end < start:
+        return {}
+    codes = [e.employee_id for e in emps]
+    present: Dict[str, set] = {}
+    for code, day in db.query(Attendance.employee_id, Attendance.date).filter(
+            Attendance.employee_id.in_(codes), Attendance.date >= start, Attendance.date <= end):
+        present.setdefault(code, set()).add(day)
+    for code, a, b in db.query(Leaves.employee_id, Leaves.from_date, Leaves.to_date).filter(
+            Leaves.employee_id.in_(codes), Leaves.status == "approved", Leaves.from_date <= end, Leaves.to_date >= start):
+        for o in range(max(a, start).toordinal(), min(b, end).toordinal() + 1):
+            present.setdefault(code, set()).add(date.fromordinal(o))
+    out = {}
+    for e in emps:
+        first = max(start, e.date_of_joining) if e.date_of_joining else start
+        last = min(end, e.last_working_date) if e.last_working_date else end
+        days = {d for d in working.get(e.employee_id, set()) if first <= d <= last} - present.get(e.employee_id, set())
+        if days:
+            out[e.employee_id] = Decimal(len(days))
+    return out
 
 
 # ─────────────────────────────── statutory returns ───────────────────────────────

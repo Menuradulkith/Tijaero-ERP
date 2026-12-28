@@ -57,7 +57,7 @@ def limited(make_user, api, superuser, two):
 
 # ───────────────────────────── payroll ─────────────────────────────
 class TestPayrollRun:
-    def test_run_skips_an_employee_who_already_has_a_manual_record(self, superclient, make_employee):  # HR-01
+    def test_a_manual_record_joins_the_batch_and_is_not_recalculated(self, superclient, make_employee):  # HR-01
         a, b = make_employee(), make_employee()
         _profile(superclient, a)
         _profile(superclient, b)
@@ -65,12 +65,22 @@ class TestPayrollRun:
         assert manual.status_code == 201, manual.text
         batch = _run(superclient)
         codes = [r["employee_id"] for r in batch["payroll_records"]]
-        assert a.employee_id not in codes and b.employee_id in codes
+        assert codes.count(a.employee_id) == 1 and b.employee_id in codes
         assert a.employee_id in batch["description"]
-        # one record each for the month, never two
+        # one record each for the month, never two: the manual one, as entered, now inside the batch
         mine = [p for p in superclient.get(f"{HR}/payroll", params={"employee_id": a.employee_id}).json()
                 if p["payroll_month"] == TODAY.month and p["payroll_year"] == TODAY.year]
-        assert len(mine) == 1 and mine[0]["payroll_batch_no"] is None
+        assert len(mine) == 1 and mine[0]["payroll_batch_no"] == batch["batch_no"] and D(mine[0]["basic_salary"]) == 5000
+        assert D(batch["total_net_salary"]) == sum(D(r["net_salary"]) for r in batch["payroll_records"])
+        # a record added while the batch is a draft joins it; once it is submitted nothing can be added
+        c = make_employee()
+        late = superclient.post(f"{HR}/payroll", json={"employee_id": c.employee_id, "basic_salary": 7000, **PERIOD})
+        assert late.status_code == 201 and late.json()["payroll_batch_no"] == batch["batch_no"]
+        after = superclient.get(f"{HR}/payroll/batches/{batch['id']}").json()
+        assert after["total_employees"] == batch["total_employees"] + 1
+        assert superclient.post(f"{HR}/payroll/batches/{batch['id']}/submit").status_code == 200
+        d = make_employee()
+        assert superclient.post(f"{HR}/payroll", json={"employee_id": d.employee_id, "basic_salary": 7000, **PERIOD}).status_code == 400
 
     def test_batch_detail_and_returns_only_show_own_branch(self, superclient, two, limited):  # HR-06
         mine, other, a, b = two
@@ -281,7 +291,7 @@ class TestAttendance:
         assert superclient.delete(f"{HR}/attendance/{att}").status_code == 400
         r = superclient.post(f"{HR}/attendance", json={"employee_id": e.employee_id, "branch_code": br.branch_code, "date": TODAY.isoformat(),
                                                        "check_in": "09:00"})
-        assert r.status_code == 400 and "already been run" in r.json()["detail"]
+        assert r.status_code == 400 and "already paid attendance up to" in r.json()["detail"]
 
 
 # ───────────────────────────── employee master ─────────────────────────────

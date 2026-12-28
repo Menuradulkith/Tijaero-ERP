@@ -56,7 +56,8 @@ class _Out(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# Central stock phase 4: manufacturing plans, makes and consumes Item Catalog items.
+# Components, by-products and reorder rules are Item Catalog items; a BOM / order can make a
+# product as well as an item (see _MadeIn).
 PRODUCT_ID_REFUSED = "Manufacturing uses Item Catalog items: send material_id"
 
 
@@ -69,6 +70,18 @@ class _ItemIn(BaseModel):
         if isinstance(data, dict) and data.get("product_id") is not None:
             raise ValueError(PRODUCT_ID_REFUSED)
         return data
+
+
+class _MadeIn(BaseModel):
+    """What a BOM / order makes: an item (``material_id``) or a product (``product_id``)."""
+    material_id: OptId = None
+    product_id: OptId = None
+
+    @model_validator(mode="after")
+    def _one_part(self):
+        if bool(self.material_id) == bool(self.product_id):
+            raise ValueError("Choose what to make: send either product_id or material_id")
+        return self
 
 
 # ═══════════════════════════ work centers ═══════════════════════════
@@ -152,8 +165,7 @@ class BOMByProductIn(_ItemIn):
     quantity: Decimal = Field(..., gt=0, le=Decimal("1000000"), decimal_places=4)
 
 
-class BOMIn(_ItemIn):
-    material_id: Id  # the finished item the BOM makes
+class BOMIn(_MadeIn):
     version: ReqStr(20) = "1"
     output_quantity: Decimal = Field(Decimal("1"), gt=0, le=Decimal("1000000"), decimal_places=4)
     description: OptStr(2000) = None
@@ -230,7 +242,7 @@ class BOMOut(_Out):
     material_id: Optional[int] = None
     material_item_code: Optional[str] = None
     material_name: Optional[str] = None
-    # The old row's product, else the finished item's only linked product
+    # The product it makes, else the finished item's only linked product
     product_id: Optional[int] = None
     product_name: Optional[str] = None
     product_code: Optional[str] = None
@@ -264,9 +276,8 @@ class BOMCopyIn(BaseModel):
 
 
 # ═══════════════════════════ production orders ═══════════════════════════
-class ProductionOrderIn(_ItemIn):
-    material_id: Id  # the item to make
-    bom_id: OptId = None  # the item's default active BOM when omitted
+class ProductionOrderIn(_MadeIn):
+    bom_id: OptId = None  # the default active BOM of what is made when omitted
     branch_code: ReqStr(200)
     location_id: OptId = None
     planned_quantity: Qty
@@ -363,7 +374,7 @@ class ProductionOrderOut(_Out):
     material_id: Optional[int] = None
     material_item_code: Optional[str] = None
     material_name: Optional[str] = None
-    # The old row's product, else the finished item's only linked product
+    # The product it makes, else the finished item's only linked product
     product_id: Optional[int] = None
     product_name: Optional[str] = None
     product_code: Optional[str] = None
@@ -704,7 +715,8 @@ class MrpDemandSource(BaseModel):
 
 
 class MrpLineOut(BaseModel):
-    material_id: int  # requirements are netted per item and branch
+    # Requirements are netted per item and branch; a made product without an item has a line of its own
+    material_id: Optional[int] = None
     material_item_code: Optional[str] = None
     material_name: Optional[str] = None
     branch_code: str
@@ -743,8 +755,8 @@ class MrpLineOut(BaseModel):
 
 
 class _MrpLineIn(BaseModel):
-    """A firmed MRP line names the item (``material_id``); a row without an item may still
-    send ``product_id``, which is converted to the product's item."""
+    """A firmed MRP line names the item (``material_id``), or the product (``product_id``) when
+    it has no item: production makes the product itself, a purchase needs its linked item."""
     material_id: OptId = None
     product_id: OptId = None
 

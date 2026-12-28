@@ -646,6 +646,15 @@ export default function PayrollProcessingPage() {
               <Figure label="APIT Tax" color="warning.main">
                 <TCurrency value={selectedBatch.total_apit || 0} />
               </Figure>
+              {selectedBatch.attendance_to && (
+                <Box>
+                  <Typography variant="caption" color="text.secondary">Attendance Paid</Typography>
+                  <Typography variant="body2" fontWeight={600}>
+                    {selectedBatch.attendance_from} to {selectedBatch.attendance_to}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">Later days go into next month's payroll</Typography>
+                </Box>
+              )}
             </FormSection>
 
             {(selectedBatch.salary_payment_date || selectedBatch.statutory_payment_date) && (

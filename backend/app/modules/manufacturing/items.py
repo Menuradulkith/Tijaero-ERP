@@ -6,17 +6,21 @@ carry ``material_id``. Rows made before phase 4 keep their ``product_id`` (and w
 backfilled with the product's item by alembic s144), so every reader takes the item
 and shows the product only for such old rows.
 
-A product made in-house is a product linked to the finished item (``products.material_id``);
-output stock is filed under that product when the item has exactly one.
+What a BOM / production order *makes* may also be a product that is not linked to an item:
+products and Item Catalog items are separate things, and such a product keeps its own stock
+(rows with only ``product_id``), which is what its sales draw on. A product that is linked
+to an item (``products.material_id``) is made as that item, because its stock is keyed there.
+Components and by-products are always items.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Dict, Iterable, Optional
+from typing import Dict, Iterable, Optional, Tuple
 
 from fastapi import HTTPException, status
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.modules.materials.models import Material
@@ -62,6 +66,38 @@ def get_item(db: Session, material_id: int, label: str = "Item") -> Material:
     return item
 
 
+def made_part(db: Session, material_id: Optional[int],
+              product_id: Optional[int]) -> Tuple[Optional[Material], Optional[Product]]:
+    """What a BOM / order makes, as (item, None) or (None, product).
+
+    A product linked to an item is made as that item (its stock is keyed there); any other
+    product is made as itself and gets its own stock. Refuses inactive parts and services."""
+    product = None
+    if not material_id:
+        product = db.get(Product, product_id) if product_id else None
+        if product is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Product #{product_id} does not exist")
+        if not product.active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Product '{product.name}' is inactive")
+        if product.item_type == "service":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"'{product.name}' is a service and cannot be produced")
+        if not product.material_id:
+            return None, product
+        material_id = product.material_id
+    item = get_item(db, material_id)
+    if not item.active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Item '{item.name}' is inactive")
+    return item, None
+
+
+def made_key(model, material_id: Optional[int], product_id: Optional[int]):
+    """Condition for the BOMs / orders (``model``) that make this item, or this product."""
+    if material_id:
+        return model.material_id == material_id
+    return and_(model.material_id.is_(None), model.product_id == product_id)
+
+
 def single_products(db: Session, material_ids: Iterable[Optional[int]]) -> Dict[int, Product]:
     """{material_id: product} for items sold by exactly one product."""
     ids = {int(m) for m in material_ids if m}
@@ -102,7 +138,7 @@ def line_fields(row) -> dict:
 
 
 def header_fields(row, linked: Dict[int, Product]) -> dict:
-    """Item fields of a BOM / production order plus its product: the old row's product, else
+    """Item fields of a BOM / production order plus its product: the product it makes, else
     the finished item's single linked product (so sales and make-to-order links keep working)."""
     p = getattr(row, "product", None) or linked.get(row.material_id)
     return dict(
