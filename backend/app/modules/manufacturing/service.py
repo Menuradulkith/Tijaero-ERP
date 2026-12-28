@@ -52,6 +52,8 @@ from app.modules.manufacturing.items import (
     item_label,
     item_standard_cost,
     line_fields,
+    made_key,
+    made_part,
     product_standard_cost,
     single_products,
     tracking_of,
@@ -117,16 +119,21 @@ def _location_names(db: Session, ids: Iterable[Optional[int]]) -> Dict[int, str]
     return {l.id: l.name for l in db.query(Locations).filter(Locations.id.in_(ids)).all()}
 
 
-def _free_stock_filter(material_ids, branch_codes: Optional[List[str]]):
-    """Free stock of the given items (central stock: stock is keyed by item, whichever
-    product -- or none -- it was received or made under)."""
+def _free_stock_conditions(branch_codes: Optional[Iterable[str]]) -> list:
+    """What makes a stock row free, whatever it is stock of."""
     # Expired lots are not free stock: they are never issued, nor counted as supply
-    f = [SalesStock.material_id.in_(list(material_ids)), SalesStock.status == StockStatus.AVAILABLE,
+    f = [SalesStock.status == StockStatus.AVAILABLE,
          SalesStock.is_active.is_(True), SalesStock.reserved_for_quote_item_id.is_(None),
          or_(SalesStock.expiry_date.is_(None), SalesStock.expiry_date >= tz.today())]
     if branch_codes is not None:
-        f.append(SalesStock.branch_code.in_(branch_codes))
+        f.append(SalesStock.branch_code.in_(list(branch_codes)))
     return f
+
+
+def _free_stock_filter(material_ids, branch_codes: Optional[List[str]]):
+    """Free stock of the given items (central stock: stock is keyed by item, whichever
+    product -- or none -- it was received or made under)."""
+    return [SalesStock.material_id.in_(list(material_ids)), *_free_stock_conditions(branch_codes)]
 
 
 def free_stock(db: Session, material_ids: Iterable[int], branch_codes: Optional[List[str]]) -> Dict[int, int]:
@@ -166,6 +173,16 @@ def _active_bom_items(db: Session, material_ids: Iterable[int]) -> set:
         return set()
     return {mid for (mid,) in db.query(m.MfgBOM.material_id)
             .filter(m.MfgBOM.material_id.in_(material_ids), m.MfgBOM.status == BOMStatus.ACTIVE).distinct()}
+
+
+def _active_bom_products(db: Session, product_ids: Iterable[int]) -> set:
+    """The products among ``product_ids`` that have an active BOM of their own (no item)."""
+    product_ids = list({i for i in product_ids if i})
+    if not product_ids:
+        return set()
+    return {pid for (pid,) in db.query(m.MfgBOM.product_id)
+            .filter(m.MfgBOM.material_id.is_(None), m.MfgBOM.product_id.in_(product_ids),
+                    m.MfgBOM.status == BOMStatus.ACTIVE).distinct()}
 
 
 def _part_cost(db: Session, row) -> Decimal:
@@ -374,15 +391,17 @@ class BOMService:
 
     def list(self, q: Optional[str] = None, status_: Optional[str] = None, product_id: Optional[int] = None,
              material_id: Optional[int] = None) -> List[dict]:
-        query = self._query().outerjoin(Material, Material.id == m.MfgBOM.material_id)
+        query = (self._query().outerjoin(Material, Material.id == m.MfgBOM.material_id)
+                 .outerjoin(Product, Product.id == m.MfgBOM.product_id))
         if q:
             like = f"%{q.strip()}%"
-            query = query.filter(or_(m.MfgBOM.bom_no.ilike(like), Material.name.ilike(like), Material.item_code.ilike(like)))
+            query = query.filter(or_(m.MfgBOM.bom_no.ilike(like), Material.name.ilike(like), Material.item_code.ilike(like),
+                                     Product.name.ilike(like), Product.item_code.ilike(like)))
         if status_:
             query = query.filter(m.MfgBOM.status == status_)
         if material_id:
             query = query.filter(m.MfgBOM.material_id == material_id)
-        if product_id:   # the BOMs of the item the product sells (and old BOMs of the product)
+        if product_id:   # the product's own BOMs and those of the item it is linked to
             mid = self.db.query(Product.material_id).filter(Product.id == product_id).scalar()
             query = query.filter(or_(m.MfgBOM.product_id == product_id, m.MfgBOM.material_id == (mid or 0)))
         rows = query.order_by(m.MfgBOM.id.desc()).all()
@@ -396,7 +415,7 @@ class BOMService:
     def _item(self, material_id: int, label: str = "Item") -> Material:
         return get_item(self.db, material_id, label)
 
-    def _validate_lines(self, material_id: int, items: List[s.BOMItemIn], operations: List[s.BOMOperationIn],
+    def _validate_lines(self, material_id: Optional[int], items: List[s.BOMItemIn], operations: List[s.BOMOperationIn],
                         by_products: Optional[List[s.BOMByProductIn]] = None):
         by_ids = [b.material_id for b in by_products or []]
         if len(set(by_ids)) != len(by_ids):
@@ -426,9 +445,10 @@ class BOMService:
             if not wc.active:
                 raise _bad(f"Work center '{wc.code}' is inactive")
 
-    def _version_taken(self, material_id: int, version: str, exclude_id: Optional[int] = None) -> bool:
+    def _version_taken(self, material_id: Optional[int], product_id: Optional[int], version: str,
+                       exclude_id: Optional[int] = None) -> bool:
         q = self.db.query(m.MfgBOM.id).filter(
-            m.MfgBOM.material_id == material_id, func.lower(func.btrim(m.MfgBOM.version)) == version.strip().lower())
+            made_key(m.MfgBOM, material_id, product_id), func.lower(func.btrim(m.MfgBOM.version)) == version.strip().lower())
         if exclude_id:
             q = q.filter(m.MfgBOM.id != exclude_id)
         return q.first() is not None
@@ -442,8 +462,11 @@ class BOMService:
                                for b in by_products]
 
     def _cycle_check(self, bom: m.MfgBOM):
-        """Refuse a BOM whose components (through their active BOMs) lead back to its item."""
+        """Refuse a BOM whose components (through their active BOMs) lead back to its item.
+        A BOM of a product cannot loop: components are items."""
         target = bom.material_id
+        if not target:
+            return
         stack = [i.material_id for i in bom.items]
         seen = set()
         while stack:
@@ -459,15 +482,14 @@ class BOMService:
 
     # ---- commands ----
     def create(self, data: s.BOMIn, user_id: int) -> dict:
-        item = self._item(data.material_id)
-        if not item.active:
-            raise _bad(f"Item '{item.name}' is inactive")
-        self._validate_lines(item.id, data.items, data.operations, data.by_products)
-        if self._version_taken(item.id, data.version):
-            raise _bad(f"'{item.name}' already has a BOM version '{data.version}'")
+        item, product = made_part(self.db, data.material_id, data.product_id)
+        material_id, product_id = item.id if item else None, product.id if product else None
+        self._validate_lines(material_id, data.items, data.operations, data.by_products)
+        if self._version_taken(material_id, product_id, data.version):
+            raise _bad(f"'{(item or product).name}' already has a BOM version '{data.version}'")
         bom = m.MfgBOM(
             bom_no=next_document_number(self.db, m.MfgBOM.bom_no, "BOM-", 6),
-            material_id=item.id, version=data.version, output_quantity=data.output_quantity,
+            material_id=material_id, product_id=product_id, version=data.version, output_quantity=data.output_quantity,
             description=data.description, status=BOMStatus.DRAFT, is_default=False,
             overproduction_pct=data.overproduction_pct, created_by=user_id, updated_by=user_id,
         )
@@ -475,7 +497,7 @@ class BOMService:
         self.db.add(bom)
         self.db.flush()
         log_audit(self.db, user_id, "create", "bom", bom.id, {"bom_no": bom.bom_no, "version": bom.version,
-                                                             "material_id": item.id})
+                                                             "material_id": material_id, "product_id": product_id})
         self.db.commit()
         return self.get_out(bom.id)
 
@@ -485,8 +507,8 @@ class BOMService:
             raise _bad("Only a draft BOM can be changed; copy it to a new version instead")
         changes = data.model_dump(exclude_unset=True)
         if changes.get("version"):
-            if self._version_taken(bom.material_id, changes["version"], exclude_id=bom.id):
-                raise _bad(f"This item already has a BOM version '{changes['version']}'")
+            if self._version_taken(bom.material_id, bom.product_id, changes["version"], exclude_id=bom.id):
+                raise _bad(f"'{item_label(bom)}' already has a BOM version '{changes['version']}'")
             bom.version = changes["version"]
         if changes.get("output_quantity") is not None:
             bom.output_quantity = changes["output_quantity"]
@@ -514,10 +536,13 @@ class BOMService:
         if not bom.items:
             raise _bad("A BOM needs at least one component")
         self._cycle_check(bom)
-        self._batch_tracking_for_new_item(bom.item, user_id)
+        if bom.item is not None:
+            self._batch_tracking_for_new_item(bom.item, user_id)
+        else:
+            self._batch_tracking_for_new_product(bom.product, user_id, "first active BOM")
         bom.status = BOMStatus.ACTIVE
         has_default = self.db.query(m.MfgBOM.id).filter(
-            m.MfgBOM.material_id == bom.material_id, m.MfgBOM.status == BOMStatus.ACTIVE,
+            made_key(m.MfgBOM, bom.material_id, bom.product_id), m.MfgBOM.status == BOMStatus.ACTIVE,
             m.MfgBOM.is_default.is_(True), m.MfgBOM.id != bom.id).first()
         bom.is_default = not has_default
         bom.updated_by = user_id
@@ -525,12 +550,12 @@ class BOMService:
         self.db.commit()
         return self.get_out(bom.id)
 
-    def _batch_tracking_for_new_item(self, item: Optional[Material], user_id: int) -> None:
+    def _batch_tracking_for_new_item(self, item: Material, user_id: int) -> None:
         """Items are serial-tracked by default, which would make one stock row per bun or
         bottle. An item that gets its first active BOM and has never had stock moves to
         batch tracking (batch = production order, with an expiry date), and so do the
         products that sell it and have no stock of their own."""
-        if item is None or (item.tracking_type or TrackingType.SERIAL) != TrackingType.SERIAL:
+        if (item.tracking_type or TrackingType.SERIAL) != TrackingType.SERIAL:
             return
         if self.db.query(SalesStock.id).filter(SalesStock.material_id == item.id).first():
             return   # tracking is locked once an item has stock rows
@@ -538,17 +563,23 @@ class BOMService:
         log_audit(self.db, user_id, "update", "materials", item.id,
                   {"tracking_type": ["serial", "batch"], "reason": "first active BOM"})
         for product in self.db.query(Product).filter(Product.material_id == item.id).all():
-            if (product.tracking_type or TrackingType.SERIAL) == TrackingType.SERIAL and not \
-                    self.db.query(SalesStock.id).filter(SalesStock.product_id == product.id).first():
-                product.tracking_type = TrackingType.BATCH
-                log_audit(self.db, user_id, "update", "products", product.id,
-                          {"tracking_type": ["serial", "batch"], "reason": "first active BOM of its item"})
+            self._batch_tracking_for_new_product(product, user_id, "first active BOM of its item")
+
+    def _batch_tracking_for_new_product(self, product: Optional[Product], user_id: int, reason: str) -> None:
+        """The same rule for a product: serial -> batch unless it already has stock rows."""
+        if product is None or (product.tracking_type or TrackingType.SERIAL) != TrackingType.SERIAL:
+            return
+        if self.db.query(SalesStock.id).filter(SalesStock.product_id == product.id).first():
+            return
+        product.tracking_type = TrackingType.BATCH
+        log_audit(self.db, user_id, "update", "products", product.id,
+                  {"tracking_type": ["serial", "batch"], "reason": reason})
 
     def set_default(self, bom_id: int, user_id: int) -> dict:
         bom = self.get(bom_id)
         if bom.status != BOMStatus.ACTIVE:
             raise _bad("Only an active BOM can be the default")
-        (self.db.query(m.MfgBOM).filter(m.MfgBOM.material_id == bom.material_id, m.MfgBOM.id != bom.id)
+        (self.db.query(m.MfgBOM).filter(made_key(m.MfgBOM, bom.material_id, bom.product_id), m.MfgBOM.id != bom.id)
          .update({m.MfgBOM.is_default: False}, synchronize_session="fetch"))
         self.db.flush()
         bom.is_default = True
@@ -570,11 +601,12 @@ class BOMService:
 
     def copy(self, bom_id: int, data: s.BOMCopyIn, user_id: int) -> dict:
         src = self.get(bom_id)
-        if self._version_taken(src.material_id, data.version):
-            raise _bad(f"This item already has a BOM version '{data.version}'")
+        if self._version_taken(src.material_id, src.product_id, data.version):
+            raise _bad(f"'{item_label(src)}' already has a BOM version '{data.version}'")
         new = m.MfgBOM(
             bom_no=next_document_number(self.db, m.MfgBOM.bom_no, "BOM-", 6),
-            material_id=src.material_id, version=data.version, output_quantity=src.output_quantity,
+            material_id=src.material_id, product_id=None if src.material_id else src.product_id,
+            version=data.version, output_quantity=src.output_quantity,
             description=src.description, status=BOMStatus.DRAFT, is_default=False,
             overproduction_pct=src.overproduction_pct, created_by=user_id, updated_by=user_id,
         )
@@ -736,7 +768,7 @@ class ProductionOrderService:
 
     @staticmethod
     def _finished_key(order: m.MfgProductionOrder):
-        """SalesStock condition for the order's finished item (an old order: its product)."""
+        """SalesStock condition for what the order makes: its item, else its product."""
         if order.material_id:
             return SalesStock.material_id == order.material_id
         return SalesStock.product_id == order.product_id
@@ -761,11 +793,13 @@ class ProductionOrderService:
     def list(self, *, q: Optional[str] = None, status_: Optional[List[str]] = None, branch_code: Optional[str] = None,
              branch_codes: Optional[List[str]] = None, product_id: Optional[int] = None, late_only: bool = False,
              page: int = 1, size: int = 50, material_id: Optional[int] = None) -> dict:
-        query = self.db.query(m.MfgProductionOrder).outerjoin(Material, Material.id == m.MfgProductionOrder.material_id)
+        query = (self.db.query(m.MfgProductionOrder).outerjoin(Material, Material.id == m.MfgProductionOrder.material_id)
+                 .outerjoin(Product, Product.id == m.MfgProductionOrder.product_id))
         if q:
             like = f"%{q.strip()}%"
             query = query.filter(or_(m.MfgProductionOrder.order_no.ilike(like), Material.name.ilike(like),
-                                     Material.item_code.ilike(like), m.MfgProductionOrder.source_reference.ilike(like)))
+                                     Material.item_code.ilike(like), Product.name.ilike(like), Product.item_code.ilike(like),
+                                     m.MfgProductionOrder.source_reference.ilike(like)))
         if status_:
             query = query.filter(m.MfgProductionOrder.status.in_(status_))
         if branch_code:
@@ -774,7 +808,7 @@ class ProductionOrderService:
             query = query.filter(m.MfgProductionOrder.branch_code.in_(branch_codes))
         if material_id:
             query = query.filter(m.MfgProductionOrder.material_id == material_id)
-        if product_id:   # orders making the item the product sells (and old orders of the product)
+        if product_id:   # orders making the product, or the item it is linked to
             mid = self.db.query(Product.material_id).filter(Product.id == product_id).scalar()
             query = query.filter(or_(m.MfgProductionOrder.product_id == product_id,
                                      m.MfgProductionOrder.material_id == (mid or 0)))
@@ -794,17 +828,20 @@ class ProductionOrderService:
         return [self._out(r, names=names, locations=locations, boms=boms, linked=linked) for r in rows]
 
     # ---- building ----
-    def _resolve_bom(self, material_id: int, bom_id: Optional[int]) -> m.MfgBOM:
+    def _resolve_bom(self, material_id: Optional[int], product_id: Optional[int], bom_id: Optional[int]) -> m.MfgBOM:
+        """The BOM an order for this item (or, without an item, this product) is built from."""
         if bom_id:
             bom = BOMService(self.db).get(bom_id)
-            if bom.material_id != material_id:
-                raise _bad("The BOM is for a different item")
+            same = (bom.material_id == material_id if material_id
+                    else bom.material_id is None and bom.product_id == product_id)
+            if not same:
+                raise _bad(f"The BOM is for a different {'item' if material_id else 'product'}")
         else:
             bom = (BOMService(self.db)._query()
-                   .filter(m.MfgBOM.material_id == material_id, m.MfgBOM.status == BOMStatus.ACTIVE)
+                   .filter(made_key(m.MfgBOM, material_id, product_id), m.MfgBOM.status == BOMStatus.ACTIVE)
                    .order_by(m.MfgBOM.is_default.desc(), m.MfgBOM.id.desc()).first())
             if not bom:
-                raise _bad("This item has no active BOM; create and activate one first")
+                raise _bad(f"This {'item' if material_id else 'product'} has no active BOM; create and activate one first")
         if bom.status != BOMStatus.ACTIVE:
             raise _bad(f"BOM {bom.bom_no} is {bom.status}; only an active BOM can be used")
         return bom
@@ -873,18 +910,17 @@ class ProductionOrderService:
 
     def _create(self, data: s.ProductionOrderIn, user_id: int, quote_item_id: Optional[int] = None) -> m.MfgProductionOrder:
         """Build and flush a draft order (the caller commits)."""
-        item = get_item(self.db, data.material_id)
-        if not item.active:
-            raise _bad(f"Item '{item.name}' is inactive")
+        item, product = made_part(self.db, data.material_id, data.product_id)
+        material_id, product_id = item.id if item else None, product.id if product else None
         if not self.db.query(Branch.id).filter(Branch.branch_code == data.branch_code).first():
             raise _bad(f"Branch '{data.branch_code}' does not exist")
-        bom = self._resolve_bom(item.id, data.bom_id)
+        bom = self._resolve_bom(material_id, product_id, data.bom_id)
         if data.location_id:
             self._check_location(data.location_id, data.branch_code)
         yy = str(tz.today().year)[-2:]
         order = m.MfgProductionOrder(
             order_no=next_document_number(self.db, m.MfgProductionOrder.order_no, f"MO-{data.branch_code}-{yy}", 6),
-            material_id=item.id, bom_id=bom.id, branch_code=data.branch_code,
+            material_id=material_id, product_id=product_id, bom_id=bom.id, branch_code=data.branch_code,
             location_id=data.location_id or self._default_location(data.branch_code),
             planned_quantity=data.planned_quantity, planned_start_date=data.planned_start_date,
             planned_end_date=data.planned_end_date, priority=data.priority,
@@ -923,14 +959,9 @@ class ProductionOrderService:
             raise _bad(f"Only {remaining} unit(s) of this quotation line are left to produce")
         start = data.planned_start_date or tz.today()
         end = data.planned_end_date or max(start, quote.expected_delivery_date or start)
-        # What gets made is the item the quoted product sells (created for a stocked product without one)
-        from app.modules.purchasing.items import ensure_product_item
-        material_id = ensure_product_item(self.db, qi.product, user_id)
-        if not material_id:
-            name = qi.product.name if qi.product else f"product #{qi.product_id}"
-            raise _bad(f"'{name}' has no Item Catalog item, so it cannot be produced; link it to an item first")
+        # Makes the quoted product (as its item when it is linked to one, see made_part)
         order = self._create(s.ProductionOrderIn(
-            material_id=material_id, bom_id=data.bom_id, branch_code=quote.branch_code, location_id=data.location_id,
+            product_id=qi.product_id, bom_id=data.bom_id, branch_code=quote.branch_code, location_id=data.location_id,
             planned_quantity=qty, planned_start_date=start, planned_end_date=end, priority=data.priority,
             source_reference=quote.quote_no, remark=data.remark), user_id, quote_item_id=qi.id)
         qi.item_status = "mo_created"
@@ -984,7 +1015,7 @@ class ProductionOrderService:
         changes = data.model_dump(exclude_unset=True)
         rebuild = False
         if changes.get("bom_id") and changes["bom_id"] != order.bom_id:
-            order.bom_id = self._resolve_bom(order.material_id, changes["bom_id"]).id
+            order.bom_id = self._resolve_bom(order.material_id, order.product_id, changes["bom_id"]).id
             rebuild = True
         if changes.get("planned_quantity") and changes["planned_quantity"] != order.planned_quantity:
             order.planned_quantity = changes["planned_quantity"]
@@ -1001,7 +1032,7 @@ class ProductionOrderService:
         if order.planned_end_date < order.planned_start_date:
             raise _bad("Planned end date cannot be before the planned start date")
         if rebuild:
-            self._build_lines(order, self._resolve_bom(order.material_id, order.bom_id), user_id)
+            self._build_lines(order, self._resolve_bom(order.material_id, order.product_id, order.bom_id), user_id)
         order.updated_by = user_id
         log_audit(self.db, user_id, "update", "production_order", order.id, {"fields": sorted(changes)})
         self.db.commit()
@@ -1020,7 +1051,7 @@ class ProductionOrderService:
         order = self.get(order_id, lock=True)
         if order.status != PS.DRAFT:
             raise _bad(f"Only a draft order can be released (this one is {order.status.replace('_', ' ')})")
-        bom = self._resolve_bom(order.material_id, order.bom_id)
+        bom = self._resolve_bom(order.material_id, order.product_id, order.bom_id)
         # Costs and rates are fixed at release
         self._build_lines(order, bom, user_id)
         self.db.flush()
@@ -1169,7 +1200,7 @@ class ProductionOrderService:
         else:
             start = (self.db.query(func.count(SalesStock.id))
                      .filter(SalesStock.production_order_id == order.id, SalesStock.barcode.isnot(None),
-                             SalesStock.material_id == order.material_id).scalar() or 0)
+                             self._finished_key(order)).scalar() or 0)
             serials = [f"{order.order_no}-{start + n:04d}" for n in range(1, qty + 1)]
         clash = (self.db.query(SalesStock.barcode).filter(SalesStock.barcode.in_(serials)).first()
                  or self.db.query(CompanyAssets.barcode).filter(CompanyAssets.barcode.in_(serials)).first())
@@ -1222,8 +1253,8 @@ class ProductionOrderService:
             # Make-to-order output is reserved for the quotation line, the rest is free stock.
             # Output waiting for a quality check is frozen; it is reserved / freed when it passes.
             to_reserve = 0 if held else self._units_to_reserve(order, data.quantity)
-            # Stock of the finished item, filed under its one linked product (none: item-only stock),
-            # valued at the order's standard unit cost
+            # Stock of the finished item, filed under its one linked product (none: item-only stock);
+            # an order that makes a product adds to the product's own stock. Valued at standard cost.
             product_id = (stock_product_for_material(self.db, order.material_id) if order.material_id
                           else order.product_id)
             base = dict(base, product_id=product_id, material_id=order.material_id,

@@ -193,8 +193,8 @@ class ProductCreate(BaseModel):
     product_family: _Family
     target_market: Optional[_Market] = None
     required_certificate: Optional[_Certificate] = None
-    # Item Catalog item this product sells. Omitted on a stocked product
-    # (item_type 'inventory'): an item is created from the product's data.
+    # Item Catalog item this product sells. Products and items are separate:
+    # saving a product never creates an item, so omitted means not linked.
     material_id: Optional[_Id] = None
     # NB: no image_url — the upload/remove image endpoints are its only writers.
     # Optional initial minimum selling price, recorded as a MinimumPrice

@@ -56,11 +56,21 @@ def _run_batches(db: Session, start: date, end: date) -> list:
 
 
 def _payroll_open(db: Session, day: date) -> None:
-    """Attendance feeds overtime and late cuts: once a month's payroll has been run, its days are read-only."""
+    """Attendance feeds overtime, late cuts and absence, so the days a payroll run has paid are read-only.
+    A run pays up to its cut-off (the day it was run); the rest of the month stays open and is paid by
+    the next month's run, which then locks those days too."""
+    from app.modules.hr.sl_payroll import attendance_cutoff
+
     batch = next(iter(_run_batches(db, day, day)), None)
-    if batch:
-        raise HTTPException(status_code=400, detail=f"Payroll {batch.batch_no} has already been run for {day.year}-{day.month:02d}; "
-                                                    "attendance for that month can no longer change (cancel the batch first)")
+    if not batch:
+        return
+    if day > attendance_cutoff(batch):
+        ny, nm = (day.year, day.month + 1) if day.month < 12 else (day.year + 1, 1)
+        batch = next(iter(_run_batches(db, date(ny, nm, 1), date(ny, nm, 1))), None)
+        if not batch:
+            return
+    raise HTTPException(status_code=400, detail=f"Payroll {batch.batch_no} has already paid attendance up to "
+                                                f"{attendance_cutoff(batch)}; that day can no longer change (cancel the batch first)")
 
 
 def _unpaid(db: Session, leave_type: Optional[str]) -> bool:

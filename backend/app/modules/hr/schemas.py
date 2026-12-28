@@ -205,6 +205,8 @@ class PayrollBatchResponse(TijaeroBaseSchema):
     approved_by: Optional[int] = None
     approved_date: Optional[str] = None
     salary_payment_date: Optional[str] = None
+    attendance_from: Optional[date] = None
+    attendance_to: Optional[date] = None
     salary_payment_reference: Optional[str] = None
     statutory_payment_date: Optional[str] = None
     statutory_payment_reference: Optional[str] = None
@@ -280,6 +282,8 @@ class PayrollSettingsOut(BaseModel):
     ot_multiplier: Decimal
     ot_divisor: int
     deduct_late: bool
+    deduct_absence: bool = False
+    ot_min_minutes: int = 0
     stamp_duty_amount: Decimal
     stamp_duty_threshold: Decimal
     gratuity_enabled: bool

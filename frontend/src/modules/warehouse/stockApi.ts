@@ -63,7 +63,11 @@ export interface OnHandRow {
   nearest_expiry: string | null;
 }
 
+/** items = what products are made from; products = finished products that are sold. */
+export type StockKind = "items" | "products";
+
 export interface OnHandParams {
+  kind?: StockKind;
   page?: number;
   size?: number;
   q?: string;

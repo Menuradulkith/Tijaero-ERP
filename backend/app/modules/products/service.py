@@ -274,11 +274,6 @@ class ProductService:
         # the unique indexes (s66) catch concurrent duplicates.
         try:
             created = repository.product_repository.create(db, product, user_id)
-            if created.material_id is None and created.item_type == STOCKED_ITEM_TYPE:
-                # A stocked product sells an item: create it from the product's data.
-                from app.modules.materials.from_product import item_for_product
-                created.material_id = item_for_product(db, created, user_id).id
-                db.flush()
             if product.minimum_selling_price is not None:
                 repository.minimum_price_repository.create(
                     db, created.id, product.minimum_selling_price, commit=False

@@ -1,8 +1,9 @@
 /**
  * ProductionOrdersPage - manufacturing (work) orders.
  *
- * An order makes an Item Catalog item from an active BOM of that item; its
- * components and by-products are items too (old orders fall back to product names).
+ * An order makes a product (output goes to the product's own stock, which sales
+ * reduce) or an Item Catalog item, from an active BOM of it; its components and
+ * by-products are always items.
  * Browse table of every order; the detail view shows the order header, its
  * components (with branch availability), routing operations, planned vs actual
  * cost and the shop-floor transactions. Lifecycle actions follow the backend:
@@ -93,8 +94,8 @@ import { useReferenceData } from "@/hooks";
 import { usePermission } from "@/auth/permissions";
 import { bomsApi, productionOrdersApi } from "@/modules/manufacturing/api";
 import FromQuotationDialog from "@/modules/manufacturing/components/FromQuotationDialog";
-import { ItemAutocomplete, ItemLink } from "@/modules/manufacturing/components/ItemFields";
-import { mfgItemCode, mfgItemLabel, mfgItemName, useMfgItems } from "@/modules/manufacturing/itemDisplay";
+import { ItemLink, MadePartAutocomplete } from "@/modules/manufacturing/components/ItemFields";
+import { mfgItemCode, mfgItemLabel, mfgItemName, useMfgItems, useMfgProducts } from "@/modules/manufacturing/itemDisplay";
 import {
   CancelOrderPanel,
   CompleteOrderPanel,
@@ -131,6 +132,7 @@ const QC_CHIP: Record<QcStatus, { label: string; color: "default" | "warning" | 
 };
 
 const INITIAL_FORM_DATA: ProductionOrderInput = {
+  product_id: 0,
   material_id: 0,
   bom_id: null,
   branch_code: "",
@@ -144,6 +146,7 @@ const INITIAL_FORM_DATA: ProductionOrderInput = {
 };
 
 const resetFormFromOrder = (o: ProductionOrder): ProductionOrderInput => ({
+  product_id: o.material_id ? 0 : o.product_id || 0,
   material_id: o.material_id || 0,
   bom_id: o.bom_id,
   branch_code: o.branch_code,
@@ -165,6 +168,7 @@ const MUTATION_KEYS = (id?: number) => [
   ["quote-demand"],
   ["salesStock"],
   ["salesStockSummary"],
+  ["warehouseStock"],
   ["journal-entries"],
   ["general-ledger"],
   ["trial-balance"],
@@ -240,6 +244,7 @@ export default function ProductionOrdersPage() {
   const { filteredBranches, filteredLocations, defaultBranchCode } = useReferenceData(["branches", "locations"]);
   const branches = useMemo(() => filteredBranches || [], [filteredBranches]);
   const { items: catalogItems, itemById, isLoading: itemsLoading } = useMfgItems();
+  const { products, productById, isLoading: productsLoading } = useMfgProducts();
 
   useEffect(() => {
     if (defaultBranchCode && filterBranch === null) setFilterBranch(defaultBranchCode);
@@ -375,20 +380,34 @@ export default function ProductionOrdersPage() {
   );
 
   // ── form ──
-  // Active BOMs of the item to make (also filtered here, so a server that ignores
-  // the material_id filter can never offer another item's BOM).
-  const { data: itemBomsRaw } = useQuery({
-    queryKey: ["boms", "active-for-item", formData.material_id],
-    queryFn: () => bomsApi.getAll({ material_id: formData.material_id, status: "active" }),
-    enabled: (isCreating || isEditing) && formData.material_id > 0,
+  // Active BOMs of the product / item to make (also filtered here, so a server that
+  // ignores the filter can never offer another one's BOM). A product linked to an item
+  // is made as that item, so its BOMs are the item's.
+  const madeProduct = productById.get(formData.product_id || 0);
+  const madeItemId = formData.material_id || madeProduct?.material_id || 0;
+  const hasMadePart = !!formData.product_id || !!formData.material_id;
+  const { data: madeBomsRaw } = useQuery({
+    queryKey: ["boms", "active-for", formData.product_id || 0, formData.material_id || 0],
+    queryFn: () =>
+      bomsApi.getAll({
+        ...(formData.product_id ? { product_id: formData.product_id } : { material_id: formData.material_id || undefined }),
+        status: "active",
+      }),
+    enabled: (isCreating || isEditing) && hasMadePart,
   });
   const productBoms = useMemo(
-    () => (itemBomsRaw || []).filter((b) => b.material_id === formData.material_id && b.status === "active"),
-    [itemBomsRaw, formData.material_id]
+    () =>
+      (madeBomsRaw || []).filter(
+        (b) =>
+          b.status === "active" &&
+          (madeItemId ? b.material_id === madeItemId : !b.material_id && b.product_id === formData.product_id)
+      ),
+    [madeBomsRaw, madeItemId, formData.product_id]
   );
+  const madeUom = (madeProduct || itemById.get(formData.material_id || 0))?.unit_of_measure;
 
   useEffect(() => {
-    if (!(isCreating || isEditing) || !formData.material_id) return;
+    if (!(isCreating || isEditing) || !hasMadePart) return;
     if (formData.bom_id && productBoms.some((b) => b.id === formData.bom_id)) return;
     const def = productBoms.find((b) => b.is_default) || productBoms[0];
     if (def && def.id !== formData.bom_id) setFormData((p) => ({ ...p, bom_id: def.id }));
@@ -401,9 +420,9 @@ export default function ProductionOrdersPage() {
     if (!touched[f]) return undefined;
     switch (f) {
       case "material_id":
-        return formData.material_id ? undefined : "Item is required";
+        return hasMadePart ? undefined : "Choose a product or an item";
       case "bom_id":
-        return formData.bom_id ? undefined : "This item has no active BOM";
+        return formData.bom_id ? undefined : "No active BOM for this product / item";
       case "branch_code":
         return formData.branch_code ? undefined : "Branch is required";
       case "planned_quantity":
@@ -413,9 +432,9 @@ export default function ProductionOrdersPage() {
     }
     return undefined;
   };
-  // The item is fixed once the order exists (old orders may only have a product).
+  // What the order makes is fixed once it exists.
   const isFormValid =
-    (!isCreating || formData.material_id > 0) &&
+    (!isCreating || hasMadePart) &&
     !!formData.bom_id &&
     !!formData.branch_code &&
     formData.planned_quantity >= 1 &&
@@ -477,6 +496,8 @@ export default function ProductionOrdersPage() {
     if (createMutation.isPending || updateMutation.isPending || saveRef.current) return;
     const payload = {
       ...formData,
+      product_id: formData.product_id || null,
+      material_id: formData.material_id || null,
       source_reference: formData.source_reference?.trim() || null,
       remark: formData.remark?.trim() || null,
     };
@@ -486,7 +507,7 @@ export default function ProductionOrdersPage() {
       createMutation.mutate(payload, settled);
     } else if (order) {
       saveRef.current = true;
-      const { material_id: _m, branch_code: _b, ...data } = payload; // eslint-disable-line @typescript-eslint/no-unused-vars
+      const { product_id: _p, material_id: _m, branch_code: _b, ...data } = payload; // eslint-disable-line @typescript-eslint/no-unused-vars
       updateMutation.mutate({ id: order.id, data }, settled);
     }
   }, [formData, isCreating, order, createMutation, updateMutation]);
@@ -522,13 +543,13 @@ export default function ProductionOrdersPage() {
 
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const busy = actionMutation.isPending;
-  // Output of a requires_qc item is held for a quality check (flag from the Item Catalog;
-  // an earlier held output of this order says the same)
+  // Output of a requires_qc item / product is held for a quality check (an earlier held
+  // output of this order says the same)
   const requiresQc = useMemo(() => {
     if (!order) return false;
-    const item = order.material_id ? itemById.get(order.material_id) : undefined;
-    return !!item?.requires_qc || (activity?.outputs || []).some((o) => o.qc_status && o.qc_status !== "none") || order.qc_on_hold_quantity > 0;
-  }, [order, itemById, activity]);
+    const made = order.material_id ? itemById.get(order.material_id) : productById.get(order.product_id || 0);
+    return !!made?.requires_qc || (activity?.outputs || []).some((o) => o.qc_status && o.qc_status !== "none") || order.qc_on_hold_quantity > 0;
+  }, [order, itemById, productById, activity]);
   const heldOutputs = (activity?.outputs || []).filter((o) => o.qc_status === "on_hold" || o.qc_status === "partly_passed").length;
   const isDetailMode = !!selectedOrder || isCreating;
 
@@ -543,10 +564,10 @@ export default function ProductionOrdersPage() {
           <Typography variant="body2" fontWeight={600}>{p.row.order_no}</Typography>
         ),
       },
-      { field: "item_code_display", header: "Item Code", width: 130 },
+      { field: "item_code_display", header: "Code", width: 130 },
       {
         field: "item_display",
-        header: "Item",
+        header: "Product / Item",
         flex: 1,
         minWidth: 180,
         renderCell: (params: GridRenderCellParams<OrderRow>) => <ItemLink row={params.row} label={params.row.item_display} />,
@@ -724,27 +745,26 @@ export default function ProductionOrdersPage() {
     <FormSection title="Order Information" columns={3}>
       <TextField label="Order Number" size="small" value={isCreating ? "Generated on save" : order?.order_no || ""} disabled />
       {isCreating ? (
-        <ItemAutocomplete
+        <MadePartAutocomplete
+          products={products}
           items={catalogItems}
-          loading={itemsLoading}
-          value={formData.material_id}
-          onChange={(m) => {
-            setFormData((prev) => ({ ...prev, material_id: m ? m.id : 0, bom_id: null }));
+          loading={itemsLoading || productsLoading}
+          value={formData}
+          onChange={(part) => {
+            setFormData((prev) => ({ ...prev, ...part, bom_id: null }));
             blur("material_id");
           }}
-          label="Item to make"
-          required
           error={!!fieldError("material_id")}
           helperText={fieldError("material_id")}
         />
       ) : (
         <TextField
-          label="Item to make"
+          label="Product / item to make"
           size="small"
           disabled
           value={order ? mfgItemLabel(order) : ""}
           helperText={
-            order?.material_id ? <ItemLink row={order} label="Open in Item Catalog" /> : order ? "Saved before items: shows the product" : undefined
+            order?.material_id ? <ItemLink row={order} label="Open in Item Catalog" /> : order ? "Product (output goes to its own stock)" : undefined
           }
         />
       )}
@@ -756,11 +776,11 @@ export default function ProductionOrdersPage() {
         value={formData.bom_id ?? ""}
         onChange={(e) => setFormData((p) => ({ ...p, bom_id: Number(e.target.value) }))}
         onBlur={() => blur("bom_id")}
-        disabled={!editable || !formData.material_id}
-        error={!!fieldError("bom_id") || (editable && !!formData.material_id && productBoms.length === 0)}
+        disabled={!editable || !hasMadePart}
+        error={!!fieldError("bom_id") || (editable && hasMadePart && productBoms.length === 0)}
         helperText={
           fieldError("bom_id") ||
-          (editable && formData.material_id && productBoms.length === 0 ? "This item has no active BOM" : undefined)
+          (editable && hasMadePart && productBoms.length === 0 ? "No active BOM for this product / item" : undefined)
         }
       >
         {order && (!editable || !productBoms.some((b) => b.id === order.bom_id)) && (
@@ -822,8 +842,8 @@ export default function ProductionOrdersPage() {
         error={!!fieldError("planned_quantity")}
         helperText={
           fieldError("planned_quantity") ||
-          ((isCreating ? itemById.get(formData.material_id)?.unit_of_measure : order?.unit_of_measure)
-            ? `Unit: ${isCreating ? itemById.get(formData.material_id)?.unit_of_measure : order?.unit_of_measure}`
+          ((isCreating ? madeUom : order?.unit_of_measure)
+            ? `Unit: ${isCreating ? madeUom : order?.unit_of_measure}`
             : undefined)
         }
       />

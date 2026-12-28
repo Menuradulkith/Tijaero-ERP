@@ -6,7 +6,7 @@ import pytest
 
 from app.modules.inventory.models import SalesStock
 from app.modules.materials.from_product import item_for_product
-from app.modules.materials.models import Material
+from app.modules.materials.models import Material, MaterialCategory
 from app.modules.products.models import Product
 from app.modules.sales.models import InvoiceItems
 from app.modules.sales.quotation_schemas import QuoteTypeEnum, SalesQuoteCreate, SalesQuoteItemCreate
@@ -45,14 +45,27 @@ def shared(db, make_branch, make_customer, make_product, make_sales_stock):
 
 # ───────────────────────────── product API ─────────────────────────────
 class TestProductLink:
-    def test_create_auto_creates_and_links_an_item(self, db, superclient, cat, brand):  # noqa: F811
+    def test_create_does_not_create_an_item(self, db, superclient, cat, brand):  # noqa: F811
+        """Items and products are separate: saving a product leaves the Item Catalog alone."""
+        items, categories = db.query(Material).count(), db.query(MaterialCategory).count()
+        body = _prod(cat, brand)
+        r = superclient.post(f"{B}/products/", json=body)
+        assert r.status_code == 201, r.text
+        assert r.json()["item_type"] == "inventory" and r.json()["material_id"] is None
+        r = superclient.put(f"{B}/products/{r.json()['id']}", json={"description": "Changed"})
+        assert r.status_code == 200 and r.json()["material_id"] is None, r.text
+        assert db.query(Material).count() == items and db.query(MaterialCategory).count() == categories
+        assert db.query(Material).filter(Material.name == body["name"]).first() is None
+
+    def test_item_built_from_a_product_carries_its_data(self, db, superclient, cat, brand):  # noqa: F811
         body = _prod(cat, brand, tracking_type="batch", unit_of_measure="kg", shelf_life_days=90, requires_qc=True,
                      over_receipt_tolerance_pct=5, tax_rate=8, required_certificate="ISO 9001", description="Desc")
         r = superclient.post(f"{B}/products/", json=body)
         assert r.status_code == 201, r.text
-        p = r.json()
-        assert p["material_id"] and p["material_item_code"].startswith("MAT") and p["material_name"] == body["name"]
-        m = db.get(Material, p["material_id"])
+        m = _link(db, db.get(Product, r.json()["id"]))
+        db.expire_all()
+        p = superclient.get(f"{B}/products/{r.json()['id']}").json()
+        assert p["material_id"] == m.id and p["material_item_code"].startswith("MAT") and p["material_name"] == body["name"]
         assert (m.name, m.item_type, m.unit_of_measure, m.tracking_type) == (body["name"], "stock_item", "kg", "batch")
         assert (m.shelf_life_days, m.requires_qc, float(m.over_receipt_tolerance_pct), float(m.tax_rate)) == (90, True, 5, 8)
         assert (float(m.cost_price), m.description, m.required_certificate, m.active) == (100, "Desc", "ISO 9001", True)

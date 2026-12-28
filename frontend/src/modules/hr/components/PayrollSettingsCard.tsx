@@ -75,7 +75,15 @@ export default function PayrollSettingsCard({ canUpdate }: { canUpdate: boolean 
           {num("ot_multiplier", "Overtime rate (×)", { min: 1, max: 5, step: "0.25" })}
           {num("ot_divisor", "Monthly hours divisor", { min: 100, max: 400, step: "1" })}
           {sw("deduct_late", "Cut pay for late minutes (plain hourly rate)")}
+          {num("ot_min_minutes", "Minimum overtime per day (minutes)", { min: 0, max: 240, step: "1" },
+            "Shorter overtime on a day is not paid. 0 = every minute counts")}
+          {sw("deduct_absence", "Cut absent days as no-pay")}
         </Box>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+          Absent = a working day with no attendance and no approved leave. Switch this on only if attendance is recorded for
+          every employee. A no-pay day costs the monthly salary ÷ the working days of that month. Late minutes on a day with
+          approved leave are not cut.
+        </Typography>
       </Paper>
 
       <Paper variant="outlined" sx={{ p: 2 }}>

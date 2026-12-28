@@ -3,7 +3,9 @@
 MRP nets demand against supply per (Item Catalog item, branch) — an order can only draw
 stock of its own branch — and explodes planned production through BOMs level by level
 (central stock phase 4: BOMs, stock, purchase lines and reorder rules are all per item;
-a quotation line's demand is for the item its product sells):
+a quotation line's demand is for the item its product is linked to). A quoted product
+without an item but with its own BOM gets a line of its own, netted against the product's
+own stock, and its components are planned like those of any other parent:
 
   demand   open quotation lines not yet ordered, components still to be issued to open
            production orders, components of planned production of parent items
@@ -41,13 +43,15 @@ from app.core import timezone as tz
 from app.modules.inventory.models import SalesStock
 from app.modules.manufacturing import models as m
 from app.modules.manufacturing import schemas as s
-from app.modules.manufacturing.items import get_item, item_standard_cost, single_products
+from app.modules.manufacturing.items import get_item, item_standard_cost, product_standard_cost, single_products
 from app.modules.manufacturing.service import (
     OPEN_PO_STATUSES,
     OPEN_STATUSES,
     ProductionOrderService,
     _active_bom_items,
+    _active_bom_products,
     _bad,
+    _free_stock_conditions,
     _free_stock_filter,
     _money,
     _not_found,
@@ -74,6 +78,39 @@ def default_boms(db: Session, material_ids) -> Dict[int, m.MfgBOM]:
             .order_by(m.MfgBOM.is_default.desc(), m.MfgBOM.id.desc()).all())
     for b in rows:
         out.setdefault(b.material_id, b)
+    return out
+
+
+def default_product_boms(db: Session, product_ids) -> Dict[int, m.MfgBOM]:
+    """The same per product, for the BOMs of products that have no item."""
+    product_ids = list({i for i in product_ids if i})
+    if not product_ids:
+        return {}
+    out: Dict[int, m.MfgBOM] = {}
+    for b in (db.query(m.MfgBOM).filter(m.MfgBOM.material_id.is_(None), m.MfgBOM.product_id.in_(product_ids),
+                                        m.MfgBOM.status == BOMStatus.ACTIVE)
+              .order_by(m.MfgBOM.is_default.desc(), m.MfgBOM.id.desc()).all()):
+        out.setdefault(b.product_id, b)
+    return out
+
+
+def _bom_lead_days(bom: m.MfgBOM, units: int) -> int:
+    """Working days (8 h) the BOM's operations take for ``units``."""
+    mins = sum(D(str(o.setup_minutes)) + D(str(o.run_minutes)) * units for o in bom.operations)
+    return int(math.ceil(mins / D(480))) if mins else 0
+
+
+def _component_demand(bom: m.MfgBOM, units: int, reference: str, need_date: date) -> List[Tuple[int, dict]]:
+    """[(component item, demand source)] of a planned production of ``units``."""
+    out_qty = D(str(bom.output_quantity or 1))
+    out = []
+    for item in bom.items:
+        if not item.material_id:
+            continue
+        per_unit = (D(str(item.quantity)) / out_qty).quantize(D("0.000001"))
+        out.append((item.material_id, dict(
+            source_type="planned", reference=reference, document_id=None,
+            quantity=_units_needed(per_unit, item.scrap_pct, units), need_date=need_date)))
     return out
 
 
@@ -209,7 +246,9 @@ class MrpService:
         self.db = db
 
     # ---- demand ----
-    def _quote_demand(self, branch_codes) -> Dict[Key, List[dict]]:
+    def _quote_demand(self, branch_codes) -> Tuple[Dict[Key, List[dict]], Dict[Key, List[dict]]]:
+        """Open quotation lines as demand per (item, branch), and per (product, branch) for
+        quoted products that have no item."""
         from app.modules.sales.quotation_models import SalesQuote, SalesQuoteItem
         q = (self.db.query(SalesQuoteItem, SalesQuote).join(SalesQuote, SalesQuote.id == SalesQuoteItem.quote_id)
              .filter(SalesQuote.approval.is_(True), SalesQuote.status.notin_(CLOSED_QUOTE_STATUSES),
@@ -222,16 +261,60 @@ class MrpService:
                      .filter(Product.id.in_({qi.product_id for qi, _ in rows}), Product.material_id.isnot(None))
                      .all()) if rows else {}
         out: Dict[Key, List[dict]] = defaultdict(list)
+        products: Dict[Key, List[dict]] = defaultdict(list)
         for qi, quote in rows:
             mid = items.get(qi.product_id)
-            if not mid:   # a service / non-stock product: nothing to make or buy
-                continue
             remaining = qi.quantity - (qi.converted_qty or 0) - covered.get(qi.id, 0)
             if remaining > 0:
-                out[(mid, quote.branch_code)].append(dict(
+                target = out[(mid, quote.branch_code)] if mid else products[(qi.product_id, quote.branch_code)]
+                target.append(dict(
                     source_type="quotation", reference=quote.quote_no, document_id=quote.id, quantity=remaining,
                     need_date=quote.expected_delivery_date or quote.valid_until))
-        return out
+        return out, products
+
+    def _product_lines(self, demand: Dict[Key, List[dict]]) -> Tuple[List[dict], Dict[Key, List[dict]]]:
+        """MRP lines of quoted products made without an item, and the component demand of what
+        they are short of. Products without a BOM (services, bought-in) are left out."""
+        boms = default_product_boms(self.db, [pid for pid, _ in demand])
+        demand = {k: v for k, v in demand.items() if k[0] in boms}
+        planned: Dict[Key, List[dict]] = defaultdict(list)
+        if not demand:
+            return [], planned
+        pids, branches = {p for p, _ in demand}, {b for _, b in demand}
+        products = {p.id: p for p in self.db.query(Product).filter(Product.id.in_(pids)).all()}
+        on_hand = {(pid, b): int(qty) for pid, b, qty in (
+            self.db.query(SalesStock.product_id, SalesStock.branch_code, func.coalesce(func.sum(SalesStock.quantity), 0))
+            .filter(SalesStock.product_id.in_(pids), *_free_stock_conditions(branches))
+            .group_by(SalesStock.product_id, SalesStock.branch_code))}
+        in_prod = self._in_production(pids, branches, by_product=True)
+        out = []
+        for key in sorted(demand):
+            pid, branch = key
+            product, bom, sources = products[pid], boms[pid], demand[key]
+            total = sum(x["quantity"] for x in sources)
+            projected = on_hand.get(key, 0) + in_prod.get(key, 0) - total
+            suggested = max(-projected, 0)
+            lead = _bom_lead_days(bom, max(suggested, 1))
+            need_by = min((x["need_date"] for x in sources if x.get("need_date")), default=tz.today())
+            if suggested:
+                for mid, source in _component_demand(bom, suggested, f"Planned {product.item_code}",
+                                                     need_by - timedelta(days=lead)):
+                    planned[(mid, branch)].append(source)
+            unit_cost = product_standard_cost(product)
+            out.append(dict(
+                material_id=None, material_item_code=None, material_name=None, branch_code=branch,
+                product_id=pid, product_name=product.name, product_code=product.item_code or "",
+                unit_of_measure=product.unit_of_measure, is_manufactured=True, bom_id=bom.id, low_level_code=0,
+                quote_demand=total, production_demand=0, planned_demand=0, total_demand=total,
+                on_hand_quantity=on_hand.get(key, 0), on_order_quantity=0, in_production_quantity=in_prod.get(key, 0),
+                min_quantity=None, max_quantity=None, projected_quantity=projected, suggested_quantity=suggested,
+                suggested_action="produce" if suggested else None, preferred_supplier_id=None,
+                preferred_supplier_name=None, lead_time_days=lead, unit_cost=_money(unit_cost),
+                suggested_value=_money(unit_cost * suggested), need_by_date=need_by,
+                order_by_date=need_by - timedelta(days=lead),
+                demand_sources=sorted(sources, key=lambda x: (x.get("need_date") or date.max, x["reference"])),
+            ))
+        return out, planned
 
     def _production_demand(self, branch_codes) -> Dict[Key, List[dict]]:
         O, MAT = m.MfgProductionOrder, m.MfgProductionOrderMaterial
@@ -288,20 +371,24 @@ class MrpService:
             out[(mid, branch)] += max(int(qty) - int(received.get(line_id, 0)), 0)
         return out
 
-    def _in_production(self, mids, branches) -> Dict[Key, int]:
-        """Units still to come from open production orders, leaving out make-to-order
-        orders whose quotation line is still open (they are already netted on the line)."""
+    def _in_production(self, ids, branches, by_product: bool = False) -> Dict[Key, int]:
+        """Units still to come from open production orders per item (``by_product``: per product
+        made without an item), leaving out make-to-order orders whose quotation line is still
+        open (they are already netted on the line)."""
         from sqlalchemy import or_
         from app.modules.sales.quotation_models import SalesQuote, SalesQuoteItem
-        if not mids:
+        if not ids:
             return {}
         O = m.MfgProductionOrder
-        q = (self.db.query(O.material_id, O.branch_code, O.planned_quantity, O.produced_quantity)
+        made = O.product_id if by_product else O.material_id
+        q = (self.db.query(made, O.branch_code, O.planned_quantity, O.produced_quantity)
              .outerjoin(SalesQuoteItem, SalesQuoteItem.id == O.quote_item_id)
              .outerjoin(SalesQuote, SalesQuote.id == SalesQuoteItem.quote_id)
-             .filter(O.material_id.in_(list(mids)), O.status.in_(OPEN_STATUSES),
+             .filter(made.in_(list(ids)), O.status.in_(OPEN_STATUSES),
                      or_(O.quote_item_id.is_(None), SalesQuoteItem.item_status.notin_(OPEN_QUOTE_ITEM_STATUSES),
                          SalesQuote.status.in_(CLOSED_QUOTE_STATUSES), SalesQuote.approval.isnot(True))))
+        if by_product:
+            q = q.filter(O.material_id.is_(None))
         if branches is not None:
             q = q.filter(O.branch_code.in_(branches))
         out: Dict[Key, int] = defaultdict(int)
@@ -330,14 +417,16 @@ class MrpService:
 
     # ---- run ----
     def run(self, *, branch_codes: Optional[List[str]] = None, shortages_only: bool = False) -> List[dict]:
-        quote_dem = self._quote_demand(branch_codes)
+        quote_dem, product_dem = self._quote_demand(branch_codes)
+        # Products are never components, so their component demand is complete before any item is netted
+        product_lines, product_planned = self._product_lines(product_dem)
         prod_dem = self._production_demand(branch_codes)
         rq = self.db.query(m.MfgReorderRule).filter(m.MfgReorderRule.active.is_(True))
         if branch_codes is not None:
             rq = rq.filter(m.MfgReorderRule.branch_code.in_(branch_codes))
         rules: Dict[Key, m.MfgReorderRule] = {(r.material_id, r.branch_code): r for r in rq.all() if r.material_id}
 
-        keys = set(quote_dem) | set(prod_dem) | set(rules)
+        keys = set(quote_dem) | set(prod_dem) | set(rules) | set(product_planned)
         # Every item reachable through BOMs of manufactured items, with its low-level code
         boms: Dict[int, m.MfgBOM] = {}
         llc: Dict[int, int] = {pid: 0 for pid, _ in keys}
@@ -371,10 +460,10 @@ class MrpService:
         suppliers = self._suppliers(pids)
         products = {i.id: i for i in self.db.query(Material).filter(Material.id.in_(pids)).all()} if pids else {}
         linked = single_products(self.db, pids)
-        planned: Dict[Key, List[dict]] = defaultdict(list)
+        planned = product_planned
         today = tz.today()
 
-        out = []
+        out = [line for line in product_lines if line["suggested_quantity"] or not shortages_only]
         for level in sorted(set(llc.values())):
             level_keys = sorted({k for k in keys | set(planned) if llc.get(k[0]) == level})
             for key in level_keys:
@@ -403,21 +492,14 @@ class MrpService:
                 product = products.get(pid)
                 if bom:
                     action = "produce"
-                    units = max(suggested, 1)
-                    mins = sum(D(str(o.setup_minutes)) + D(str(o.run_minutes)) * units for o in bom.operations)
-                    lead = int(math.ceil(mins / D(480))) if mins else 0
+                    lead = _bom_lead_days(bom, max(suggested, 1))
                     unit_cost = item_standard_cost(self.db, product)
                     sup = None
                     if suggested:
-                        out_qty = D(str(bom.output_quantity or 1))
-                        for item in bom.items:
-                            if not item.material_id:
-                                continue
-                            per_unit = (D(str(item.quantity)) / out_qty).quantize(D("0.000001"))
-                            planned[(item.material_id, branch)].append(dict(
-                                source_type="planned", reference=f"Planned {product.item_code if product else pid}",
-                                document_id=None, quantity=_units_needed(per_unit, item.scrap_pct, suggested),
-                                need_date=need_by - timedelta(days=lead)))
+                        for mid, source in _component_demand(
+                                bom, suggested, f"Planned {product.item_code if product else pid}",
+                                need_by - timedelta(days=lead)):
+                            planned[(mid, branch)].append(source)
                 else:
                     action = "purchase"
                     sup = suppliers.get(pid)
@@ -454,18 +536,17 @@ class MrpService:
         return out
 
     # ---- firming ----
-    def _line_items(self, lines, user_id: int) -> None:
-        """Lines that sent a product instead of an item get the product's item."""
-        from app.modules.purchasing.items import ensure_product_item
+    def _line_items(self, lines) -> None:
+        """Purchase lines that sent a product instead of an item get the item it is linked to."""
         for line in lines:
             if line.material_id:
                 continue
             product = self.db.query(Product).filter(Product.id == line.product_id).first()
             if product is None:
                 raise _bad(f"Product #{line.product_id} does not exist")
-            line.material_id = ensure_product_item(self.db, product, user_id)
-            if not line.material_id:
-                raise _bad(f"'{product.name}' has no Item Catalog item; link it to an item first")
+            if not product.material_id:
+                raise _bad(f"Product '{product.name}' has no Item Catalog item, so it cannot be bought")
+            line.material_id = product.material_id
 
     def create_purchase_orders(self, data: s.MrpPurchaseIn, user_id: int) -> dict:
         from app.modules.purchasing import schemas as ps
@@ -476,7 +557,7 @@ class MrpService:
         expected = max(data.expected_date or today, today)
         from app.modules.purchasing.models import Supplier
 
-        self._line_items(data.lines, user_id)
+        self._line_items(data.lines)
         supplier_ids = {line.supplier_id for line in data.lines}
         material_ids = {line.material_id for line in data.lines}
         known_suppliers = {i for (i,) in self.db.query(Supplier.id).filter(Supplier.id.in_(supplier_ids)).all()}
@@ -518,17 +599,18 @@ class MrpService:
 
     def create_production_orders(self, data: s.MrpProduceIn, user_id: int) -> dict:
         svc = ProductionOrderService(self.db)
-        self._line_items(data.lines, user_id)
         created = []
         for line in data.lines:
             order = svc._create(s.ProductionOrderIn(
-                material_id=line.material_id, bom_id=line.bom_id, branch_code=data.branch_code,
+                material_id=line.material_id, product_id=None if line.material_id else line.product_id,
+                bom_id=line.bom_id, branch_code=data.branch_code,
                 planned_quantity=line.quantity, planned_start_date=line.planned_start_date,
                 planned_end_date=line.planned_end_date, priority=data.priority,
                 remark="Planned by MRP"), user_id)
             created.append(order)
         self.db.commit()
-        return {"documents": [dict(id=o.id, number=o.order_no, material_id=o.material_id, quantity=o.planned_quantity)
+        return {"documents": [dict(id=o.id, number=o.order_no, material_id=o.material_id, product_id=o.product_id,
+                                   quantity=o.planned_quantity)
                               for o in created]}
 
 
@@ -548,15 +630,16 @@ def quote_demand_lines(db: Session, *, branch_codes: Optional[List[str]] = None,
         like = f"%{q.strip()}%"
         query = query.filter((SalesQuote.quote_no.ilike(like)) | (Product.name.ilike(like)) | (Product.item_code.ilike(like)))
     rows = query.order_by(SalesQuote.id.desc(), SalesQuoteItem.id).all()
-    # A quoted product is made through the item it sells
+    # A quoted product is made as the item it is linked to, else from its own BOM
     manufactured = _active_bom_items(db, [qi.product.material_id for qi, _ in rows if qi.product])
+    made_products = _active_bom_products(db, [qi.product_id for qi, _ in rows if qi.product and not qi.product.material_id])
     in_prod = quote_coverage(db, [qi.id for qi, _ in rows])
     customers = dict(db.query(Customer.id, Customer.customer_name).filter(Customer.id.in_({qt.customer_id for _, qt in rows})).all()) if rows else {}
     out = []
     for qi, quote in rows:
         p = qi.product
         item = p.material if p is not None and p.material_id else None
-        has_bom = bool(item) and item.id in manufactured
+        has_bom = item.id in manufactured if item else qi.product_id in made_products
         if manufactured_only and not has_bom:
             continue
         remaining = max(qi.quantity - (qi.converted_qty or 0) - in_prod.get(qi.id, 0), 0)

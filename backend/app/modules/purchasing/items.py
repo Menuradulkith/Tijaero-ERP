@@ -87,54 +87,7 @@ def supplier_link(db: Session, supplier_id: int, material_id: int, active_only: 
     return q.first()
 
 
-def copy_product_supplier_links(db: Session, product_id: int, material_id: int) -> int:
-    """Give the item the product's supplier price list (links it does not have yet)."""
-    from app.modules.materials.models import MaterialSupplier
-    from app.modules.purchasing.models import SupplierProduct
-
-    existing = {
-        s for (s,) in db.query(MaterialSupplier.supplier_id).filter(MaterialSupplier.material_id == material_id)
-    }
-    has_preferred = db.query(MaterialSupplier.id).filter(
-        MaterialSupplier.material_id == material_id, MaterialSupplier.is_preferred.is_(True)
-    ).first() is not None
-    added = 0
-    for sp in (
-        db.query(SupplierProduct).filter(SupplierProduct.product_id == product_id)
-        .order_by(SupplierProduct.is_preferred.desc(), SupplierProduct.id).all()
-    ):
-        if sp.supplier_id in existing or not sp.cost_price or sp.cost_price <= 0:
-            continue
-        preferred = bool(sp.is_preferred) and not has_preferred
-        has_preferred = has_preferred or preferred
-        db.add(MaterialSupplier(
-            supplier_id=sp.supplier_id, material_id=material_id, supplier_sku=sp.supplier_sku,
-            cost_price=sp.cost_price, minimum_order_qty=sp.minimum_order_qty, is_preferred=preferred,
-            active=sp.active,
-        ))
-        existing.add(sp.supplier_id)
-        added += 1
-    if added:
-        db.flush()
-    return added
-
-
-def ensure_product_item(db: Session, product, user_id: Optional[int] = None) -> Optional[int]:
-    """The item a product sells. A stocked (inventory) product without one gets it
-    created from its data (as on product create, phase 2) with its supplier links;
-    other products (services, general) return None."""
-    if product is None:
-        return None
-    if product.material_id:
-        return product.material_id
-    from app.modules.products.service import STOCKED_ITEM_TYPE
-
-    if product.item_type != STOCKED_ITEM_TYPE:
-        return None
-    from app.modules.materials.from_product import item_for_product
-
-    material = item_for_product(db, product, user_id)
-    product.material_id = material.id
-    db.flush()
-    copy_product_supplier_links(db, product.id, material.id)
-    return material.id
+def product_item_id(product) -> Optional[int]:
+    """The item a product is linked to, or None. Products and Item Catalog items are separate:
+    a product without an item has its own stock, and no item is ever created for it here."""
+    return product.material_id if product is not None else None

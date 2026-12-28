@@ -254,6 +254,9 @@ export interface PayrollBatch {
   approved_by?: number;
   approved_date?: string;
   salary_payment_date?: string;
+  /** Attendance days this batch paid; later days of the month go into the next run */
+  attendance_from?: string | null;
+  attendance_to?: string | null;
   salary_payment_reference?: string;
   statutory_payment_date?: string;
   statutory_payment_reference?: string;
@@ -635,6 +638,10 @@ export interface PayrollSettings {
   ot_multiplier: number;
   ot_divisor: number;
   deduct_late: boolean;
+  /** Working days with no attendance and no leave are cut as no-pay */
+  deduct_absence: boolean;
+  /** A day's overtime below this many minutes is not paid (0 = all) */
+  ot_min_minutes: number;
   stamp_duty_amount: number;
   stamp_duty_threshold: number;
   gratuity_enabled: boolean;

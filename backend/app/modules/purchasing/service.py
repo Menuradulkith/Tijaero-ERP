@@ -806,7 +806,7 @@ class PurchasingOrderService:
         to that price), the item's total quantity meets the supplier's minimum order
         quantity, and a quotation-sourced line buys the item of the quoted product."""
         from app.modules.materials.models import Material
-        from app.modules.purchasing.items import NO_SUPPLIER_LINK, ensure_product_item, supplier_link
+        from app.modules.purchasing.items import NO_SUPPLIER_LINK, product_item_id, supplier_link
         from app.modules.sales.quotation_models import SalesQuoteItem
 
         totals: Dict[int, int] = {}
@@ -844,7 +844,7 @@ class PurchasingOrderService:
             if line.quote_item_id:
                 qi = self.db.query(SalesQuoteItem).filter(SalesQuoteItem.id == line.quote_item_id).first()
                 if qi is not None and qi.product is not None:
-                    quoted_item = ensure_product_item(self.db, qi.product)
+                    quoted_item = product_item_id(qi.product)
                     if quoted_item != line.material_id:
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1706,9 +1706,6 @@ class ProcurementQueueService:
                     detail="The quotation is not approved or is closed; its items cannot be queued for procurement.",
                 )
             _check_quote_item_open(quote_item, item.quantity)
-            # Purchasing buys items: a stocked product without one gets it now (phase 2 rule).
-            from app.modules.purchasing.items import ensure_product_item
-            ensure_product_item(self.db, quote_item.product, added_by or None)
             if item.unit_price > quote_item.selling_price:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,

@@ -15,7 +15,8 @@ export default function WarehouseRoutes() {
   return (
     <Routes>
       <Route index element={<Navigate to="stock" replace />} />
-      <Route path="stock" element={<ProtectedRoute resource="sales_stock" action="view"><StockPage /></ProtectedRoute>} />
+      <Route path="stock" element={<ProtectedRoute resource="sales_stock" action="view"><StockPage key="items" kind="items" /></ProtectedRoute>} />
+      <Route path="product-stock" element={<ProtectedRoute resource="sales_stock" action="view"><StockPage key="products" kind="products" /></ProtectedRoute>} />
       <Route path="stocks" element={<Navigate to="../stock" replace />} />
       <Route path="movements" element={<ProtectedRoute resource="sales_stock" action="view"><StockMovementsPage /></ProtectedRoute>} />
       <Route path="stock-counts" element={<ProtectedRoute resource="stock_count" action="view"><StockCountsPage /></ProtectedRoute>} />

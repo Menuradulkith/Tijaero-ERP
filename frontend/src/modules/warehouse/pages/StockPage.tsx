@@ -1,12 +1,14 @@
 /**
- * Warehouse > Stock: the central stock page. One server-paged grid of items
- * on hand by branch / location; click a row for the item's lots & serials
- * and its movement history. Filters live in the URL so Dashboard tiles and
- * other pages can link here pre-filtered.
+ * Warehouse > Stock (kind "items": what products are made from) and
+ * Warehouse > Product Stock (kind "products": finished products, which production
+ * adds and sales reduce). One server-paged grid on hand by branch / location;
+ * click a row for its lots & serials and its movement history. Filters live in
+ * the URL so other pages can link here pre-filtered.
  */
 import { usePermission } from "@/auth/permissions";
 import { TDataGrid, TDataGridColumn } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
+import { materialCategoriesApi } from "@/modules/materials/api";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { todayISO } from "@/utils/formatters";
 import { Search as SearchIcon, Warning as AlertIcon } from "@mui/icons-material";
@@ -36,6 +38,7 @@ import {
   type OnHandRow,
   type OnHandSortField,
   type StockBucket,
+  type StockKind,
 } from "../stockApi";
 
 const FILTER_KEYS = ["q", "branch_code", "location_id", "category_id", "brand_id", "bucket"] as const;
@@ -57,7 +60,8 @@ const SORTABLE: Record<string, OnHandSortField> = {
 const rowKey = (r: OnHandRow) =>
   `${r.material_id != null ? `m${r.material_id}` : `p${r.product_id ?? ""}`}|${r.branch_code}|${r.location_id ?? ""}`;
 
-export default function StockPage() {
+export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
+  const isProducts = kind === "products";
   const currencySymbol = useCurrencyStore((s) => s.symbol);
   const canViewCost = usePermission("cost_price", "view");
   const { filters, setFilters } = useUrlFilters(FILTER_KEYS);
@@ -70,7 +74,14 @@ export default function StockPage() {
     defaultBranchCode,
   } = useReferenceData(["branches", "categories", "brands", "locations"]);
   const branches = filteredBranches || [];
-  const categories = refData?.categories || [];
+  // Items have categories of their own, separate from the product categories
+  const { data: itemCategories } = useQuery({
+    queryKey: ["material-categories", "stock-filter"],
+    queryFn: () => materialCategoriesApi.getAll(),
+    enabled: !isProducts,
+    staleTime: 60 * 1000,
+  });
+  const categories: { id: number; name: string }[] = (isProducts ? refData?.categories : itemCategories) || [];
   const brands = refData?.brands || [];
   const allLocations = filteredLocations || [];
 
@@ -87,6 +98,7 @@ export default function StockPage() {
   }, [filters.q, filters.branch_code, filters.location_id, filters.category_id, filters.brand_id, filters.bucket, sort]);
 
   const baseParams: OnHandParams = {
+    kind,
     q: filters.q || undefined,
     branch_code: branch || undefined,
     location_id: numParam(filters.location_id),
@@ -117,10 +129,10 @@ export default function StockPage() {
       sortable,
     });
     const cols: TDataGridColumn<OnHandRow>[] = [
-      { field: "item_code", header: "Item Code", width: 130, renderCell: (p: GridRenderCellParams<OnHandRow>) => p.row.item_code || "-" },
+      { field: "item_code", header: isProducts ? "Product Code" : "Item Code", width: 130, renderCell: (p: GridRenderCellParams<OnHandRow>) => p.row.item_code || "-" },
       {
         field: "item_name",
-        header: "Item",
+        header: isProducts ? "Product" : "Item",
         flex: 1,
         minWidth: 200,
         renderCell: (p: GridRenderCellParams<OnHandRow>) => (
@@ -180,7 +192,7 @@ export default function StockPage() {
       { field: "unit_of_measure", header: "UOM", width: 80, sortable: false, renderCell: (p: GridRenderCellParams<OnHandRow>) => p.row.unit_of_measure || "-" },
     );
     return cols;
-  }, [canViewCost, currencySymbol, filters.bucket]);
+  }, [canViewCost, currencySymbol, filters.bucket, isProducts]);
 
   const hasActiveFilters =
     !!filters.q || !!filters.location_id || !!filters.category_id || !!filters.brand_id || !!filters.bucket;
@@ -209,10 +221,10 @@ export default function StockPage() {
     >
       <Box>
         <Typography variant="h6" fontWeight={600}>
-          Stock
+          {isProducts ? "Product Stock" : "Stock"}
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          Items on hand by branch and location{bucketLabel ? ` — ${bucketLabel}` : ""}. Click a row for its lots, serials and movements.
+          {isProducts ? "Finished products" : "Items used to make products,"} on hand by branch and location{bucketLabel ? ` — ${bucketLabel}` : ""}. Click a row for its lots, serials and movements.
         </Typography>
       </Box>
 
@@ -223,7 +235,7 @@ export default function StockPage() {
               fullWidth
               size="small"
               label="Search"
-              placeholder="Item code or name..."
+              placeholder={isProducts ? "Product code or name..." : "Item code or name..."}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               InputProps={{
@@ -319,7 +331,7 @@ export default function StockPage() {
           emptyMessage={hasActiveFilters ? "No stock matches your filters" : "No stock on hand"}
           autoHeight={false}
           height="100%"
-          exportFileName={`stock_${branch || "all"}${filters.bucket ? `_${filters.bucket}` : ""}`}
+          exportFileName={`${isProducts ? "product_stock" : "stock"}_${branch || "all"}${filters.bucket ? `_${filters.bucket}` : ""}`}
           exportAllRows={exportAll}
           serverPagination={{
             rowCount: data?.total || 0,

@@ -76,8 +76,8 @@ import {
 } from "@/components/tijaero";
 
 import { usePermission } from "@/auth/permissions";
-import { ItemAutocomplete, ItemLink } from "@/modules/manufacturing/components/ItemFields";
-import { mfgItemCode, mfgItemLabel, mfgItemName, useMfgItems } from "@/modules/manufacturing/itemDisplay";
+import { ItemAutocomplete, ItemLink, MadePartAutocomplete } from "@/modules/manufacturing/components/ItemFields";
+import { mfgItemCode, mfgItemLabel, mfgItemName, useMfgItems, useMfgProducts } from "@/modules/manufacturing/itemDisplay";
 import { bomsApi, workCentersApi, errorAlreadyToasted } from "@/modules/manufacturing/api";
 import {
   BOM,
@@ -89,7 +89,8 @@ import {
 } from "@/modules/manufacturing/types";
 
 interface BOMFormData {
-  /** The item this BOM makes */
+  /** What this BOM makes: a product (own stock) or an item; the other one is 0 */
+  product_id: number;
   material_id: number;
   version: string;
   output_quantity: number;
@@ -98,6 +99,7 @@ interface BOMFormData {
 }
 
 const INITIAL_FORM_DATA: BOMFormData = {
+  product_id: 0,
   material_id: 0,
   version: "1",
   output_quantity: 1,
@@ -106,6 +108,7 @@ const INITIAL_FORM_DATA: BOMFormData = {
 };
 
 const resetFormFromBOM = (bom: BOM): BOMFormData => ({
+  product_id: bom.material_id ? 0 : bom.product_id || 0,
   material_id: bom.material_id || 0,
   version: bom.version,
   output_quantity: Number(bom.output_quantity),
@@ -272,6 +275,12 @@ export default function BOMsPage() {
   });
 
   const { items: catalogItems, itemById, isLoading: itemsLoading } = useMfgItems();
+  const { products, productById, isLoading: productsLoading } = useMfgProducts();
+  const madeProduct = productById.get(formData.product_id);
+  // A product linked to an item is made as that item
+  const madeItemId = formData.material_id || madeProduct?.material_id || 0;
+  const madePart = madeProduct || itemById.get(formData.material_id);
+  const hasMadePart = formData.product_id > 0 || formData.material_id > 0;
 
   const { data: workCenters = [] } = useQuery({
     queryKey: ["mfg-work-centers"],
@@ -371,10 +380,10 @@ export default function BOMsPage() {
           <Typography variant="body2" fontWeight={600}>{params.row.bom_no}</Typography>
         ),
       },
-      { field: "item_code_display", header: "Item Code", width: 130 },
+      { field: "item_code_display", header: "Code", width: 130 },
       {
         field: "item_display",
-        header: "Item",
+        header: "Product / Item",
         flex: 1,
         minWidth: 200,
         renderCell: (params: GridRenderCellParams<BOMRow>) => <ItemLink row={params.row} label={params.row.item_display} />,
@@ -393,7 +402,7 @@ export default function BOMsPage() {
         headerAlign: "center",
         renderCell: (params: GridRenderCellParams<BOMRow>) =>
           params.row.is_default ? (
-            <Tooltip title="Default BOM for this item">
+            <Tooltip title="Default BOM">
               <StarIcon fontSize="small" color="warning" />
             </Tooltip>
           ) : null,
@@ -542,7 +551,7 @@ export default function BOMsPage() {
 
   const productCostPrice = bomDetail
     ? Number(bomDetail.product_cost_price)
-    : Number(itemById.get(formData.material_id)?.cost_price) || 0;
+    : Number(madePart?.cost_price) || 0;
   const costDifference = round2(rollup.unit - productCostPrice);
 
   // ─── validation ────────────────────────────────────────────────────────
@@ -555,7 +564,7 @@ export default function BOMsPage() {
     itemLines.length > 0 &&
     !duplicateComponent &&
     itemLines.every((l) =>
-      l.material_id > 0 && l.material_id !== formData.material_id && l.quantity > 0 && l.scrap_pct >= 0 && l.scrap_pct < 100
+      l.material_id > 0 && l.material_id !== madeItemId && l.quantity > 0 && l.scrap_pct >= 0 && l.scrap_pct < 100
     );
   const operationsValid = operationLines.every(
     (o) => !!o.name.trim() && o.work_center_id > 0 && o.setup_minutes >= 0 && o.run_minutes >= 0 && o.outside_unit_cost >= 0
@@ -570,10 +579,10 @@ export default function BOMsPage() {
     byProductLines.length <= 20 &&
     !duplicateByProduct &&
     !byProductClash &&
-    byProductLines.every((l) => l.material_id > 0 && l.material_id !== formData.material_id && l.quantity > 0);
+    byProductLines.every((l) => l.material_id > 0 && l.material_id !== madeItemId && l.quantity > 0);
   const overproductionValid = formData.overproduction_pct >= 0 && formData.overproduction_pct <= 100;
   const isFormValid =
-    formData.material_id > 0 &&
+    hasMadePart &&
     !!formData.version.trim() &&
     formData.output_quantity > 0 &&
     overproductionValid &&
@@ -616,7 +625,7 @@ export default function BOMsPage() {
   const setDefaultMutation = useCrudMutation({
     mutationFn: bomsApi.setDefault,
     invalidateQueryKeys: invalidate,
-    successMessage: "BOM set as the item's default",
+    successMessage: "BOM set as default",
     errorMessage: "Failed to set default BOM",
     onSuccess: showSaved,
   });
@@ -695,7 +704,7 @@ export default function BOMsPage() {
     const settle = { onSettled: () => { savingRef.current = false; } };
     if (isCreating) {
       const payload: BOMInput = {
-        material_id: formData.material_id,
+        ...(formData.product_id ? { product_id: formData.product_id } : { material_id: formData.material_id }),
         version: formData.version.trim(),
         output_quantity: formData.output_quantity,
         description: formData.description.trim() || null,
@@ -781,7 +790,7 @@ export default function BOMsPage() {
       title: "Activate BOM",
       message:
         `Activate ${selectedBOM.bom_no}? An active BOM can be used on production orders and can no longer be edited — changes are made as a new version.\n\n` +
-        `If the item is serial-tracked and has no stock yet, it is switched to batch tracking, so production output is received as batches.`,
+        `If the product or item it makes is serial-tracked and has no stock yet, it is switched to batch tracking, so production output is received as batches.`,
       confirmText: "Activate",
       confirmColor: "primary",
     });
@@ -832,8 +841,8 @@ export default function BOMsPage() {
 
   // Items a component / by-product line may use: never the item the BOM makes.
   const componentOptions = useMemo(
-    () => catalogItems.filter((m) => m.id !== formData.material_id),
-    [catalogItems, formData.material_id]
+    () => catalogItems.filter((m) => m.id !== madeItemId),
+    [catalogItems, madeItemId]
   );
   const activeWorkCenters = useMemo(() => workCenters.filter((w) => w.active), [workCenters]);
 
@@ -841,7 +850,7 @@ export default function BOMsPage() {
   // Section tabs; while editing, a tab with a problem is flagged so it is not missed.
   const flag = (ok: boolean) => (editable && !ok ? " (!)" : "");
   const sectionTabs = [
-    { id: "overview", label: `Overview${flag(formData.material_id > 0 && !!formData.version.trim() && formData.output_quantity > 0 && overproductionValid)}` },
+    { id: "overview", label: `Overview${flag(hasMadePart && !!formData.version.trim() && formData.output_quantity > 0 && overproductionValid)}` },
     { id: "components", label: `Components (${itemLines.length})${flag(itemsValid)}` },
     { id: "operations", label: `Operations (${operationLines.length})${flag(operationsValid)}` },
     { id: "byproducts", label: `By-products (${byProductLines.length})${flag(byProductsValid)}` },
@@ -966,26 +975,25 @@ export default function BOMsPage() {
             <FormSection title="BOM Information" columns={3}>
               <TextField label="BOM No" size="small" value={isCreating ? "Auto-generated" : selectedBOM?.bom_no || ""} disabled />
               {isCreating ? (
-                <ItemAutocomplete
+                <MadePartAutocomplete
+                  products={products}
                   items={catalogItems}
-                  loading={itemsLoading}
-                  value={formData.material_id}
-                  onChange={(m) => {
-                    setFormData({ ...formData, material_id: m?.id || 0 });
+                  loading={itemsLoading || productsLoading}
+                  value={formData}
+                  onChange={(part) => {
+                    setFormData({ ...formData, ...part });
                     handleBlur("material_id");
                   }}
-                  label="Item to make"
-                  required
-                  error={showError("material_id") && !formData.material_id}
+                  error={showError("material_id") && !hasMadePart}
                   helperText={
-                    showError("material_id") && !formData.material_id
-                      ? "Item is required"
-                      : `The finished item this BOM makes${itemById.get(formData.material_id)?.unit_of_measure ? ` (UOM: ${itemById.get(formData.material_id)?.unit_of_measure})` : ""}`
+                    showError("material_id") && !hasMadePart
+                      ? "Choose a product or an item"
+                      : `What this BOM makes${madePart?.unit_of_measure ? ` (UOM: ${madePart.unit_of_measure})` : ""}`
                   }
                 />
               ) : (
                 <TextField
-                  label="Item to make"
+                  label="Product / item to make"
                   size="small"
                   disabled
                   value={selectedBOM ? mfgItemLabel(bomDetail || selectedBOM) : ""}
@@ -995,7 +1003,7 @@ export default function BOMsPage() {
                         {(bomDetail || selectedBOM).unit_of_measure ? `UOM: ${(bomDetail || selectedBOM).unit_of_measure} · ` : ""}
                         {(bomDetail || selectedBOM).material_id
                           ? <ItemLink row={bomDetail || selectedBOM} label="Open in Item Catalog" />
-                          : "Saved before items: shows the product"}
+                          : "Product (production adds to its own stock)"}
                       </>
                     ) : undefined
                   }
@@ -1039,7 +1047,7 @@ export default function BOMsPage() {
                 disabled={!editable}
                 inputProps={{ min: 0.0001, step: 1 }}
                 error={formData.output_quantity <= 0}
-                helperText={`Units made by the quantities below${(itemById.get(formData.material_id)?.unit_of_measure || bomDetail?.unit_of_measure) ? ` (${itemById.get(formData.material_id)?.unit_of_measure || bomDetail?.unit_of_measure})` : ""}`}
+                helperText={`Units made by the quantities below${(madePart?.unit_of_measure || bomDetail?.unit_of_measure) ? ` (${madePart?.unit_of_measure || bomDetail?.unit_of_measure})` : ""}`}
               />
               <TRemarkField
                 label="Description"
@@ -1440,7 +1448,7 @@ export default function BOMsPage() {
                 <Typography variant="caption" color="text.secondary">Cost Price (standard)</Typography>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                   <Typography variant="body2" fontWeight={600}>{currencySymbol} {fmtLKR(productCostPrice)}</Typography>
-                  {(formData.material_id > 0 || !!bomDetail) && Math.abs(costDifference) >= 0.01 && (
+                  {(hasMadePart || !!bomDetail) && Math.abs(costDifference) >= 0.01 && (
                     <Tooltip title={costDifference > 0 ? "Roll-up is above the cost price" : "Roll-up is below the cost price"}>
                       <span>
                         <TChip

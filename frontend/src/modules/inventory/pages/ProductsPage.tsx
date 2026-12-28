@@ -8,7 +8,6 @@ import {
     fmtLKR,
     FormSection,
     MasterDetailLayout,
-    PRODUCT_TRACKING_TYPE,
     PRODUCT_UOM,
     showErrorToast,
     TabConfig,
@@ -30,7 +29,6 @@ import { useCurrencyStore } from "@/state/currencyStore";
 import {
     Add as AddIcon,
     ArrowBack as ArrowBackIcon,
-    AttachMoney as PricingIcon,
     Sell as BrandIcon,
     Category as CategoryIcon,
     DesignServicesOutlined as DesignBriefIcon,
@@ -63,9 +61,8 @@ import {
 import { fetchAllPages } from "@/utils/fetchAllPages";
 import axios from "axios";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link as RouterLink, useSearchParams } from "react-router-dom";
-import { materialsApi } from "@/modules/materials/api";
-import { brandsApi, categoriesApi, minimumPriceApi, productImageUrl, productsApi } from "../api";
+import { useSearchParams } from "react-router-dom";
+import { brandsApi, categoriesApi, productImageUrl, productsApi } from "../api";
 import ProductImageUploader from "../components/ProductImageUploader";
 import { useProductDesignBrief } from "../components/ProductDesignBrief";
 import { useProductDesignDetail } from "../components/ProductDesignDetail";
@@ -100,7 +97,6 @@ const isNotFound = (error: unknown) =>
 
 const PRODUCT_DETAIL_TABS: TTabConfig[] = [
   { id: "general", label: "General", icon: <InventoryIcon fontSize="small" /> },
-  { id: "pricing", label: "Pricing", icon: <PricingIcon fontSize="small" /> },
   { id: "designBrief", label: "Design Brief", icon: <DesignBriefIcon fontSize="small" /> },
   { id: "designDetail", label: "Design Detail", icon: <DesignDetailIcon fontSize="small" /> },
   { id: "bomStructure", label: "BOM Structure", icon: <BomStructureIcon fontSize="small" /> },
@@ -110,16 +106,6 @@ const PRODUCT_ACTIVE_FILTER_OPTIONS = [
   { value: "active", label: "Active" },
   { value: "inactive", label: "Inactive" },
 ];
-
-// Same bounds as the API's _Price
-const MAX_PRICE = 999_999_999_999.99;
-const priceError = (v: unknown): string | null => {
-  if (typeof v !== "number" || !Number.isFinite(v)) return null;
-  if (v < 0) return "Cannot be negative";
-  if (v > MAX_PRICE) return "Too large";
-  if (Math.abs(v * 100 - Math.round(v * 100)) > 1e-6) return "Use at most 2 decimals";
-  return null;
-};
 
 const toleranceError = (v: unknown): string | null =>
   typeof v === "number" && (v < 0 || v > 100) ? "Enter 0 to 100" : null;
@@ -134,19 +120,17 @@ const emptyProductForm: ProductCreate = {
   model: "",
   item_type: "inventory",
   unit_of_measure: "pcs",
-  // Not pre-selected: the user must choose how the product is tracked.
-  tracking_type: "" as ProductCreate["tracking_type"],
+  // Not on the form; the API requires it on create, so new products are serial-tracked.
+  tracking_type: "serial",
   over_receipt_tolerance_pct: 0,
   under_receipt_tolerance_pct: 0,
   shelf_life_days: null,
   requires_qc: false,
   description: "",
   website_active: false,
-  website_price: undefined,
-  selling_price: undefined,
   active: true,
-  cost_price: undefined,
-  tax_rate: 0,
+  // Prices are not on the form; the API requires a cost price on create.
+  cost_price: 0,
   category_id: 0,
   items_brand_id: 0,
   // General section: chosen by the user (product type / HS code / family are mandatory).
@@ -277,21 +261,11 @@ export default function ProductsPage({
   const [categoryActiveFilter, setCategoryActiveFilter] = useState<string | null>(null);
   const [brandActiveFilter, setBrandActiveFilter] = useState<string | null>(null);
 
-  // Minimum selling price — edited inline alongside Cost/Selling/Website
-  // Price (Pricing section) and saved together with the rest of the product
-  // form on the single Save click, same as those fields. It's still backed
-  // by its own history-tracked endpoint on the backend (minimumPriceApi),
-  // so saving fires a second request under the hood when this value changed
-  // — see handleSaveProduct / createProductMutation.onSuccess /
-  // updateProductMutation.onSuccess.
-  const [minPriceInput, setMinPriceInput] = useState<number | "">("");
-
-  // Which of the General / Pricing tabs is active, shown in the
-  // detail header below the breadcrumb+title.
   // The product just created in this session: it is walked through the remaining tabs with Next.
   const [justCreatedId, setJustCreatedId] = useState<number | null>(null);
+  // Which detail tab is active, shown in the detail header below the breadcrumb+title.
   const [activeProductSection, setActiveProductSection] = useState<
-    "general" | "pricing" | "designBrief" | "designDetail" | "bomStructure"
+    "general" | "designBrief" | "designDetail" | "bomStructure"
   >("general");
 
   // Image file staged while creating a new product — no product id yet to
@@ -497,54 +471,10 @@ export default function ProductsPage({
     queryFn: () => hsCodesApi.getAll(true),
     staleTime: 5 * 60 * 1000,
   });
-  // Active Item Catalog items for the Stock Item picker (the stocked part this product sells).
-  const { data: activeStockItems = [] } = useQuery({
-    queryKey: ["materials", "picker", "active"],
-    queryFn: () => materialsApi.getAll(0, 100000, true),
-    staleTime: 5 * 60 * 1000,
-    enabled: activeTab === 0,
-  });
-
-  const stockItemOptions = useMemo(() => {
-    const opts: { id: number; item_code: string; name: string }[] = activeStockItems.map((m) => ({
-      id: m.id,
-      item_code: m.item_code,
-      name: m.name,
-    }));
-    const linked = productState.selectedItem;
-    if (linked?.material_id && !opts.some((o) => o.id === linked.material_id)) {
-      opts.push({ id: linked.material_id, item_code: linked.material_item_code ?? "", name: linked.material_name ?? "" });
-    }
-    return opts;
-  }, [activeStockItems, productState.selectedItem]);
-
-  // Fetch current minimum selling price for selected product
-  const { data: currentMinPrice } = useQuery({
-    queryKey: ["minimum-price", productState.selectedItem?.id],
-    queryFn: () => minimumPriceApi.getCurrentOrNull(productState.selectedItem!.id),
-    enabled: !!productState.selectedItem?.id,
-    retry: false,
-    staleTime: 2 * 60 * 1000,
-    refetchOnWindowFocus: false,
-  });
-
-  // Keep the inline Minimum Selling Price field in sync with whichever
-  // product is selected — mirrors how the rest of the Pricing section's
-  // fields follow productState.formData on selection. Skipped while
-  // creating, since handleNewProduct resets it independently (there's no
-  // selectedItem/currentMinPrice yet for a not-yet-saved product).
-  useEffect(() => {
-    if (!productState.isCreating) {
-      setMinPriceInput(currentMinPrice?.minimum_price ?? "");
-    }
-  }, [productState.selectedItem?.id, currentMinPrice, productState.isCreating]);
-
-  // Pricing is read-only once saved (Edit button), like General.
-  const isPricingEditable = productState.isEditing || productState.isCreating;
 
   const designProductId = productState.selectedItem && !productState.isCreating ? productState.selectedItem.id : null;
   // Design Brief / Design Detail / BOM Structure tabs: their own edit state, driven from the same toolbar
-  // as General / Pricing.
+  // as General.
   const designBrief = useProductDesignBrief(designProductId, canUpdate);
   const designDetail = useProductDesignDetail(designProductId, canUpdate);
   const bomStructure = useProductBomStructure(designProductId, canUpdate);
@@ -558,11 +488,20 @@ export default function ProductsPage({
           ? bomStructure
           : null;
 
-  // The main toolbar's Save/Cancel cover General and Pricing (once in Edit mode).
-  const showToolbarSaveForSection =
-    activeProductSection === "pricing"
-      ? isPricingEditable
-      : productState.isEditing || productState.isCreating;
+  // A document tab that was never saved opens ready to fill in, without clicking Edit.
+  // Once per visit to the tab (Cancel stays cancelled); a saved document opens in view mode.
+  const autoEditedTab = useRef<string | null>(null);
+  useEffect(() => {
+    const tab = `${designProductId}:${activeProductSection}`;
+    if (autoEditedTab.current !== tab) autoEditedTab.current = null;
+    if (!designDoc || designProductId == null) return;
+    if (autoEditedTab.current === tab || designDoc.editing || !designDoc.canEdit || designDoc.statusChip) return;
+    autoEditedTab.current = tab;
+    designDoc.startEdit();
+  }, [designDoc, designProductId, activeProductSection]);
+
+  // The main toolbar's Save/Cancel cover General (once in Edit mode).
+  const showToolbarSaveForSection = productState.isEditing || productState.isCreating;
 
 
 
@@ -846,8 +785,6 @@ export default function ProductsPage({
 
   // Mutations
   const createProductMutation = useCrudMutation({
-    // The minimum selling price travels in the same request and is saved in
-    // the same transaction as the product (no second follow-up request).
     mutationFn: (data: ProductCreate) => productsApi.create(data),
     // Also invalidate the referenceData cache so product selectors in purchasing,
     // sales, warehouse etc. immediately reflect the new product without a hard refresh.
@@ -859,7 +796,6 @@ export default function ProductsPage({
       productState.setIsEditing(false);
       setJustCreatedId(newProduct.id);
       productState.setSelectedItem(newProduct);
-      setMinPriceInput("");
 
       if (draftImageFile) {
         const fileToUpload = draftImageFile;
@@ -886,7 +822,6 @@ export default function ProductsPage({
     mutationFn: ({ id, data }: { id: number; data: ProductUpdate }) =>
       productsApi.update(id, data),
     invalidateQueryKeys: [["products"], ["referenceData"], ["materials"]],
-    getInvalidateQueryKeys: (_data, variables) => [["minimum-price", variables.id]],
     successMessage: "Product updated successfully",
     errorMessage: "Failed to update product",
     onSuccess: (updatedProduct) => {
@@ -911,7 +846,6 @@ export default function ProductsPage({
         const fresh = await productsApi.getById(variables.id);
         if (!isStaleConflict(variables.data.expected_version, fresh.version)) return;
         queryClient.invalidateQueries({ queryKey: ["products"] });
-        queryClient.invalidateQueries({ queryKey: ["minimum-price", fresh.id] });
         if (selectedProductIdRef.current === fresh.id) {
           // Don't silently throw the user's edits away: let them choose to keep
           // editing (and copy their values) or load the other user's version.
@@ -1043,8 +977,7 @@ export default function ProductsPage({
       model: product.model || "",
       item_type: product.item_type,
       unit_of_measure: product.unit_of_measure || "pcs",
-      // no silent "serial": a product without a tracking type must get an explicit choice on save
-      tracking_type: (product.tracking_type || "") as ProductCreate["tracking_type"],
+      tracking_type: product.tracking_type || "serial",
       over_receipt_tolerance_pct: Number(product.over_receipt_tolerance_pct ?? 0),
       under_receipt_tolerance_pct: Number(product.under_receipt_tolerance_pct ?? 0),
       shelf_life_days: product.shelf_life_days ?? null,
@@ -1052,7 +985,8 @@ export default function ProductsPage({
       description: product.description || "",
       website_active: product.website_active,
       website_price: product.website_price ?? undefined,
-      selling_price: product.selling_price || 0,
+      // Prices are kept only so Duplicate copies them; an update never sends them.
+      selling_price: product.selling_price ?? undefined,
       active: product.active,
       cost_price: product.cost_price,
       tax_rate: product.tax_rate ?? 0,
@@ -1063,7 +997,6 @@ export default function ProductsPage({
       product_family: product.product_family || "",
       target_market: product.target_market || "",
       required_certificate: product.required_certificate || "",
-      material_id: product.material_id ?? undefined,
     });
     productState.setIsEditing(false);
     productState.setIsCreating(false);
@@ -1103,7 +1036,6 @@ export default function ProductsPage({
     // not have the first active one picked for them.
     productState.setSelectedItem(null);
     productState.setFormData(emptyProductForm);
-    setMinPriceInput("");
     setProductTouched({});
     setDraftImageFile(null);
     productState.setIsCreating(true);
@@ -1116,7 +1048,6 @@ export default function ProductsPage({
         ...productState.formData,
         name: `${productState.selectedItem.name} (Copy)`,
       });
-      setMinPriceInput("");
       setDraftImageFile(null);
       productState.setIsCreating(true);
       productState.setIsEditing(true);
@@ -1141,7 +1072,6 @@ export default function ProductsPage({
     // Validate required fields (whitespace-only counts as empty)
     if (
       !(productState.formData.name ?? "").trim() ||
-      !productState.formData.tracking_type ||
       !productState.formData.category_id ||
       !productState.formData.items_brand_id ||
       !productState.formData.product_type_id ||
@@ -1152,7 +1082,6 @@ export default function ProductsPage({
       setActiveProductSection("general");
       setProductTouched({
         name: true,
-        tracking_type: true,
         category_id: true,
         items_brand_id: true,
         product_type_id: true,
@@ -1174,60 +1103,6 @@ export default function ProductsPage({
       showErrorToast("Shelf life must be a whole number of days from 1 to 3650");
       return;
     }
-    // Prices live on the Pricing tab: take the user there instead of failing silently.
-    if (
-      productState.formData.cost_price == null ||
-      productState.formData.selling_price == null
-    ) {
-      setActiveProductSection("pricing");
-      setProductTouched({ cost_price: true, selling_price: true });
-      showErrorToast("Enter the cost price and selling price on the Pricing tab");
-      return;
-    }
-    
-    // Validate prices
-    const badPrice = (
-      [
-        ["Cost price", productState.formData.cost_price],
-        ["Website price", productState.formData.website_price],
-        ["Selling price", productState.formData.selling_price],
-        ["Minimum selling price", minPriceInput],
-      ] as const
-    ).find(([, v]) => priceError(v));
-    if (badPrice) {
-      setActiveProductSection("pricing");
-      showErrorToast(`${badPrice[0]}: ${priceError(badPrice[1])}`);
-      return;
-    }
-    if (productState.formData.selling_price < productState.formData.cost_price) {
-      showErrorToast("Selling price cannot be less than cost price");
-      return;
-    }
-    if (typeof productState.formData.website_price === "number" && productState.formData.website_price > 0 && productState.formData.website_price < productState.formData.cost_price) {
-      showErrorToast("Website price cannot be less than cost price");
-      return;
-    }
-    if (typeof minPriceInput === "number" && minPriceInput < productState.formData.cost_price) {
-      showErrorToast("Minimum selling price cannot be less than cost price");
-      return;
-    }
-    if (typeof minPriceInput === "number" && minPriceInput > productState.formData.selling_price) {
-      showErrorToast("Minimum selling price cannot be greater than the selling price");
-      return;
-    }
-    // The minimum price is a price history: it can be changed but not removed.
-    if (
-      minPriceInput === "" &&
-      !productState.isCreating &&
-      currentMinPrice?.minimum_price !== undefined &&
-      currentMinPrice?.minimum_price !== null
-    ) {
-      setActiveProductSection("pricing");
-      showErrorToast(
-        "The minimum selling price can't be removed, only changed. Enter the cost price for no extra floor.",
-      );
-      return;
-    }
 
     // Ensure website_active is false if product is inactive
     const dataToSave = { ...productState.formData };
@@ -1236,39 +1111,28 @@ export default function ProductsPage({
       dataToSave.website_active = false;
     }
 
-    // Captured now, at submit time, as part of the request itself — not read
-    // later from component state in onSuccess, where it may have changed.
-    const minimumSellingPrice =
-      typeof minPriceInput === "number" ? minPriceInput : undefined;
-
-    // No Stock Item chosen: omit it, so the backend creates and links an item.
-    if (!dataToSave.material_id) delete dataToSave.material_id;
-
+    // material_id is never sent: a new product is not linked to an Item Catalog
+    // item, and an update keeps the existing link.
     if (productState.isCreating) {
       await createProductMutation
-        .mutateAsync({
-          ...dataToSave,
-          minimum_selling_price: minimumSellingPrice,
-        })
+        .mutateAsync(dataToSave)
         .catch(() => undefined);
     } else if (productState.selectedItem) {
-      // The backend only writes a new price-history row when the minimum
-      // actually changed, so sending the current value is a no-op.
       // image_url is owned by the image upload/remove endpoints — it
       // doesn't belong in a form-save update.
-      const { material_id: chosenItemId, ...updateFields }: Partial<ProductCreate> = { ...dataToSave };
+      const updateFields: Partial<ProductCreate> = { ...dataToSave };
       delete updateFields.image_url;
-      // Send the Stock Item only when it changed (null clears the link); the
-      // backend refuses a change while the product has stock.
-      const prevItemId = productState.selectedItem.material_id ?? null;
-      const nextItemId = chosenItemId ?? null;
+      // Not editable here: leave the stored tracking type and prices as they are.
+      delete updateFields.tracking_type;
+      delete updateFields.cost_price;
+      delete updateFields.selling_price;
+      delete updateFields.website_price;
+      delete updateFields.tax_rate;
       await updateProductMutation
         .mutateAsync({
           id: productState.selectedItem.id,
           data: {
             ...updateFields,
-            ...(nextItemId !== prevItemId ? { material_id: nextItemId } : {}),
-            minimum_selling_price: minimumSellingPrice,
             expected_updated_at: productState.selectedItem.updated_at,
             expected_version: productState.selectedItem.version,
           },
@@ -1287,13 +1151,11 @@ export default function ProductsPage({
       productState.setIsCreating(false);
       productState.setIsEditing(false);
       productState.setSelectedItem(null);
-      setMinPriceInput("");
       setProductTouched({});
       setDraftImageFile(null);
     } else if (productState.selectedItem) {
       selectProductInternal(productState.selectedItem);
       productState.setIsEditing(false);
-      setMinPriceInput(currentMinPrice?.minimum_price ?? "");
       setProductTouched({});
     }
   };
@@ -1487,10 +1349,9 @@ export default function ProductsPage({
   const pageTitle =
     activeTab === 0 ? "Products" : activeTab === 1 ? "Categories" : "Brands";
 
-  // While creating, the other tabs unlock only once General's mandatory fields are filled.
+  // General's mandatory fields: needed to save, and to move on with "Next".
   const isProductGeneralIncomplete =
     !(productState.formData.name ?? "").trim() ||
-    !productState.formData.tracking_type ||
     !productState.formData.category_id ||
     !productState.formData.items_brand_id ||
     !productState.formData.product_type_id ||
@@ -1503,11 +1364,7 @@ export default function ProductsPage({
   const nextProductTab = PRODUCT_DETAIL_TABS[PRODUCT_DETAIL_TABS.findIndex((t) => t.id === activeProductSection) + 1];
   const prevProductTab = PRODUCT_DETAIL_TABS[PRODUCT_DETAIL_TABS.findIndex((t) => t.id === activeProductSection) - 1];
   const currentProductSectionValid =
-    activeProductSection === "general"
-      ? !isProductGeneralIncomplete
-      : activeProductSection === "pricing"
-        ? productState.formData.cost_price != null && productState.formData.selling_price != null
-        : true;
+    activeProductSection !== "general" || !isProductGeneralIncomplete;
 
   const isProductDetailMode = !!productState.selectedItem || productState.isCreating;
   const isCategoryDetailMode = !!categoryState.selectedItem || categoryState.isCreating;
@@ -1552,7 +1409,7 @@ export default function ProductsPage({
   );
 
   // Detail mode: a narrow left panel showing only the current product (or
-  // the "New Product" placeholder while creating) plus the Pricing/Suppliers
+  // the "New Product" placeholder while creating) plus the
   // section nav — the same card+nav the old list panel showed for whichever
   // row was selected, just without the rest of the list beside it. A "Back
   // to Products" link returns to the table.
@@ -1599,11 +1456,8 @@ export default function ProductsPage({
             (productState.selectedItem || productState.isCreating) && (
               <TTabs
                 tabs={PRODUCT_DETAIL_TABS.map((t) =>
-                  // Until the product is saved only General (and Pricing, where the
-                  // required cost price lives, once General is filled) can be opened.
-                  productState.isCreating && t.id !== "general"
-                    ? { ...t, disabled: t.id !== "pricing" || isProductGeneralIncomplete }
-                    : t,
+                  // Until the product is saved only General can be opened.
+                  productState.isCreating && t.id !== "general" ? { ...t, disabled: true } : t,
                 )}
                 activeTab={activeProductSection}
                 onChange={(id) => setActiveProductSection(id as typeof activeProductSection)}
@@ -1642,10 +1496,7 @@ export default function ProductsPage({
           onEdit={
             designDoc
               ? designDoc.startEdit
-              : () => {
-                  setMinPriceInput(currentMinPrice?.minimum_price ?? "");
-                  productState.setIsEditing(true);
-                }
+              : () => productState.setIsEditing(true)
           }
           isSaving={
             designDoc
@@ -1653,7 +1504,7 @@ export default function ProductsPage({
               : createProductMutation.isPending || updateProductMutation.isPending
           }
           saveDisabled={designDoc ? false : isProductGeneralIncomplete}
-          onInvalidSave={() => setProductTouched((t) => ({ ...t, name: true, tracking_type: true, category_id: true, items_brand_id: true, product_type_id: true, hs_code_id: true, product_family: true }))}
+          onInvalidSave={() => setProductTouched((t) => ({ ...t, name: true, category_id: true, items_brand_id: true, product_type_id: true, hs_code_id: true, product_family: true }))}
         />
 
         <Box sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
@@ -1938,63 +1789,6 @@ export default function ProductsPage({
                         helperText="Generated automatically"
                       />
                     )}
-                    {productState.isEditing || productState.isCreating ? (
-                      <Autocomplete
-                        size="small"
-                        options={stockItemOptions}
-                        getOptionLabel={(option) => [option.item_code, option.name].filter(Boolean).join(" — ")}
-                        value={stockItemOptions.find((m) => m.id === productState.formData.material_id) || null}
-                        onChange={(_, newValue) =>
-                          productState.setFormData({ ...productState.formData, material_id: newValue?.id })
-                        }
-                        renderInput={(params) => (
-                          <TextField
-                            {...params}
-                            label="Stock Item"
-                            placeholder="Search Item Catalog"
-                            helperText={
-                              productState.isCreating
-                                ? "Leave empty to create an item automatically when saving"
-                                : "The Item Catalog item this product sells"
-                            }
-                          />
-                        )}
-                        isOptionEqualToValue={(option, value) => option.id === value.id}
-                      />
-                    ) : (
-                      <TextField
-                        label="Stock Item"
-                        size="small"
-                        value={
-                          productState.selectedItem?.material_id
-                            ? [productState.selectedItem.material_item_code, productState.selectedItem.material_name]
-                                .filter(Boolean)
-                                .join(" — ") || `Item #${productState.selectedItem.material_id}`
-                            : ""
-                        }
-                        placeholder="No stock item (service / non-stock)"
-                        InputLabelProps={{ shrink: true }}
-                        disabled
-                        helperText={productState.selectedItem?.material_id ? "Stocked and bought as this item" : "Not stocked"}
-                        InputProps={{
-                          endAdornment: productState.selectedItem?.material_id ? (
-                            <InputAdornment position="end">
-                              <Tooltip title="Open in Item Catalog">
-                                <IconButton
-                                  size="small"
-                                  component={RouterLink}
-                                  to={`/materials/item-catalog?focus=${productState.selectedItem.material_id}`}
-                                  aria-label="Open in Item Catalog"
-                                  sx={{ pointerEvents: "auto" }}
-                                >
-                                  <OpenInNewIcon fontSize="small" />
-                                </IconButton>
-                              </Tooltip>
-                            </InputAdornment>
-                          ) : undefined,
-                        }}
-                      />
-                    )}
                     <TextField
                       label="Unit of Measure"
                       size="small"
@@ -2009,38 +1803,6 @@ export default function ProductsPage({
                       disabled={!productState.isEditing && !productState.isCreating}
                     >
                       {PRODUCT_UOM.map((option) => (
-                        <MenuItem key={option.value} value={option.value}>
-                          {option.label}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                    <TextField
-                      label="Tracking Type"
-                      size="small"
-                      select
-                      required
-                      value={productState.formData.tracking_type || ""}
-                      onChange={(e) =>
-                        productState.setFormData({
-                          ...productState.formData,
-                          tracking_type: e.target.value,
-                        })
-                      }
-                      onBlur={() => handleProductBlur("tracking_type")}
-                      disabled={!productState.isEditing && !productState.isCreating}
-                      error={productTouched.tracking_type && !productState.formData.tracking_type}
-                      helperText={
-                        productTouched.tracking_type && !productState.formData.tracking_type
-                          ? "Tracking type is required"
-                          : "Cannot be changed once the product has stock."
-                      }
-                      InputLabelProps={{ shrink: true }}
-                      SelectProps={{ displayEmpty: true }}
-                    >
-                      <MenuItem value="" disabled>
-                        <em>Select tracking type</em>
-                      </MenuItem>
-                      {PRODUCT_TRACKING_TYPE.map((option) => (
                         <MenuItem key={option.value} value={option.value}>
                           {option.label}
                         </MenuItem>
@@ -2153,183 +1915,6 @@ export default function ProductsPage({
                       </FormSection>
                     )}
                 </>
-              </TTabPanel>
-
-              <TTabPanel value={activeProductSection} index="pricing" padding={0} sx={{ pt: 2 }}>
-                <FormSection title="Pricing" isLast>
-                  <TextField
-                    label="Cost Price"
-                    inputProps={{ min: 0, step: "0.01" }}
-                    size="small"
-                    type="number"
-                    value={productState.formData.cost_price ?? ""}
-                    onChange={(e) =>
-                      productState.setFormData({
-                        ...productState.formData,
-                        cost_price: e.target.value
-                          ? parseFloat(e.target.value)
-                          : undefined,
-                      })
-                    }
-                    onBlur={() => handleProductBlur("cost_price")}
-                    disabled={!isPricingEditable}
-                    required
-                    error={
-                      (productTouched.cost_price &&
-                      (productState.formData.cost_price === undefined ||
-                        productState.formData.cost_price === null)) ||
-                      Boolean(priceError(productState.formData.cost_price))
-                    }
-                    helperText={
-                      productTouched.cost_price &&
-                      (productState.formData.cost_price === undefined ||
-                        productState.formData.cost_price === null)
-                        ? "Cost price is required"
-                        : priceError(productState.formData.cost_price) ?? ""
-                    }
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">{currencySymbol}</InputAdornment>
-                      ),
-                    }}
-                  />
-                  <TextField
-                    label="Tax Rate (%)"
-                    inputProps={{ min: 0, max: 100, step: "0.01" }}
-                    size="small"
-                    type="number"
-                    value={productState.formData.tax_rate ?? ""}
-                    onChange={(e) =>
-                      productState.setFormData({
-                        ...productState.formData,
-                        tax_rate: e.target.value ? parseFloat(e.target.value) : 0,
-                      })
-                    }
-                    disabled={!isPricingEditable}
-                    helperText="VAT/tax added to this product on purchase orders"
-                  />
-                  <TextField
-                    label="Website Price"
-                    inputProps={{ min: 0, step: "0.01" }}
-                    size="small"
-                    type="number"
-                    value={productState.formData.website_price ?? ""}
-                    onChange={(e) =>
-                      productState.setFormData({
-                        ...productState.formData,
-                        website_price: e.target.value
-                          ? parseFloat(e.target.value)
-                          : undefined,
-                      })
-                    }
-                    error={
-                      Boolean(priceError(productState.formData.website_price)) ||
-                      (typeof productState.formData.website_price === "number" &&
-                      productState.formData.website_price > 0 &&
-                      typeof productState.formData.cost_price === "number" &&
-                      productState.formData.website_price < productState.formData.cost_price)
-                    }
-                    helperText={
-                      priceError(productState.formData.website_price) ??
-                      (typeof productState.formData.website_price === "number" &&
-                      productState.formData.website_price > 0 &&
-                      typeof productState.formData.cost_price === "number" &&
-                      productState.formData.website_price < productState.formData.cost_price
-                        ? `Cannot be less than cost price`
-                        : "")
-                    }
-                    disabled={!isPricingEditable}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">{currencySymbol}</InputAdornment>
-                      ),
-                    }}
-                  />
-                  <TextField
-                    label="Selling Price"
-                    inputProps={{ min: 0, step: "0.01" }}
-                    size="small"
-                    type="number"
-                    value={productState.formData.selling_price ?? ""}
-                    onChange={(e) =>
-                      productState.setFormData({
-                        ...productState.formData,
-                        selling_price: e.target.value
-                          ? parseFloat(e.target.value)
-                          : undefined,
-                      })
-                    }
-                    onBlur={() => handleProductBlur("selling_price")}
-                    disabled={!isPricingEditable}
-                    required
-                    error={
-                      (productTouched.selling_price &&
-                      (productState.formData.selling_price === undefined ||
-                        productState.formData.selling_price === null)) ||
-                      Boolean(priceError(productState.formData.selling_price)) ||
-                      (typeof productState.formData.selling_price === "number" &&
-                      typeof productState.formData.cost_price === "number" &&
-                      productState.formData.selling_price < productState.formData.cost_price)
-                    }
-                    helperText={
-                      productTouched.selling_price &&
-                      (productState.formData.selling_price === undefined ||
-                        productState.formData.selling_price === null)
-                        ? "Selling price is required"
-                        : priceError(productState.formData.selling_price)
-                        ? priceError(productState.formData.selling_price)
-                        : typeof productState.formData.selling_price === "number" &&
-                          typeof productState.formData.cost_price === "number" &&
-                          productState.formData.selling_price < productState.formData.cost_price
-                          ? "Cannot be less than cost price"
-                          : ""
-                    }
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">{currencySymbol}</InputAdornment>
-                      ),
-                    }}
-                  />
-                  <TextField
-                    label="Minimum Selling Price"
-                    inputProps={{ min: 0, step: "0.01" }}
-                    size="small"
-                    type="number"
-                    value={minPriceInput}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if (raw.trim() === "") {
-                        setMinPriceInput("");
-                        return;
-                      }
-                      const parsed = Number(raw);
-                      setMinPriceInput(Number.isFinite(parsed) ? parsed : "");
-                    }}
-                    disabled={!isPricingEditable}
-                    error={
-                      Boolean(priceError(minPriceInput)) ||
-                      typeof minPriceInput === "number" &&
-                      (minPriceInput < (productState.formData.cost_price || 0) ||
-                        (typeof productState.formData.selling_price === "number" &&
-                          minPriceInput > productState.formData.selling_price))
-                    }
-                    helperText={
-                      priceError(minPriceInput) ??
-                      (typeof minPriceInput === "number" && minPriceInput < (productState.formData.cost_price || 0)
-                        ? `Cannot be less than cost price (${currencySymbol} ${productState.formData.cost_price || 0})`
-                        : typeof minPriceInput === "number" &&
-                            typeof productState.formData.selling_price === "number" &&
-                            minPriceInput > productState.formData.selling_price
-                          ? `Cannot be more than selling price (${currencySymbol} ${productState.formData.selling_price})`
-                          : "")
-                    }
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">{currencySymbol}</InputAdornment>
-                      ),
-                    }}
-                  />
-                </FormSection>
               </TTabPanel>
 
               {productState.selectedItem && !productState.isCreating && (

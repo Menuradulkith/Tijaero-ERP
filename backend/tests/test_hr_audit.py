@@ -282,9 +282,12 @@ class TestPayroll:
         assert r.status_code == 201, r.text
         rec = next(x for x in r.json()["payroll_records"] if x["employee_id"] == emp.employee_id)
         import calendar
-        dim = calendar.monthrange(today.year, today.month)[1]
-        # no-pay has its own line (and is not a liability like "other deductions")
-        assert Decimal(rec["less_nopay"]) == (Decimal(90000) / Decimal(dim)).quantize(Decimal("0.01"))
+        from app.modules.hr.sl_payroll import working_days
+        last = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+        wd = len(working_days(db, [emp], first, last)[emp.employee_id])
+        # no-pay has its own line (and is not a liability like "other deductions"); a day costs
+        # salary / working days of the month, so a whole month away is a whole month unpaid
+        assert Decimal(rec["less_nopay"]) == (Decimal(90000) / Decimal(wd)).quantize(Decimal("0.01"))
         assert Decimal(rec["nopay_days"]) == 1 and Decimal(rec["less_other_deductions"]) == 0
 
     def test_duplicate_run_and_workflow_rules(self, superclient, emp, api, make_user):
@@ -444,8 +447,10 @@ class TestLeaveScope:
         e = make_employee()
         e.branch_code = other.branch_code
         db.flush()
+        from app.modules.hr_core.models import HRHoliday
+        holidays = {h for (h,) in db.query(HRHoliday.holiday_date)}
         d = date.today() + timedelta(days=20)
-        while d.weekday() >= 5:
+        while d.weekday() >= 5 or d in holidays:   # a working day: not a weekend, not a public holiday
             d += timedelta(days=1)
         lv = superclient.post(f"{HR}/leaves", json={"employee_id": e.employee_id, "leave_type": "casual", "from_date": d.isoformat(), "to_date": d.isoformat(), "leave_reason": "r", "leave_duration": 1})
         assert lv.status_code == 201, lv.text
@@ -626,7 +631,7 @@ class TestCommissionRules:
             svc.mark_commission_as_paid(c.id, mine.id)
         assert e.value.status_code == 400
         self._approve(db, c.id, third.id)
-        for bad in (rec(make_employee(), paid=True), rec(officer, month=5, paid=True), mine):   # other employee / other month / not paid
+        for bad in (rec(make_employee(), paid=True), rec(officer, month=3, paid=True), mine):   # other employee / earlier month / not paid
             with pytest.raises(HTTPException) as e:
                 svc.mark_commission_as_paid(c.id, bad.id)
             assert e.value.status_code == 400
@@ -645,13 +650,42 @@ class TestCommissionRules:
         from app.modules.hr.service import PayrollService
         c, officer, _ = setup
         self._approve(db, c.id, make_user()[0].id)
-        batch = PayrollBatch(batch_no=f"T-{_uid()}", payroll_month=4, payroll_year=2025, status="approved")
-        rec = EmployeePayroll(employee_id=officer.employee_id, payroll_month=4, payroll_year=2025, basic_salary=1000, payroll_batch_no=batch.batch_no, status="approved")
-        db.add_all([batch, rec])
+        def paid_batch():
+            batch = PayrollBatch(batch_no=f"T-{_uid()}", payroll_month=4, payroll_year=2025, status="approved")
+            rec = EmployeePayroll(employee_id=officer.employee_id, payroll_month=4, payroll_year=2025, basic_salary=1000,
+                                  payroll_batch_no=batch.batch_no, status="approved")
+            db.add_all([batch, rec])
+            db.flush()
+            return batch, rec
+
+        # approved after the run: it was never in the pay, so paying the batch leaves it waiting
+        batch, rec = paid_batch()
+        PayrollService(db).process_salary_payment(batch.id, hs.PayrollBatchProcessPayment(payment_method="cash"), make_user()[0].id)
+        db.refresh(c)
+        assert c.status == "approved" and c.paid_in_payroll_id is None
+        # the run ties a commission to the record that carries it; paying that batch marks it paid
+        batch, rec = paid_batch()
+        c.paid_in_payroll_id = rec.id
         db.flush()
         PayrollService(db).process_salary_payment(batch.id, hs.PayrollBatchProcessPayment(payment_method="cash"), make_user()[0].id)
         db.refresh(c)
         assert c.status == "paid" and c.paid_in_payroll_id == rec.id
+
+    def test_run_takes_an_earlier_months_approved_commission_and_cancel_gives_it_back(self, db, setup, make_user):
+        from app.modules.hr import schemas as hs
+        from app.modules.hr.service import PayrollService, SalaryProfileService
+        c, officer, _ = setup                                   # commission of April 2025, approved only now
+        self._approve(db, c.id, make_user()[0].id)
+        uid = make_user()[0].id
+        SalaryProfileService(db).create_profile(hs.EmployeeSalaryProfileCreate(employee_id=officer.employee_id, basic_salary=Decimal(50000)), uid)
+        today = date.today()
+        batch = PayrollService(db).trigger_payroll_run(hs.PayrollRunRequest(payroll_month=today.month, payroll_year=today.year), uid)
+        rec = next(r for r in batch.payroll_records if r.employee_id == officer.employee_id)
+        db.refresh(c)
+        assert Decimal(rec.add_sales_commision) == 5 and c.paid_in_payroll_id == rec.id and c.status == "approved"
+        PayrollService(db).cancel_batch(batch.id, uid)
+        db.refresh(c)
+        assert c.paid_in_payroll_id is None and c.status == "approved"
 
 
 class TestCheckInFutureRule:

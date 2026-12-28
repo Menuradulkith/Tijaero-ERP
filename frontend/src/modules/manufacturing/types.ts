@@ -81,9 +81,9 @@ export interface WorkCenterInput {
 }
 
 /**
- * Manufacturing works on Item Catalog items (materials). Rows saved before that
- * only carry a product, so the item fields may be missing and the product fields
- * are the fallback (see itemDisplay.ts).
+ * Components and by-products are Item Catalog items (materials). What a BOM or an
+ * order makes is an item, or a product with its own stock: then the item fields are
+ * missing and the product fields are used (see itemDisplay.ts).
  */
 export interface MfgItemRef {
   /** Item Catalog item (materials.id) */
@@ -91,7 +91,7 @@ export interface MfgItemRef {
   material_item_code?: string | null;
   material_name?: string | null;
   unit_of_measure?: string | null;
-  /** Old rows / the finished item's linked product (when there is exactly one) */
+  /** The product it makes / the finished item's linked product (when there is exactly one) */
   product_id?: number | null;
   product_name?: string | null;
   product_code?: string | null;
@@ -134,7 +134,7 @@ export interface BOMByProduct extends MfgItemRef {
   line_value: Dec;
 }
 
-/** material_id = the finished item this BOM makes. */
+/** Makes the item material_id, or (without one) the product product_id. */
 export interface BOM extends MfgItemRef {
   id: number;
   bom_no: string;
@@ -190,9 +190,13 @@ export interface BOMByProductInput {
   quantity: number;
 }
 
-export interface BOMInput {
-  /** The finished item this BOM makes */
-  material_id: number;
+/** What a BOM / order makes: exactly one of the two. */
+export interface MadePart {
+  product_id?: number | null;
+  material_id?: number | null;
+}
+
+export interface BOMInput extends MadePart {
   version: string;
   output_quantity: number;
   description?: string | null;
@@ -202,7 +206,7 @@ export interface BOMInput {
   by_products: BOMByProductInput[];
 }
 
-export type BOMUpdateInput = Partial<Omit<BOMInput, "material_id">>;
+export type BOMUpdateInput = Partial<Omit<BOMInput, keyof MadePart>>;
 
 // ─────────────────────────── production orders ───────────────────────────
 /** id = the order's material line (issue / return send it as lines[].material_id); material_id = the item. */
@@ -252,7 +256,7 @@ export interface OrderByProduct extends MfgItemRef {
   unit_cost: Dec;
 }
 
-/** material_id = the item this order makes. */
+/** Makes the item material_id, or (without one) the product product_id. */
 export interface ProductionOrder extends MfgItemRef {
   id: number;
   order_no: string;
@@ -322,9 +326,7 @@ export interface ProductionOrderPage {
   pages: number;
 }
 
-export interface ProductionOrderInput {
-  /** The item to make */
-  material_id: number;
+export interface ProductionOrderInput extends MadePart {
   bom_id?: number | null;
   branch_code: string;
   location_id?: number | null;
@@ -336,7 +338,7 @@ export interface ProductionOrderInput {
   remark?: string | null;
 }
 
-export type ProductionOrderUpdateInput = Partial<Omit<ProductionOrderInput, "material_id" | "branch_code">>;
+export type ProductionOrderUpdateInput = Partial<Omit<ProductionOrderInput, keyof MadePart | "branch_code">>;
 
 export interface MaterialMoveInput {
   lines: { material_id: number; quantity: number }[];
@@ -600,7 +602,7 @@ export interface MrpPurchaseInput {
 export interface MrpProduceInput {
   branch_code: string;
   priority: Priority;
-  /** material_id = the item to make; product_id only for an old product-only row */
+  /** material_id = the item to make; product_id for a product made without an item */
   lines: { material_id?: number; product_id?: number; quantity: number; bom_id?: number | null; planned_start_date: string; planned_end_date: string }[];
 }
 

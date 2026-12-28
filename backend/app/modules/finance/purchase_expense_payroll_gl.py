@@ -1680,9 +1680,10 @@ class PurchaseExpensePayrollGL:
     # ═══════════════════════════════════════════════════════════════════════
 
     def post_statutory_payment_to_gl(self, batch, user_id: int) -> Optional[JournalEntry]:
-        """Statutory (EPF/ETF) payment of a payroll batch.
+        """Statutory payment of a payroll batch: everything withheld for the state.
 
         Dr 2120 EPF Payable (employee + employer) / Dr 2130 ETF Payable
+        Dr 2150 APIT Payable / Dr 2140 Other Payroll Deductions (stamp duty only)
         Cr 1020 Bank
         """
         from app.modules.employees.models import EmployeePayroll
@@ -1705,7 +1706,15 @@ class PurchaseExpensePayrollGL:
         if total_etf > 0:
             lines.append({"account_code": ACCT_ETF_PAYABLE, "debit": total_etf, "credit": Decimal("0"),
                           "description": f"ETF paid - Batch {batch.batch_no}"})
-        total_statutory = total_epf + total_etf
+        total_apit = sum((Decimal(str(pr.less_apit or 0)) for pr in payroll_records), Decimal("0"))
+        total_stamp = sum((Decimal(str(pr.less_stamp_duty or 0)) for pr in payroll_records), Decimal("0"))
+        if total_apit > 0:
+            lines.append({"account_code": ACCT_APIT_PAYABLE, "debit": total_apit, "credit": Decimal("0"),
+                          "description": f"APIT paid - Batch {batch.batch_no}"})
+        if total_stamp > 0:
+            lines.append({"account_code": ACCT_OTHER_PAYROLL_DEDUCTIONS, "debit": total_stamp, "credit": Decimal("0"),
+                          "description": f"Stamp duty paid - Batch {batch.batch_no}"})
+        total_statutory = total_epf + total_etf + total_apit + total_stamp
         if total_statutory <= 0:
             return None
         lines.append({"account_code": ACCT_BANK_ACCOUNT, "debit": Decimal("0"), "credit": total_statutory,
@@ -1714,7 +1723,7 @@ class PurchaseExpensePayrollGL:
             entry_date=batch.statutory_payment_date or tz.today(),
             description=(
                 f"Auto GL - Statutory Payment | Batch: {batch.batch_no} | "
-                f"EPF: {total_epf} | ETF: {total_etf} | {marker}"
+                f"EPF: {total_epf} | ETF: {total_etf} | APIT: {total_apit} | Stamp duty: {total_stamp} | {marker}"
             ),
             lines=lines,
             branch_code=None,

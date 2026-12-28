@@ -1,6 +1,7 @@
 """Central stock phase 4 (2026-11-20): manufacturing works on Item Catalog items.
 
-BOM header / lines / by-products are items; product_id on new records is refused; production
+BOM header / lines / by-products are items; product_id on new lines is refused (what a BOM or
+order makes may be a product: test_manufacturing_products_2026_12_25.py); production
 orders make an item and consume component item stock (item-only raw materials bought on a PO,
 FEFO); output and by-products become item stock (product_id = the item's only linked product,
 unit_cost = the order's standard cost); QC, make-to-order, MRP / reorder rules work per item;
@@ -99,14 +100,14 @@ class TestBoms:
         by_product = superclient.get(f"{M}/boms", params={"product_id": shop["bottle"].id}).json()
         assert [b["id"] for b in by_product] == [shop["bom"]["id"]]
 
-    def test_product_id_on_new_records_is_refused(self, superclient, shop):
+    def test_product_id_on_lines_and_rules_is_refused(self, superclient, shop):
         bottle, resin, branch = shop["bottle"], shop["resin"], shop["branch"].branch_code
         cases = [
-            (f"{M}/boms", {"product_id": bottle.id, "items": [{"material_id": resin.id, "quantity": 1}]}),
+            (f"{M}/boms", {"material_id": shop["bottle_item"].id, "version": "8",
+                           "items": [{"material_id": resin.id, "quantity": 1}],
+                           "by_products": [{"product_id": bottle.id, "quantity": 1}]}),
             (f"{M}/boms", {"material_id": shop["bottle_item"].id, "version": "9",
                            "items": [{"product_id": bottle.id, "quantity": 1}]}),
-            (f"{M}/orders", {"product_id": bottle.id, "branch_code": branch, "planned_quantity": 1,
-                             "planned_start_date": TODAY.isoformat(), "planned_end_date": TODAY.isoformat()}),
             (f"{M}/reorder-rules", {"product_id": bottle.id, "branch_code": branch, "min_quantity": 1}),
         ]
         for url, body in cases:

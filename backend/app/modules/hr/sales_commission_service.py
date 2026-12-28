@@ -589,8 +589,8 @@ class SalesCommissionService:
         code = self.db.query(Employee.employee_id).filter(Employee.id == commission.employee_id).scalar()
         if rec.employee_id != code:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That payroll record belongs to a different employee")
-        if (rec.payroll_month, rec.payroll_year) != (commission.fiscal_month, commission.fiscal_year):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That payroll record is for a different month")
+        if (rec.payroll_year, rec.payroll_month) < (commission.fiscal_year, commission.fiscal_month):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That payroll record is for an earlier month than the commission")
         if str(getattr(rec.payment_status, "value", rec.payment_status)).lower() != "paid":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That payroll record has not been paid yet")
 

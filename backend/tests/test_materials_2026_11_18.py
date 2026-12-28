@@ -92,10 +92,9 @@ class TestCrud:
         assert r.json()["item_code"] != material["item_code"]
 
     def test_name_can_match_a_product(self, superclient, cat, product_cat, brand):
-        # separate catalogs: a material may share a product's name (and brand). A non-stock product, since a
-        # stocked one now creates its own item of that name (central stock phase 2).
+        # separate catalogs: a material may share a product's name (and brand), a stocked product's too.
         name = f"QA Shared {_u()}"
-        p = superclient.post(f"{INV}/products/", json=_body(product_cat, brand, name=name, tracking_type="serial", item_type="service",
+        p = superclient.post(f"{INV}/products/", json=_body(product_cat, brand, name=name, tracking_type="serial", item_type="inventory",
                                                                   **product_master_ids(superclient)))
         assert p.status_code == 201, p.text
         assert superclient.post(f"{M}/items/", json=_body(cat, brand, name=name)).status_code == 201
