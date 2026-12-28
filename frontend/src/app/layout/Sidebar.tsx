@@ -184,6 +184,13 @@ const menuItems: MenuItem[] = [
         path: "/product-catalogs/boms",
         permission: PERMISSIONS.PRODUCTS_VIEW,
       },
+      {
+        text: "BOM Approvals",
+        icon: <FactCheckIcon />,
+        path: "/product-catalogs/bom-approvals",
+        permission: PERMISSIONS.BOM_APPROVALS_VIEW,
+        indent: true,
+      },
     ],
   },
   {
@@ -320,7 +327,6 @@ const menuItems: MenuItem[] = [
         path: "/manufacturing/reorder-rules",
         permission: PERMISSIONS.MRP_VIEW,
       },
-      { text: "Bills of Materials", icon: <AccountTreeIcon />, path: "/manufacturing/boms", permission: PERMISSIONS.BOMS_VIEW },
       {
         text: "Work Centers",
         icon: <FactoryIcon />,

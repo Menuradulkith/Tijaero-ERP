@@ -65,10 +65,6 @@ export const PERMISSIONS = {
   WORK_CENTERS_CREATE: { resource: "work_centers", action: "create" },
   WORK_CENTERS_UPDATE: { resource: "work_centers", action: "update" },
   WORK_CENTERS_DELETE: { resource: "work_centers", action: "delete" },
-  BOMS_VIEW: { resource: "boms", action: "view" },
-  BOMS_CREATE: { resource: "boms", action: "create" },
-  BOMS_UPDATE: { resource: "boms", action: "update" },
-  BOMS_DELETE: { resource: "boms", action: "delete" },
   PRODUCTION_ORDERS_VIEW: { resource: "production_orders", action: "view" },
   PRODUCTION_ORDERS_CREATE: { resource: "production_orders", action: "create" },
   PRODUCTION_ORDERS_UPDATE: { resource: "production_orders", action: "update" },
@@ -127,6 +123,9 @@ export const PERMISSIONS = {
   PRODUCTS_CREATE: { resource: "products", action: "create" },
   PRODUCTS_UPDATE: { resource: "products", action: "update" },
   PRODUCTS_DELETE: { resource: "products", action: "delete" },
+  // A product's BOM Structure is sent for approval; approving it can make the product active
+  BOM_APPROVALS_VIEW: { resource: "bom_approvals", action: "view" },
+  BOM_APPROVALS_APPROVE: { resource: "bom_approvals", action: "approve" },
   // Categories
   CATEGORIES_VIEW: { resource: "categories", action: "view" },
   CATEGORIES_CREATE: { resource: "categories", action: "create" },

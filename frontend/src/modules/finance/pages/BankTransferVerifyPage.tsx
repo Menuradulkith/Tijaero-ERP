@@ -25,14 +25,11 @@ import {
   Divider,
   Tooltip,
   IconButton,
-  InputAdornment,
 } from "@mui/material";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
-import ReceiptIcon from "@mui/icons-material/Receipt";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
-import SearchIcon from "@mui/icons-material/Search";
 
 // Import tijaero components
 import {
@@ -42,19 +39,19 @@ import {
   SelectableListItem,
   DetailPanelHeader,
   FormSection,
-  handleApiError,
   EmptyState,
   SortOption,
   TDetailSkeleton,
   TConfirmDialog,
   TBranchFilter,
   TStatusFilter,
-  showSuccessToast,
   showErrorToast,
   modernTableStyles,
   useTConfirmDialog,
   useCrudMutation,
   fmtLKR,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 
@@ -926,33 +923,11 @@ export default function BankTransferVerifyPage() {
       <MasterDetailLayout
         title="Bank Transfer Verification"
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search transfers..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
-            />
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TStatusFilter options={BT_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All" size="small" />
-            </Box>
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            {(searchQuery || filterStatus !== "pending_verification" || filterBranch) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterStatus !== "pending_verification" || filterBranch)} onClear={handleClearFilters}>
+            <TSearchField label="Search transfers" value={searchQuery} onChange={setSearchQuery} />
+            <TStatusFilter label="Status" options={BT_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+          </TSearchBar>
         }
         masterPanel={masterPanel}
         detailPanel={detailPanel}

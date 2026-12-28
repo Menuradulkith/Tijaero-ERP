@@ -29,12 +29,6 @@ export const PRODUCTION_ORDER_STATUS_OPTIONS: { value: ProductionOrderStatus; la
   { value: "cancelled", label: "Cancelled" },
 ];
 
-export const BOM_STATUS_OPTIONS: { value: BOMStatus; label: string }[] = [
-  { value: "draft", label: "Draft" },
-  { value: "active", label: "Active" },
-  { value: "archived", label: "Archived" },
-];
-
 export const PRIORITY_OPTIONS: { value: Priority; label: string }[] = [
   { value: "low", label: "Low" },
   { value: "normal", label: "Normal" },
@@ -59,6 +53,11 @@ export interface WorkCenter {
   is_outside: boolean;
   supplier_id?: number | null;
   supplier_name?: string | null;
+  /** Starting values for an operation on this center; each BOM can change them. */
+  default_setup_minutes?: Dec | null;
+  default_move_minutes?: Dec | null;
+  default_workers?: number | null;
+  default_outside_unit_cost?: Dec | null;
   open_load_minutes: Dec;
   open_operations: number;
   created_at?: string;
@@ -78,6 +77,10 @@ export interface WorkCenterInput {
   active: boolean;
   is_outside: boolean;
   supplier_id?: number | null;
+  default_setup_minutes: number | null;
+  default_move_minutes: number | null;
+  default_workers: number | null;
+  default_outside_unit_cost: number | null;
 }
 
 /**
@@ -140,6 +143,8 @@ export interface BOM extends MfgItemRef {
   bom_no: string;
   product_cost_price: Dec;
   version: string;
+  /** The approved product BOM Structure it was made from (none: made before that). */
+  structure_id?: number | null;
   output_quantity: Dec;
   status: BOMStatus;
   is_default: boolean;
@@ -163,50 +168,11 @@ export interface BOM extends MfgItemRef {
   updated_at?: string;
 }
 
-export interface BOMItemInput {
-  sequence: number;
-  /** Component item */
-  material_id: number;
-  quantity: number;
-  scrap_pct: number;
-  issue_method: IssueMethod;
-  remark?: string | null;
-}
-
-export interface BOMOperationInput {
-  sequence: number;
-  name: string;
-  work_center_id: number;
-  setup_minutes: number;
-  run_minutes: number;
-  description?: string | null;
-  /** Outside work centers: the subcontractor's price per unit. */
-  outside_unit_cost: number;
-}
-
-export interface BOMByProductInput {
-  /** By-product item */
-  material_id: number;
-  quantity: number;
-}
-
 /** What a BOM / order makes: exactly one of the two. */
 export interface MadePart {
   product_id?: number | null;
   material_id?: number | null;
 }
-
-export interface BOMInput extends MadePart {
-  version: string;
-  output_quantity: number;
-  description?: string | null;
-  overproduction_pct: number;
-  items: BOMItemInput[];
-  operations: BOMOperationInput[];
-  by_products: BOMByProductInput[];
-}
-
-export type BOMUpdateInput = Partial<Omit<BOMInput, keyof MadePart>>;
 
 // ─────────────────────────── production orders ───────────────────────────
 /** id = the order's material line (issue / return send it as lines[].material_id); material_id = the item. */

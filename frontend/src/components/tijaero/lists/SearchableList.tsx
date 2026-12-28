@@ -13,8 +13,6 @@ import React from "react";
 import {
   Box,
   Paper,
-  TextField,
-  InputAdornment,
   Button,
   Menu,
   MenuItem,
@@ -24,8 +22,8 @@ import {
   useMediaQuery,
   useTheme,
 } from "@mui/material";
-import SearchIcon from "@mui/icons-material/Search";
 import SortIcon from "@mui/icons-material/Sort";
+import { TSearchBar, TSearchField } from "../forms-extended/TSearchBar";
 import { SearchableListProps, BaseEntity } from "../types";
 
 export function SearchableList<T extends BaseEntity>({
@@ -152,21 +150,13 @@ export function SearchableList<T extends BaseEntity>({
       {/* Search Input */}
       {!hideSearch && (
         <Box sx={{ p: 1, borderBottom: 1, borderColor: "divider" }}>
-          <TextField
-            size="small"
-            placeholder={currentPlaceholder}
-            value={currentSearchValue}
-            onChange={(e) => onSearchChange(e.target.value)}
-            fullWidth
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" />
-                </InputAdornment>
-              ),
-            }}
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-          />
+          <TSearchBar canClear={!!currentSearchValue} onClear={() => onSearchChange("")}>
+            <TSearchField
+              label={currentPlaceholder.replace(/\.\.\.$/, "")}
+              value={currentSearchValue}
+              onChange={onSearchChange}
+            />
+          </TSearchBar>
         </Box>
       )}
 

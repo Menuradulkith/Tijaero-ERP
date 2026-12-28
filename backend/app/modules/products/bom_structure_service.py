@@ -1,27 +1,37 @@
-"""Product BOM Structure rules (same lifecycle as the Design Brief / Detail).
+"""Product BOM Structure rules (sent for approval, unlike the Design Brief / Detail).
 
-* One structure per product, created on its first save; the steps are kept in the order sent.
+* One structure per product, created on its first save. It is a tree: one root BOM (the finished product)
+  with BOMs nested under it, each a stage made for the BOM above it; kept in the order sent (parents first).
 * Draft / rejected can be edited (saving a rejected structure moves it back to draft).
-* Confirm (draft only, at least one step) locks it for good. Reject (draft only) needs a reason.
+* Submit (draft only, with its root BOM) sends it for approval and locks it while pending. Another user with
+  the bom_approvals permission approves it (locked for good) or rejects it with a reason.
 * Materials can only be items of the product's confirmed Design Detail.
 * Every write takes the version token from the last read (no version + structure exists = stale).
 * Multi-level: a material that is another product's stock item, when that product has its own
   structure, is returned with that structure nested (read-only). A save that would make a product
   contain itself (directly or through such nested structures) is refused, so the tree has no loops.
 """
+from collections import Counter
 from typing import Dict, List, Optional, Set
 
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.common.concurrency import version_token
 from app.core import timezone as tz
+from app.core.concurrency import advisory_xact_lock
 from app.modules.materials.models import Material
 from app.modules.products.bom_structure_models import ProductBomMaterial, ProductBomStep, ProductBomStructure
 from app.modules.products.bom_structure_schemas import BomStructureSave
-from app.modules.products.design_brief_schemas import DesignBriefConfirm, DesignBriefReject
+from app.modules.products.design_brief_schemas import DesignBriefConfirm
 from app.modules.products.design_brief_service import _bad_request, _conflict, design_brief_service
 from app.modules.products import doc_history
+from app.modules.products.active import activate_if_complete
 
+# Why a structure cannot be changed, per locked status.
+LOCKED = {
+    "pending": "This BOM structure is waiting for approval. It cannot be changed until it is approved or rejected.",
+    "confirmed": "This BOM structure is approved and locked. It can no longer be changed.",
+}
 # How deep nested sub-structures are returned (the save-time loop check keeps the tree finite anyway).
 MAX_DEPTH = 5
 
@@ -39,7 +49,28 @@ def _work_center(wc) -> Optional[dict]:
         "working_hours_per_day": float(wc.working_hours_per_day or 8),
         "labor_rate_per_hour": float(wc.labor_rate_per_hour or 0),
         "overhead_rate_per_hour": float(wc.overhead_rate_per_hour or 0),
+        "default_setup_minutes": _num(wc.default_setup_minutes), "default_move_minutes": _num(wc.default_move_minutes),
+        "default_workers": wc.default_workers, "default_outside_unit_cost": _num(wc.default_outside_unit_cost),
     }
+
+
+def add_supplier_prices(db: Session, rows: List[dict], id_key: str = "material_id") -> None:
+    """Put the preferred supplier's price on each item row. Only for users who may see cost prices."""
+    from app.modules.materials.repository import preferred_supplier_prices
+
+    prices = preferred_supplier_prices(db, {r[id_key] for r in rows})
+    for r in rows:
+        r["unit_price"], r["price_supplier_name"] = prices.get(r[id_key], (None, None))
+
+
+def all_material_rows(steps: List[dict]) -> List[dict]:
+    """Every material row of a serialized structure, sub-assemblies included."""
+    rows = []
+    for m in (m for step in steps for m in step["materials"]):
+        rows.append(m)
+        if m["sub_structure"]:
+            rows.extend(all_material_rows(m["sub_structure"]["steps"]))
+    return rows
 
 
 class BomStructureService:
@@ -143,7 +174,7 @@ class BomStructureService:
                     "sub_structure": sub,
                 })
             out.append({
-                "id": step.id, "sort_order": step.sort_order, "name": step.name, "work_area": step.work_area,
+                "id": step.id, "parent_id": step.parent_id, "quantity": float(step.quantity), "sort_order": step.sort_order, "name": step.name, "work_area": step.work_area,
                 "minutes_per_unit": _num(step.minutes_per_unit), "instructions": step.instructions,
                 "work_center_id": step.work_center_id, "work_center": _work_center(step.work_center),
                 "setup_minutes": _num(step.setup_minutes), "move_minutes": _num(step.move_minutes),
@@ -162,6 +193,8 @@ class BomStructureService:
             "id": structure.id, "product_id": structure.product_id, "status": structure.status,
             "notes": structure.notes,
             "steps": self._serialize_steps(db, structure.steps, product.id, 1, path),
+            "submitted_by_name": structure.submitted_by_name, "submitted_at": structure.submitted_at,
+            "approval_id": structure.approval_id if structure.status == "pending" else None,
             "confirmed_by_name": structure.confirmed_by_name, "confirmed_at": structure.confirmed_at,
             "rejected_by_name": structure.rejected_by_name, "rejected_at": structure.rejected_at,
             "reject_reason": structure.reject_reason,
@@ -266,13 +299,10 @@ class BomStructureService:
         product = design_brief_service._lock_product(db, product_id, lock=True)
         structure = self._structure(db, product_id)
         self._ensure_fresh(structure, data.expected_version)
-        if structure and structure.status == "confirmed":
-            raise _conflict("This BOM structure is confirmed and locked. It can no longer be changed.")
+        if structure and structure.status in LOCKED:
+            raise _conflict(LOCKED[structure.status])
 
-        for index, step in enumerate(data.steps, start=1):
-            ids = [m.material_id for m in step.materials]
-            if len(ids) != len(set(ids)):
-                raise _bad_request(f"Step {index} ({step.name}): an item can be added to a step only once.")
+        self._ensure_materials_once(db, data.steps)
         all_ids = {m.material_id for step in data.steps for m in step.materials}
         items: Dict[int, Material] = {
             m.id: m
@@ -296,6 +326,10 @@ class BomStructureService:
             raise _bad_request(f"Inactive item(s) cannot be added: {', '.join(inactive)}")
         if product.material_id is not None and product.material_id in all_ids:
             raise _bad_request("A product cannot use its own stock item as a material.")
+        if product.material_id is not None and all_ids:
+            # The loop check reads other products' structures, which the product row lock does not
+            # cover: without this, A-uses-B and B-uses-A saved together both passed it.
+            advisory_xact_lock(db, "bom_structure_loop")
         if self._would_loop(db, product_id, product.material_id, list(all_ids)):
             raise _bad_request(
                 "This would create a loop: one of the materials is made from this product "
@@ -306,7 +340,7 @@ class BomStructureService:
         now = tz.now()
         created = structure is None
         lines_before = doc_history.bom_lines(structure)
-        header_before = {} if created else {"notes": structure.notes, "status": doc_history.STATUS_LABEL.get(structure.status)}
+        header_before = {} if created else {"notes": structure.notes, "status": doc_history.BOM_STATUS_LABEL.get(structure.status)}
         if structure is None:
             structure = ProductBomStructure(product_id=product_id, status="draft", created_by=user_id, created_at=now)
             db.add(structure)
@@ -318,9 +352,11 @@ class BomStructureService:
         structure.updated_by = user_id
         structure.updated_at = now
         audit = dict(created_by=user_id, updated_by=user_id, created_at=now, updated_at=now)
+        rows: List[ProductBomStep] = []
         for step_order, step in enumerate(data.steps):
             wc = work_centers.get(step.work_center_id) if step.work_center_id else None
             row = ProductBomStep(
+                parent=rows[step.parent_index] if step.parent_index is not None else None, quantity=step.quantity,
                 sort_order=step_order, name=step.name, work_area=step.work_area or None,
                 minutes_per_unit=step.minutes_per_unit, instructions=step.instructions or None,
                 work_center_id=wc.id if wc else None, work_center=wc, setup_minutes=step.setup_minutes,
@@ -337,54 +373,93 @@ class BomStructureService:
                     unit_of_measure=item.unit_of_measure, quantity=line.quantity, scrap_pct=line.scrap_pct,
                     notes=line.notes or None, sort_order=order, **audit,
                 ))
+            rows.append(row)
             structure.steps.append(row)
         header_after = {"notes": structure.notes}
         if not created:
             header_after["status"] = "Draft"
         doc_history.log_save(db, user_id, "product_bom_structure", product_id, created, header_before, header_after,
-                             lines_before, doc_history.bom_lines(structure), (), "Steps & materials")
+                             lines_before, doc_history.bom_lines(structure), (), "BOMs & materials")
         db.commit()
         db.expire_all()
         return self._result(db, product)
 
-    def _pending(self, db: Session, product_id: int, expected_version: Optional[str], action: str):
+    def _ensure_materials_once(self, db: Session, steps) -> None:
+        """A material is used once in the whole structure: its quantity goes in one BOM."""
+        used = Counter(m.material_id for step in steps for m in step.materials)
+        repeated = [i for i, n in used.items() if n > 1]
+        if repeated:
+            codes = sorted(c for (c,) in db.query(Material.item_code).filter(Material.id.in_(repeated)))
+            raise _bad_request(
+                f"A material can be added to the BOM structure only once: {', '.join(codes) or repeated}."
+            )
+
+    def submit(self, db: Session, product_id: int, data: DesignBriefConfirm, user_id: int) -> dict:
+        """Send the draft for approval: locked while it waits."""
+        from app.modules.common.approval_service import ApprovalType, approval_service
+
         product = design_brief_service._lock_product(db, product_id, lock=True)
         structure = self._structure(db, product_id)
         if structure is None:
-            raise _bad_request(f"Save the BOM structure before you {action} it.")
-        self._ensure_fresh(structure, expected_version)
-        if structure.status == "confirmed":
-            raise _conflict("This BOM structure is already confirmed and locked.")
+            raise _bad_request("Save the BOM structure before you send it for approval.")
+        self._ensure_fresh(structure, data.expected_version)
+        if structure.status in LOCKED:
+            raise _conflict(LOCKED[structure.status])
         if structure.status != "draft":
-            raise _bad_request(f"Only a draft BOM structure can be {action}ed. Edit and save it first.")
-        return product, structure
-
-    def confirm(self, db: Session, product_id: int, data: DesignBriefConfirm, user_id: int) -> dict:
-        product, structure = self._pending(db, product_id, data.expected_version, "confirm")
+            raise _bad_request("Only a draft BOM structure can be sent for approval. Edit and save it first.")
         if not structure.steps:
-            raise _bad_request("Add at least one step before you confirm the BOM structure.")
+            raise _bad_request("Add the root BOM before you send the BOM structure for approval.")
+        self._ensure_materials_once(db, structure.steps)  # drafts saved before this rule
+        approval = approval_service.create_approval_request(
+            db, ApprovalType.BOM_STRUCTURE, structure.id, product.item_code[:200], branch_code="", requested_by=user_id,
+        )  # products belong to no branch: approvers are found company-wide
         now = tz.now()
-        structure.status = "confirmed"
-        structure.confirmed_by = user_id
-        structure.confirmed_at = now
+        structure.status = "pending"
+        structure.approval_id = approval.id
+        structure.submitted_by = user_id
+        structure.submitted_at = now
         structure.updated_by = user_id
         structure.updated_at = now
-        doc_history.log_status(db, user_id, "product_bom_structure", product_id, "draft", "confirmed")
+        doc_history.log_status(db, user_id, "product_bom_structure", product_id, "draft", "pending")
         db.commit()
         return self._result(db, product)
 
-    def reject(self, db: Session, product_id: int, data: DesignBriefReject, user_id: int) -> dict:
-        product, structure = self._pending(db, product_id, data.expected_version, "reject")
+    def resolve_approval(self, db: Session, structure_id: int, approval_id: int, approve: bool,
+                         remarks: Optional[str], user_id: int) -> None:
+        """Approve (locks it for good; the product becomes active when its other tabs are confirmed) or reject.
+        Called only by the central approval service, which has checked the permission and the maker-checker rule."""
+        from app.modules.common.approval_service import approval_service
+
+        product_id = db.query(ProductBomStructure.product_id).filter(ProductBomStructure.id == structure_id).scalar()
+        if product_id is None:
+            raise _bad_request("This BOM structure no longer exists.")
+        design_brief_service._lock_product(db, product_id, lock=True)
+        structure = self._structure(db, product_id)
+        db.refresh(structure)
+        if structure.status != "pending" or structure.approval_id != approval_id:
+            raise _bad_request("This BOM structure is not waiting for this approval.")
         now = tz.now()
-        structure.status = "rejected"
-        structure.rejected_by = user_id
-        structure.rejected_at = now
-        structure.reject_reason = data.reason
+        if approve:
+            approval_service.approve(db, approval_id, user_id, remarks)
+            structure.status = "confirmed"
+            structure.confirmed_by = user_id
+            structure.confirmed_at = now
+        else:
+            approval_service.reject(db, approval_id, user_id, remarks)
+            structure.status = "rejected"
+            structure.rejected_by = user_id
+            structure.rejected_at = now
+            structure.reject_reason = remarks
         structure.updated_by = user_id
         structure.updated_at = now
-        doc_history.log_status(db, user_id, "product_bom_structure", product_id, "draft", "rejected", data.reason)
+        doc_history.log_status(db, user_id, "product_bom_structure", product_id, "pending", structure.status,
+                               None if approve else remarks)
+        if approve:
+            activate_if_complete(db, product_id, user_id)
+            # Production orders and MRP work from it from now on
+            from app.modules.manufacturing.structure_bom import sync_structure_bom
+            sync_structure_bom(db, product_id, user_id)
         db.commit()
-        return self._result(db, product)
 
 
 bom_structure_service = BomStructureService()

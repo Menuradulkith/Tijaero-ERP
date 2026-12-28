@@ -170,7 +170,7 @@
     </tr></thead>
     <tbody>
       {% for row in doc.lines %}
-      <tr>
+      <tr{% if row.strong %} style="font-weight:700"{% endif %}>
         {% for c in doc.columns %}
         {% set v = row[c.key] if c.key in row else None %}
         <td class="{{ 'r' if c.align == 'right' else ('c' if c.align == 'center' else '') }}">

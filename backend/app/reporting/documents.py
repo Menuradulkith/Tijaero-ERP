@@ -1055,6 +1055,77 @@ def build_job_card(db: Session, order, bom, branch: dict, company: dict) -> dict
     )
 
 
+def build_bom_structure(structure, company: dict) -> dict:
+    """Bill of materials for the factory: the BOM tree with quantities, then the operations in working order."""
+    product = structure.product
+    children: dict = {}
+    for step in structure.steps:
+        children.setdefault(step.parent_id, []).append(step)
+    rows, operations = [], []
+
+    def center(step) -> str:
+        return f"{step.work_center.code} - {step.work_center.name}" if step.work_center else ""
+
+    def minutes(value) -> str:  # not rounded: run times are often under a minute
+        return f"{_fmt_qty(value)} min" if value else "-"
+
+    def add(step, level: str, depth: int, per_product: Decimal) -> None:
+        indent = "\u2003" * depth
+        rows.append({
+            "strong": True, "no": level, "type": "BOM", "description": indent + step.name,
+            "details": lines(f"Work center: {center(step)}" if step.work_center else None,
+                             f"Work area: {step.work_area}" if step.work_area else None, step.instructions),
+            "qty": step.quantity if depth else 1, "total": per_product,
+        })
+        n = 0
+        for n, m in enumerate(step.materials, start=1):
+            rows.append({
+                "no": f"{level}.{n}", "code": m.item_code, "type": "Item", "description": f"{indent}\u2003{m.item_name}",
+                "details": lines(m.notes), "qty": m.quantity, "total": Decimal(str(m.quantity)) * per_product,
+                "unit": m.unit_of_measure, "scrap": m.scrap_pct,
+            })
+        for n, child in enumerate(children.get(step.id, []), start=n + 1):
+            add(child, f"{level}.{n}", depth + 1, per_product * Decimal(str(child.quantity)))
+        # a BOM is made after the BOMs under it
+        operations.append({"seq": (len(operations) + 1) * 10, "operation": step.name, "center": center(step),
+                           "setup": minutes(step.setup_minutes), "run": minutes(step.minutes_per_unit),
+                           "workers": step.workers, "move": minutes(step.move_minutes)})
+
+    for i, root in enumerate(children.get(None, []), start=1):
+        add(root, str(i), 0, Decimal(1))
+    return _doc(
+        key="bom-structure", title="BILL OF MATERIALS", number=product.item_code, currency=company["currency_code"],
+        status={"confirmed": None, "pending": "Pending approval"}.get(structure.status, label(structure.status)),
+        parties=[{"title": "Product", "name": product.name, "lines": lines(
+            f"Category: {product.category.name}" if product.category else None,
+            f"Brand: {product.brand.brand_name}" if product.brand else None)}],
+        meta=[("Quantities for", f"1 {product.unit_of_measure or 'unit'}"),
+              ("Approved by", structure.confirmed_by_name), ("Approved on", _date(structure.confirmed_at))],
+        columns=[{"key": "no", "label": "Level", "type": "text"},
+                 {"key": "type", "label": "Type", "type": "text"},
+                 {"key": "code", "label": "Item code", "type": "text"},
+                 {"key": "description", "label": "BOM / Item", "type": "text", "wide": True},
+                 {"key": "qty", "label": "Qty", "type": "qty", "align": "right"},
+                 {"key": "total", "label": "Qty / product", "type": "qty", "align": "right"},
+                 {"key": "unit", "label": "Unit", "type": "text"},
+                 {"key": "scrap", "label": "Scrap", "type": "percent", "align": "right"}],
+        lines=rows,
+        empty_message="This BOM structure has no BOMs.",
+        sections=[{
+            "title": "Operations (in working order)", "compact": False,
+            "columns": [{"key": "seq", "label": "Seq"}, {"key": "operation", "label": "Operation"},
+                        {"key": "center", "label": "Work center"},
+                        {"key": "setup", "label": "Setup / batch", "align": "right"},
+                        {"key": "run", "label": "Run / product", "align": "right"},
+                        {"key": "workers", "label": "Workers", "align": "right"},
+                        {"key": "move", "label": "Move / wait", "align": "right"}],
+            "rows": operations,
+        }] if operations else [],
+        notes=[("General notes", structure.notes)],
+        signatures=["Prepared by", "Approved by", "Received by (Manufacturing)"],
+    )
+
+
 def _fmt_money(value: Any) -> str:
     if value is None or value == "":
         return ""

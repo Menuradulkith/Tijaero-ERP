@@ -1,9 +1,16 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 // @ts-expect-error - node types might be missing
 import path from "path";
 
-export default defineConfig({
+// Print previews open /api/v1 on this server, so the proxy goes to the same backend as VITE_API_URL.
+const apiOrigin = (mode: string) => {
+  // @ts-expect-error - node types might be missing
+  const url = loadEnv(mode, process.cwd()).VITE_API_URL;
+  return url?.startsWith("http") ? new URL(url).origin : "http://localhost:8000";
+};
+
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   resolve: {
     alias: {
@@ -15,7 +22,7 @@ export default defineConfig({
     port: 3000,
     proxy: {
       "/api/v1": {
-        target: "http://localhost:8000",
+        target: apiOrigin(mode),
         changeOrigin: true,
       },
     },
@@ -40,4 +47,4 @@ export default defineConfig({
     },
     chunkSizeWarningLimit: 1000,
   },
-});
+}));

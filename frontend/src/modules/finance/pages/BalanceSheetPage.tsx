@@ -39,11 +39,11 @@ import {
   TableCell,
   TableHead,
   TableRow,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
   Breadcrumbs,
   Link,
+  TextField,
+  MenuItem,
 } from "@mui/material";
 import NavigateNextIcon from "@mui/icons-material/NavigateNext";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -64,6 +64,8 @@ import {
   showErrorToast,
   handleApiError,
   TDatePicker,
+  TSearchBar,
+  TFilterDraft,
 } from "@/components/tijaero";
 import { financialReportsApi } from "../api";
 import type { BalanceSheetResponse, BalanceSheetSection, IncomeStatementLineItem } from "../types";
@@ -416,8 +418,7 @@ ${subtotalRow("Total Liabilities & Equity", totalLiabilities + totalEquity, c ? 
     <MasterDetailLayout
       title="Balance Sheet"
       titleSlot={
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-          {/* Plain MUI breadcrumbs: TBreadcrumbs nests a <div> in a <p> (validateDOMNesting warning). */}
+        <>
           <Breadcrumbs separator={<NavigateNextIcon fontSize="small" />} sx={{ flexShrink: 0 }}>
             <Link
               component="button"
@@ -432,45 +433,60 @@ ${subtotalRow("Total Liabilities & Equity", totalLiabilities + totalEquity, c ? 
               Balance Sheet
             </Typography>
           </Breadcrumbs>
-          <ToggleButtonGroup
-            size="small"
-            exclusive
-            value={mode}
-            onChange={(_, v: ViewMode | null) => v && setMode(v)}
-            sx={{ flexShrink: 0, "& .MuiToggleButton-root": { textTransform: "none", py: 0.25 } }}
-          >
-            <ToggleButton value="today">Today</ToggleButton>
-            <ToggleButton value="year">Year end</ToggleButton>
-            <ToggleButton value="date">Pick date</ToggleButton>
-          </ToggleButtonGroup>
-          {mode === "year" && (
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={fiscalYear}
-                onChange={(v) => v != null && setFiscalYear(Number(v))}
-                options={yearOptions.map((y) => ({ value: y, label: `FY ${y}` }))}
-                placeholder="Fiscal year..."
-                clearable={false}
-                size="small"
-              />
-            </Box>
-          )}
-          {mode === "date" && (
-            <TDatePicker
-              size="small"
-              value={asOfDate}
-              onChange={(v) => setAsOfDate(v ?? "")}
-              inputProps={{ "aria-label": "As of date" }}
-              sx={{ width: 150, flexShrink: 0 }}
-            />
-          )}
-          <FormControlLabel
-            control={<Switch size="small" checked={compareOn} onChange={(e) => setCompareOn(e.target.checked)} />}
-            label={<Typography variant="body2">{mode === "year" ? "Compare with last year end" : "Compare with end of last month"}</Typography>}
-            sx={{ mr: 0 }}
-          />
-        </Box>
+          <TSearchBar>
+            <TFilterDraft
+              value={{ mode, fiscalYear, asOfDate, compareOn }}
+              onChange={(v) => {
+                setMode(v.mode);
+                setFiscalYear(v.fiscalYear);
+                setAsOfDate(v.asOfDate);
+                setCompareOn(v.compareOn);
+              }}
+            >
+              {(draft, setDraft) => (
+                <>
+                  <TextField
+                    select
+                    size="small"
+                    label="Period"
+                    value={draft.mode}
+                    onChange={(e) => setDraft({ ...draft, mode: e.target.value as ViewMode })}
+                  >
+                    <MenuItem value="today">Today</MenuItem>
+                    <MenuItem value="year">Year end</MenuItem>
+                    <MenuItem value="date">Pick date</MenuItem>
+                  </TextField>
+                  {draft.mode === "year" && (
+                    <TSearchableSelect
+                      label="Fiscal Year"
+                      value={draft.fiscalYear}
+                      onChange={(v) => v != null && setDraft({ ...draft, fiscalYear: Number(v) })}
+                      options={yearOptions.map((y) => ({ value: y, label: `FY ${y}` }))}
+                      clearable={false}
+                    />
+                  )}
+                  {draft.mode === "date" && (
+                    <TDatePicker
+                      label="As of Date"
+                      value={draft.asOfDate}
+                      onChange={(v) => setDraft({ ...draft, asOfDate: v ?? "" })}
+                    />
+                  )}
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        size="small"
+                        checked={draft.compareOn}
+                        onChange={(e) => setDraft({ ...draft, compareOn: e.target.checked })}
+                      />
+                    }
+                    label={draft.mode === "year" ? "Compare with last year end" : "Compare with end of last month"}
+                  />
+                </>
+              )}
+            </TFilterDraft>
+          </TSearchBar>
+        </>
       }
       headerActions={
         <>

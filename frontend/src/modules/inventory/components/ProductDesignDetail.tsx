@@ -27,7 +27,7 @@ import {
 import { designBriefApi, designDetailApi } from "../api";
 import type { DesignBrief, DesignBriefItemOption, DesignBriefStatus, DesignDetail } from "../types";
 import {
-  AuditCaption,
+  DocActivityHistory,
   BriefBox,
   CategoryItemFields,
   DocStatusAlerts,
@@ -38,6 +38,7 @@ import {
   RejectReasonDialog,
 } from "./DesignDocParts";
 import { buildCategories, itemOptionsFor, type ItemLine, MAX_TEXT, UNCATEGORISED, urlError } from "./designDocUtils";
+import { useDocSaveGuard } from "./useDocSaveGuard";
 
 interface DraftLine extends ItemLine {
   /** Came from the confirmed brief: its category / item and brief are the template and stay fixed. */
@@ -115,10 +116,17 @@ const comparable = (ls: DraftLine[]) =>
  * Design Detail state + UI for one product. The Products page wires the returned callbacks into its
  * own ActionToolbar (same Edit / Save / Cancel as the other tabs) and renders `panel` in the tab.
  */
-export function useProductDesignDetail(productId: number | null, canEdit: boolean) {
+export function useProductDesignDetail(
+  productId: number | null,
+  canEdit: boolean,
+  /** After a confirm: the last tab confirmed makes the product active, so its record may have changed. */
+  onConfirmed?: (productId: number) => void,
+) {
   const queryClient = useQueryClient();
   const confirmDialog = useConfirmDialog();
-  const qKey = ["product-design-detail", productId];
+  const keyOf = (id: number | null) => ["product-design-detail", id];
+  const qKey = keyOf(productId);
+  const guard = useDocSaveGuard<DesignDetail>(productId, "Design detail", confirmDialog.confirm);
 
   const [editing, setEditing] = useState(false);
   const [lines, setLines] = useState<DraftLine[]>([]);
@@ -149,11 +157,14 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
     queryKey: ["product-design-brief", productId],
     queryFn: () => designBriefApi.get(productId as number),
     enabled: productId != null,
+    staleTime: 0,
   });
   const detailQuery = useQuery({
     queryKey: qKey,
     queryFn: () => designDetailApi.get(productId as number),
     enabled: productId != null,
+    // Always checked when a product is opened: other users save and confirm these too.
+    staleTime: 0,
   });
   const { data: options = [], isLoading: optionsLoading } = useQuery({
     queryKey: ["design-brief-item-options"],
@@ -173,22 +184,23 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
   const isLocked = status === "confirmed";
   const rows = editing ? lines : detail ? fromDetail(detail, brief) : [];
 
-  const afterWrite = (data: DesignDetail, message: string) => {
-    queryClient.setQueryData(qKey, data);
+  // `id` is the product the write was made for: the user may have opened another one since.
+  const afterWrite = (id: number, data: DesignDetail, message: string) => {
+    queryClient.setQueryData(keyOf(id), data);
     showSuccessToast(message);
   };
-  const onWriteError = (e: unknown, fallback: string) => {
+  const onWriteError = (id: number, e: unknown, fallback: string, saving = false) => {
     showErrorToast(handleApiError(e, fallback));
-    if (axios.isAxiosError(e) && e.response?.status === 409) {
-      setEditing(false);
-      detailQuery.refetch();
-    }
+    // Someone else changed it (or it got locked).
+    if (!axios.isAxiosError(e) || e.response?.status !== 409) return;
+    if (saving) void guard.onConflict(id, keyOf(id), designDetailApi.get, () => setEditing(false));
+    else queryClient.invalidateQueries({ queryKey: keyOf(id) });
   };
 
   const saveMut = useMutation({
-    mutationFn: () =>
-      designDetailApi.save(productId as number, {
-        expected_version: detail?.version ?? null,
+    mutationFn: (id: number) =>
+      designDetailApi.save(id, {
+        expected_version: guard.baseVersion.current,
         special_instructions: special.trim() || null,
         packing_instructions: packing.trim() || null,
         lines: lines.map((l) => ({
@@ -200,28 +212,31 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
           design_url: l.design_url.trim() || null,
         })),
       }),
-    onSuccess: (data) => {
-      afterWrite(data, "Design detail saved");
-      setEditing(false);
+    onSuccess: (data, id) => {
+      afterWrite(id, data, "Design detail saved");
+      if (guard.isCurrent(id)) setEditing(false);
     },
-    onError: (e) => onWriteError(e, "Failed to save the design detail."),
+    onError: (e, id) => onWriteError(id, e, "Failed to save the design detail.", true),
     onSettled: release,
   });
 
   const confirmMut = useMutation({
-    mutationFn: () => designDetailApi.confirm(productId as number, detail?.version ?? null),
-    onSuccess: (data) => afterWrite(data, "Design detail confirmed and locked"),
-    onError: (e) => onWriteError(e, "Failed to confirm the design detail."),
+    mutationFn: (id: number) => designDetailApi.confirm(id, detail?.version ?? null),
+    onSuccess: (data, id) => {
+      afterWrite(id, data, "Design detail confirmed and locked");
+      onConfirmed?.(id);
+    },
+    onError: (e, id) => onWriteError(id, e, "Failed to confirm the design detail."),
     onSettled: release,
   });
 
   const rejectMut = useMutation({
-    mutationFn: () => designDetailApi.reject(productId as number, detail?.version ?? null, rejectReason.trim()),
-    onSuccess: (data) => {
-      afterWrite(data, "Design detail rejected");
+    mutationFn: (id: number) => designDetailApi.reject(id, detail?.version ?? null, rejectReason.trim()),
+    onSuccess: (data, id) => {
+      afterWrite(id, data, "Design detail rejected");
       setRejectOpen(false);
     },
-    onError: (e) => onWriteError(e, "Failed to reject the design detail."),
+    onError: (e, id) => onWriteError(id, e, "Failed to reject the design detail."),
     onSettled: release,
   });
 
@@ -231,18 +246,23 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
     setLines(detail ? fromDetail(detail, brief) : brief ? fromBriefLines(brief) : []);
     setSpecial(detail?.special_instructions ?? "");
     setPacking(detail?.packing_instructions ?? "");
+    guard.baseVersion.current = detail?.version ?? null;
     setShowErrors(false);
     setEditing(true);
   };
 
-  const cancelEdit = async () => {
+  const isDirty = () => {
+    if (!editing) return false;
     const original = detail ? fromDetail(detail, brief) : brief ? fromBriefLines(brief) : [];
-    const dirty =
+    return (
       comparable(lines) !== comparable(original) ||
       special !== (detail?.special_instructions ?? "") ||
-      packing !== (detail?.packing_instructions ?? "");
+      packing !== (detail?.packing_instructions ?? "")
+    );
+  };
+  const cancelEdit = async () => {
     if (
-      dirty &&
+      isDirty() &&
       !(await confirmDialog.confirm({
         title: "Discard Changes",
         message: "Discard your changes to the design detail?",
@@ -260,7 +280,7 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
       showErrorToast("Fill in the highlighted fields first.");
       return;
     }
-    runOnce(() => saveMut.mutate());
+    runOnce(() => saveMut.mutate(productId as number));
   };
 
   const addLine = () => {
@@ -297,7 +317,7 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
       confirmColor: "success",
       type: "warning",
     });
-    if (ok) runOnce(() => confirmMut.mutate());
+    if (ok) runOnce(() => confirmMut.mutate(productId as number));
   };
 
   const canChange = canEdit && briefConfirmed && !isLocked;
@@ -547,10 +567,7 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
       {instructions}
 
       {detail && !editing && (
-        <AuditCaption
-          doc={detail}
-          history={productId ? { entityType: "product_design_detail", entityId: productId } : undefined}
-        />
+        <DocActivityHistory doc={detail} entityType="product_design_detail" productId={productId} />
       )}
 
       <RejectReasonDialog
@@ -559,7 +576,7 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
         reason={rejectReason}
         onReasonChange={setRejectReason}
         onClose={() => setRejectOpen(false)}
-        onSubmit={() => runOnce(() => rejectMut.mutate())}
+        onSubmit={() => runOnce(() => rejectMut.mutate(productId as number))}
         pending={rejectMut.isPending}
         placeholder="e.g., Wrong size, colour does not match the brief..."
       />
@@ -571,8 +588,12 @@ export function useProductDesignDetail(productId: number | null, canEdit: boolea
     panel: view,
     decisionActions,
     statusChip: status ? STATUS_CHIP[status] : null,
+    /** Confirmed = this tab is complete (a product needs all of them to be made active). */
+    isConfirmed: isLocked,
     editing,
-    canEdit: canChange && !isLoading && !isError,
+    /** Typed changes that are not saved yet. */
+    isDirty: isDirty(),
+    canEdit: canChange && !isLoading && !isError && !(detailQuery.isFetching && !detail),
     isSaving: busy,
     startEdit,
     save,

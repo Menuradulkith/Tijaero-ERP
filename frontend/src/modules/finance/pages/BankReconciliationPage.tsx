@@ -22,7 +22,6 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import ListAltIcon from "@mui/icons-material/ListAlt";
 import LockOpenIcon from "@mui/icons-material/LockOpen";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
-import SearchIcon from "@mui/icons-material/Search";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import {
   Alert,
@@ -37,7 +36,6 @@ import {
   DialogTitle,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   Paper,
   Stack,
   Tab,
@@ -75,6 +73,8 @@ import {
   useRecordParam,
   useTabParam,
   TDatePicker,
+  TSearchBar,
+  TSearchField,
 } from "@/components/tijaero";
 import { bankReconciliationApi, chartOfAccountsApi } from "@/modules/finance/api";
 import type {
@@ -380,12 +380,9 @@ function MatchDialog({
             Tick the book entries this bank line is for. Several entries can make up one line (e.g. a deposit of
             several receipts); they must add up exactly to the line amount.
           </Typography>
-          <TextField
-            size="small"
-            placeholder="Search description, reference, amount or date"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <TSearchBar canClear={!!search} onClear={() => setSearch("")}>
+            <TSearchField label="Search description, reference, amount or date" value={search} onChange={setSearch} />
+          </TSearchBar>
           {candidates.length === 0 ? (
             <Alert severity="info">There are no unmatched entries in the books for this bank account.</Alert>
           ) : (
@@ -1907,79 +1904,40 @@ export default function BankReconciliationPage() {
     );
   }
 
-  const searchBox = (value: string, onChange: (v: string) => void, placeholder: string) => (
-    <TextField
-      size="small"
-      placeholder={placeholder}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      InputProps={{
-        startAdornment: (
-          <InputAdornment position="start">
-            <SearchIcon fontSize="small" color="action" />
-          </InputAdornment>
-        ),
-      }}
-      sx={{ width: 190, flexShrink: 0 }}
-    />
-  );
-
   const titleSlot = detailMode ? (
     <Button size="small" startIcon={<ArrowBackIcon fontSize="small" />} onClick={back} sx={{ textTransform: "none" }}>
       {tab === "statements" ? "Back to Statements" : "Back to Bank Accounts"}
     </Button>
   ) : tab === "statements" ? (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-      {searchBox(search, setSearch, "Search statements...")}
-      <Box sx={{ width: 220, flexShrink: 0 }}>
-        <TSearchableSelect
-          label=""
-          value={selectedAccount?.id ?? null}
-          onChange={(v) => setPickedAccountId(v == null ? null : Number(v))}
-          options={(accounts ?? []).map((a) => ({
-            value: a.id,
-            label: a.is_active ? a.name : `${a.name} (inactive)`,
-            secondary: a.bank_name ?? undefined,
-          }))}
-          placeholder="Bank account..."
-          size="small"
-          clearable={false}
-        />
-      </Box>
-      <Box sx={{ width: 150, flexShrink: 0 }}>
-        <TSearchableSelect
-          label=""
-          value={status}
-          onChange={(v) => setStatus(v as string | null)}
-          options={STATEMENT_STATUS_OPTIONS}
-          showAllOption
-          allOptionLabel="All Statuses"
-          placeholder="Search status..."
-          size="small"
-        />
-      </Box>
-      {(search || status) && (
-        <Button
-          size="small"
-          onClick={() => {
-            setSearch("");
-            setStatus(null);
-          }}
-          sx={{ textTransform: "none" }}
-        >
-          Clear
-        </Button>
-      )}
-    </Box>
+    <TSearchBar canClear={!!(search || status)} onClear={() => {
+      setSearch("");
+      setStatus(null);
+    }}>
+      <TSearchField label="Search statements" value={search} onChange={setSearch} />
+      <TSearchableSelect
+        label="Bank account"
+        value={selectedAccount?.id ?? null}
+        onChange={(v) => setPickedAccountId(v == null ? null : Number(v))}
+        options={(accounts ?? []).map((a) => ({
+          value: a.id,
+          label: a.is_active ? a.name : `${a.name} (inactive)`,
+          secondary: a.bank_name ?? undefined,
+        }))}
+        clearable={false}
+      />
+      <TSearchableSelect
+        label="Status"
+        value={status}
+        onChange={(v) => setStatus(v as string | null)}
+        options={STATEMENT_STATUS_OPTIONS}
+        showAllOption
+        allOptionLabel="All Statuses"
+      />
+    </TSearchBar>
   ) : (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-      {searchBox(accountSearch, setAccountSearch, "Search bank accounts...")}
-      {accountSearch && (
-        <Button size="small" onClick={() => setAccountSearch("")} sx={{ textTransform: "none" }}>
-          Clear
-        </Button>
-      )}
-    </Box>
+    <TSearchBar canClear={!!accountSearch} onClear={() => setAccountSearch("")}>
+      <TSearchField label="Search bank accounts" value={accountSearch} onChange={setAccountSearch} />
+    </TSearchBar>
   );
 
   const headerActions = detailMode ? undefined : tab === "statements" ? (

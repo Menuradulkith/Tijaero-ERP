@@ -18,12 +18,10 @@
 import CheckIcon from "@mui/icons-material/Check";
 import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
 import {
-  Autocomplete,
   Box,
   Button,
   Checkbox,
   Divider,
-  IconButton,
   Paper,
   Table,
   TableBody,
@@ -49,6 +47,9 @@ import {
   showSuccessToast,
   TConfirmDialog,
   useTConfirmDialog,
+  TSearchBar,
+  TSearchField,
+  TSearchableSelect,
 } from "@/components/tijaero";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { procurementQueueApi, purchaseOrdersApi, suppliersApi, supplierItemsApi } from "@/modules/purchasing/api";
@@ -425,44 +426,29 @@ export default function ProcurementQueuePage() {
       >
         <Box sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
           {queue.length > 0 && (
-            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mb: 1.5, alignItems: "center" }}>
-              <TextField
-                size="small"
-                label="Search"
-                placeholder="Quotation, product or supplier"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                sx={{ minWidth: 260 }}
-              />
-              <Autocomplete
-                size="small"
-                options={supplierFilterOptions}
-                value={supplierFilter}
-                onChange={(_, v) => setSupplierFilter(v)}
-                getOptionLabel={(id) => getSupplier(id)?.company_name || `#${id}`}
-                renderInput={(params) => <TextField {...params} label="Supplier" />}
-                sx={{ minWidth: 220 }}
-              />
-              <Autocomplete
-                size="small"
-                options={branchFilterOptions}
-                value={branchFilter}
-                onChange={(_, v) => setBranchFilter(v)}
-                renderInput={(params) => <TextField {...params} label="Branch" />}
-                sx={{ minWidth: 160 }}
-              />
-              {filtersActive && (
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setSearch("");
-                    setSupplierFilter(null);
-                    setBranchFilter(null);
-                  }}
-                >
-                  Clear filters
-                </Button>
-              )}
+            <Box sx={{ mb: 1.5 }}>
+              <TSearchBar
+                canClear={filtersActive}
+                onClear={() => {
+                  setSearch("");
+                  setSupplierFilter(null);
+                  setBranchFilter(null);
+                }}
+              >
+                <TSearchField label="Search quotation, product or supplier" value={search} onChange={setSearch} />
+                <TSearchableSelect
+                  label="Supplier"
+                  value={supplierFilter}
+                  onChange={(v) => setSupplierFilter(v as typeof supplierFilter)}
+                  options={supplierFilterOptions.map((id) => ({ value: id, label: getSupplier(id)?.company_name || `#${id}` }))}
+                />
+                <TSearchableSelect
+                  label="Branch"
+                  value={branchFilter}
+                  onChange={(v) => setBranchFilter(v as typeof branchFilter)}
+                  options={branchFilterOptions.map((b) => ({ value: b, label: b }))}
+                />
+              </TSearchBar>
             </Box>
           )}
           {supplierGroups.length === 0 ? (

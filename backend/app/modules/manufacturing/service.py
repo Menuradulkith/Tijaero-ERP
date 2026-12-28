@@ -377,7 +377,7 @@ class BOMService:
         data = dict(
             id=bom.id, bom_no=bom.bom_no, **header_fields(bom, linked),
             product_cost_price=item_standard_cost(self.db, bom.item) if bom.item else standard_cost(bom.product),
-            version=bom.version, output_quantity=bom.output_quantity, status=bom.status,
+            version=bom.version, structure_id=bom.structure_id, output_quantity=bom.output_quantity, status=bom.status,
             is_default=bom.is_default, description=bom.description, overproduction_pct=bom.overproduction_pct,
             item_count=len(bom.items), operation_count=len(bom.operations),
             material_cost=r["material_cost"], labor_cost=r["labor_cost"], overhead_cost=r["overhead_cost"],
@@ -461,7 +461,7 @@ class BOMService:
             bom.by_products = [m.MfgBOMByProduct(**b.model_dump(), created_by=user_id, updated_by=user_id)
                                for b in by_products]
 
-    def _cycle_check(self, bom: m.MfgBOM):
+    def check_loop(self, bom: m.MfgBOM):
         """Refuse a BOM whose components (through their active BOMs) lead back to its item.
         A BOM of a product cannot loop: components are items."""
         target = bom.material_id
@@ -535,11 +535,10 @@ class BOMService:
             raise _bad(f"Only a draft BOM can be activated (this one is {bom.status})")
         if not bom.items:
             raise _bad("A BOM needs at least one component")
-        self._cycle_check(bom)
-        if bom.item is not None:
-            self._batch_tracking_for_new_item(bom.item, user_id)
-        else:
-            self._batch_tracking_for_new_product(bom.product, user_id, "first active BOM")
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(self.db, [bom.product_id], "activating its BOM")
+        self.check_loop(bom)
+        self.batch_tracking_for_first_bom(bom, user_id)
         bom.status = BOMStatus.ACTIVE
         has_default = self.db.query(m.MfgBOM.id).filter(
             made_key(m.MfgBOM, bom.material_id, bom.product_id), m.MfgBOM.status == BOMStatus.ACTIVE,
@@ -549,6 +548,12 @@ class BOMService:
         log_audit(self.db, user_id, "activate", "bom", bom.id, {"is_default": bom.is_default})
         self.db.commit()
         return self.get_out(bom.id)
+
+    def batch_tracking_for_first_bom(self, bom: m.MfgBOM, user_id: int) -> None:
+        if bom.item is not None:
+            self._batch_tracking_for_new_item(bom.item, user_id)
+        else:
+            self._batch_tracking_for_new_product(bom.product, user_id, "first active BOM")
 
     def _batch_tracking_for_new_item(self, item: Material, user_id: int) -> None:
         """Items are serial-tracked by default, which would make one stock row per bun or
@@ -631,15 +636,20 @@ class BOMService:
         self.db.commit()
 
     def update_product_cost(self, bom_id: int, user_id: int) -> dict:
-        """Cost roll-up -> the finished item's standard cost (Material.cost_price), and the
-        cost of the products that sell it: Product.cost_price and their active price tiers
-        (the cost a sale relieves inventory at)."""
         bom = self.get(bom_id)
         if bom.status != BOMStatus.ACTIVE:
             raise _bad("Only an active BOM can set the item's cost")
         unit_cost = self.rollup(bom)["unit_cost"]
         if unit_cost <= 0:
             raise _bad("The rolled-up cost is zero; set component costs or work-center rates first")
+        self.set_standard_cost(bom, unit_cost, user_id)
+        self.db.commit()
+        return self.get_out(bom.id)
+
+    def set_standard_cost(self, bom: m.MfgBOM, unit_cost: Decimal, user_id: int) -> None:
+        """Cost roll-up -> the finished item's standard cost (Material.cost_price), and the
+        cost of the products that sell it: Product.cost_price and their active price tiers
+        (the cost a sale relieves inventory at). The caller commits."""
         item = bom.item
         if item is not None:
             old = item_standard_cost(self.db, item)
@@ -656,8 +666,6 @@ class BOMService:
                 t.cost_price = unit_cost
             log_audit(self.db, user_id, "update_cost", "products", product.id,
                       {"cost_price": [str(old), str(unit_cost)], "bom_no": bom.bom_no, "price_tiers": [t.id for t in tiers]})
-        self.db.commit()
-        return self.get_out(bom.id)
 
 
 # ═══════════════════════════ production orders ═══════════════════════════
@@ -841,7 +849,7 @@ class ProductionOrderService:
                    .filter(made_key(m.MfgBOM, material_id, product_id), m.MfgBOM.status == BOMStatus.ACTIVE)
                    .order_by(m.MfgBOM.is_default.desc(), m.MfgBOM.id.desc()).first())
             if not bom:
-                raise _bad(f"This {'item' if material_id else 'product'} has no active BOM; create and activate one first")
+                raise _bad(f"This {'item' if material_id else 'product'} has no approved BOM Structure, so it cannot be made yet")
         if bom.status != BOMStatus.ACTIVE:
             raise _bad(f"BOM {bom.bom_no} is {bom.status}; only an active BOM can be used")
         return bom
@@ -1051,6 +1059,8 @@ class ProductionOrderService:
         order = self.get(order_id, lock=True)
         if order.status != PS.DRAFT:
             raise _bad(f"Only a draft order can be released (this one is {order.status.replace('_', ' ')})")
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(self.db, [order.product_id], "releasing its production order")
         bom = self._resolve_bom(order.material_id, order.product_id, order.bom_id)
         # Costs and rates are fixed at release
         self._build_lines(order, bom, user_id)

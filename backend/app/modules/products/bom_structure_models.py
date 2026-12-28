@@ -1,6 +1,7 @@
-"""Product BOM Structure: the steps a product goes through in the company until it is packed
-(e.g. Cutting -> Sewing -> Finishing -> Packing), each with the Item Catalog materials used in that
-step. Kept on the product page, separate from the Manufacturing BOMs. Draft -> confirmed (locked)."""
+"""Product BOM Structure: a tree of BOMs. The root BOM is the finished (packed) product; each BOM under it
+is a stage made for the BOM above (Packing <- Sewing <- Cutting) and lists the Item Catalog materials it uses. Kept on the product page; approving it makes the
+BOM that production orders use (manufacturing/structure_bom.py). Draft -> pending
+(waiting for approval) -> confirmed (approved, locked) or rejected."""
 from sqlalchemy import (
     CheckConstraint, Column, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint,
 )
@@ -13,13 +14,18 @@ from app.db.base import Base
 class ProductBomStructure(Base, AuditMixin):
     __tablename__ = "product_bom_structures"
     __table_args__ = (
-        CheckConstraint("status IN ('draft', 'confirmed', 'rejected')", name="ck_product_bom_structures_status"),
+        CheckConstraint("status IN ('draft', 'pending', 'confirmed', 'rejected')", name="ck_product_bom_structures_status"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False, unique=True)
     status = Column(String(20), nullable=False, server_default="draft", default="draft")
     notes = Column(Text)
+    # The latest submission for approval and its row in the central approvals table
+    submitted_by = Column(Integer, nullable=True)
+    submitted_at = Column(DateTime, nullable=True)
+    approval_id = Column(Integer, ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True, index=True)
+    # confirmed = approved: who approved it
     confirmed_by = Column(Integer, nullable=True)
     confirmed_at = Column(DateTime, nullable=True)
     # The latest rejection; kept after the structure is edited back to draft so the reason stays visible.
@@ -27,16 +33,24 @@ class ProductBomStructure(Base, AuditMixin):
     rejected_at = Column(DateTime, nullable=True)
     reject_reason = Column(Text)
 
+    product = relationship("Product")
     steps = relationship(
         "ProductBomStep", back_populates="structure", cascade="all, delete-orphan",
         order_by="ProductBomStep.sort_order",
     )
 
+    @property
+    def product_code(self):
+        """The number printed on the BOM document."""
+        return self.product.item_code
+
 
 class ProductBomStep(Base, AuditMixin):
-    """One step = one routing operation (Op 10, 20, 30... by position)."""
+    """One BOM of the tree = one stage / routing operation. Saved parents first (sort_order); a BOM is made
+    after the BOMs under it."""
     __tablename__ = "product_bom_steps"
     __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_product_bom_steps_quantity"),
         CheckConstraint("minutes_per_unit IS NULL OR minutes_per_unit >= 0", name="ck_product_bom_steps_minutes"),
         CheckConstraint("setup_minutes IS NULL OR setup_minutes >= 0", name="ck_product_bom_steps_setup"),
         CheckConstraint("move_minutes IS NULL OR move_minutes >= 0", name="ck_product_bom_steps_move"),
@@ -49,11 +63,15 @@ class ProductBomStep(Base, AuditMixin):
     structure_id = Column(
         Integer, ForeignKey("product_bom_structures.id", ondelete="CASCADE"), nullable=False, index=True,
     )
+    # The BOM this one is made for (s153); NULL = the root BOM
+    parent_id = Column(Integer, ForeignKey("product_bom_steps.id", ondelete="CASCADE"), nullable=True, index=True)
+    # How many of this BOM go into one of its parent (always 1 on the root)
+    quantity = Column(Numeric(18, 4), nullable=False, server_default="1", default=1)
     sort_order = Column(Integer, nullable=False, server_default="0")
     name = Column(String(150), nullable=False)
     # Free-text area kept from before routing; the work center is the routing's resource.
     work_area = Column(String(150))
-    # Run time per unit of the product
+    # Run time per unit of the finished product
     minutes_per_unit = Column(Numeric(10, 2))
     instructions = Column(Text)
     # Routing (s150): Manufacturing work center, setup per batch, crew size, move/wait after the step
@@ -66,6 +84,7 @@ class ProductBomStep(Base, AuditMixin):
     outside_unit_cost = Column(Numeric(14, 2))
 
     structure = relationship("ProductBomStructure", back_populates="steps")
+    parent = relationship("ProductBomStep", remote_side=[id])
     work_center = relationship("MfgWorkCenter", lazy="joined")
     materials = relationship(
         "ProductBomMaterial", back_populates="step", cascade="all, delete-orphan",
@@ -90,7 +109,7 @@ class ProductBomMaterial(Base, AuditMixin):
     category_id = Column(Integer, nullable=True)
     category_name = Column(String(255))
     unit_of_measure = Column(String(20))
-    # Per one unit of the product
+    # Per one of its BOM (one unit of the product on the root BOM)
     quantity = Column(Numeric(18, 4), nullable=False)
     scrap_pct = Column(Numeric(5, 2), nullable=False, server_default="0", default=0)
     notes = Column(Text)

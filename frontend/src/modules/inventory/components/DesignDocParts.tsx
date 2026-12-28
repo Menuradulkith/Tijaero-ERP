@@ -24,12 +24,12 @@ import AddIcon from "@mui/icons-material/Add";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import CancelIcon from "@mui/icons-material/Cancel";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import RejectIcon from "@mui/icons-material/ThumbDown";
 import HistoryIcon from "@mui/icons-material/History";
+import { FormSection } from "@/components/tijaero/forms/FormSection";
 import { TActivityHistoryPanel } from "@/components/tijaero/panels/TActivityHistoryPanel";
 import { formatDateTimeReadable } from "@/utils/formatters";
-import type { DesignBriefItemOption, DesignBriefStatus } from "../types";
+import type { BomStructureStatus, DesignBriefItemOption } from "../types";
 import type { CategoryOption, ItemLine } from "./designDocUtils";
 
 /** Category dropdown + Item search (only the chosen category's items). Fixed = shown read-only. */
@@ -137,7 +137,7 @@ export function CategoryItemFields({
 }
 
 interface DocLike {
-  status: DesignBriefStatus;
+  status: BomStructureStatus;
   confirmed_by_name?: string | null;
   confirmed_at?: string | null;
   rejected_by_name?: string | null;
@@ -151,7 +151,7 @@ interface DocLike {
 
 const when = (at?: string | null) => (at ? ` on ${formatDateTimeReadable(at)}` : "");
 
-/** Confirmed (locked) / rejected / last-rejected notice. */
+/** Rejected / last-rejected notice with the reason (the status chip shows confirmed and pending). */
 export function DocStatusAlerts({
   doc,
   noun,
@@ -164,14 +164,6 @@ export function DocStatusAlerts({
   editing: boolean;
 }) {
   if (!doc) return null;
-  if (doc.status === "confirmed") {
-    return (
-      <Alert severity="success" icon={<LockOutlinedIcon />}>
-        Confirmed by <b>{doc.confirmed_by_name || "-"}</b>
-        {when(doc.confirmed_at)}. This {noun} is locked and can no longer be changed.
-      </Alert>
-    );
-  }
   if (doc.status === "rejected") {
     return (
       <Alert severity="error">
@@ -181,7 +173,7 @@ export function DocStatusAlerts({
       </Alert>
     );
   }
-  if (doc.reject_reason && !editing) {
+  if (doc.status === "draft" && doc.reject_reason && !editing) {
     return (
       <Alert severity="info">
         Last rejected by {doc.rejected_by_name || "-"}
@@ -192,41 +184,56 @@ export function DocStatusAlerts({
   return null;
 }
 
-export function AuditCaption({
+/** The same "Activity History" section as every other page, for one product document (view mode only). */
+export function DocActivityHistory({
   doc,
-  history,
+  entityType,
+  productId,
 }: {
   doc: DocLike;
-  /** Adds a "History" link opening the document's activity history. */
-  history?: { entityType: string; entityId: number };
+  entityType: string;
+  productId: number | null;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-      <Typography variant="caption" color="text.secondary">
-        Created by {doc.created_by_name || "-"}
-        {when(doc.created_at)} · Last updated by {doc.updated_by_name || "-"}
-        {when(doc.updated_at)}
-      </Typography>
-      {history && (
-        <>
-          <Button
-            size="small"
-            startIcon={<HistoryIcon fontSize="small" />}
-            onClick={() => setOpen(true)}
-            sx={{ py: 0, minHeight: 0, textTransform: "none" }}
-          >
-            History
-          </Button>
-          <TActivityHistoryPanel
-            open={open}
-            onClose={() => setOpen(false)}
-            entityType={history.entityType}
-            entityId={history.entityId}
-          />
-        </>
-      )}
-    </Box>
+    <>
+      <FormSection
+        title="Activity History"
+        columns={2}
+        titleAction={
+          <Tooltip title="View activity history">
+            <IconButton size="small" aria-label="View activity history" onClick={() => setOpen(true)}>
+              <HistoryIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        }
+      >
+        <Box>
+          <Typography variant="caption" color="text.secondary">
+            Created By
+          </Typography>
+          <Typography variant="body2">
+            {doc.created_by_name || "-"}
+            {when(doc.created_at)}
+          </Typography>
+        </Box>
+        <Box>
+          <Typography variant="caption" color="text.secondary">
+            Last Modified By
+          </Typography>
+          <Typography variant="body2">
+            {doc.updated_by_name || "-"}
+            {when(doc.updated_at)}
+          </Typography>
+        </Box>
+      </FormSection>
+      <TActivityHistoryPanel
+        open={open}
+        onClose={() => setOpen(false)}
+        entityType={entityType}
+        entityId={productId ?? undefined}
+      />
+    </>
   );
 }
 
@@ -420,6 +427,7 @@ export function RejectReasonDialog({
   onSubmit,
   pending,
   placeholder,
+  note = "A reason is required. It can then be edited and confirmed again.",
 }: {
   open: boolean;
   title: string;
@@ -429,6 +437,7 @@ export function RejectReasonDialog({
   onSubmit: () => void;
   pending: boolean;
   placeholder: string;
+  note?: string;
 }) {
   return (
     <Dialog open={open} onClose={() => !pending && onClose()} maxWidth="sm" fullWidth>
@@ -440,7 +449,7 @@ export function RejectReasonDialog({
       </DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          A reason is required. It can then be edited and confirmed again.
+          {note}
         </Typography>
         <TextField
           autoFocus

@@ -4,11 +4,9 @@
  * line shows "MO Created" on the quotation. Rendered as a right-side TSidePanel.
  */
 
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Alert,
   Box,
-  InputAdornment,
   MenuItem,
   Radio,
   Stack,
@@ -24,7 +22,7 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { handleApiError, modernTableStyles, showErrorToast, showSuccessToast, TSidePanel } from "@/components/tijaero";
+import { handleApiError, modernTableStyles, showErrorToast, showSuccessToast, TSidePanel, TSearchBar, TSearchField } from "@/components/tijaero";
 import { productionOrdersApi, errorAlreadyToasted } from "@/modules/manufacturing/api";
 import { PRIORITY_OPTIONS, type Priority, type ProductionOrder, type QuoteDemandLine } from "@/modules/manufacturing/types";
 import { formatDate } from "@/utils/formatters";
@@ -131,23 +129,11 @@ export default function FromQuotationDialog({ open, branchCode, onClose, onCreat
       submitText="Create Production Order"
     >
       <Typography variant="body2" color="text.secondary">
-        Open lines of approved quotations for products with an active BOM. The output is reserved for the customer's line.
+        Open lines of approved quotations for products with an approved BOM. The output is reserved for the customer's line.
       </Typography>
-      <TextField
-        size="small"
-        placeholder="Search quotation, product, item or customer..."
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        fullWidth
-        sx={{ "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-        InputProps={{
-          startAdornment: (
-            <InputAdornment position="start">
-              <SearchIcon fontSize="small" color="action" />
-            </InputAdornment>
-          ),
-        }}
-      />
+      <TSearchBar canClear={!!search} onClear={() => setSearch("")}>
+        <TSearchField label="Search quotation, product, item or customer" value={search} onChange={setSearch} />
+      </TSearchBar>
       <Box sx={{ maxHeight: 420, overflow: "auto", border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
         <Table size="small" stickyHeader>
           <TableHead>
@@ -166,7 +152,7 @@ export default function FromQuotationDialog({ open, branchCode, onClose, onCreat
             {rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={8} sx={modernTableStyles.emptyCell}>
-                  {isLoading ? "Loading..." : "No open quotation lines for products with an active BOM"}
+                  {isLoading ? "Loading..." : "No open quotation lines for products with an approved BOM"}
                 </TableCell>
               </TableRow>
             ) : (

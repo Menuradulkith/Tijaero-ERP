@@ -3,7 +3,7 @@ Structure). Entries are logged on entity types product_design_brief /
 product_design_detail / product_bom_structure with entity_id = the product id.
 A save records the changed header fields and the added / removed / changed
 lines (by item; BOM steps by operation number and their materials by step and
-item); confirm and reject record the status change (and the reason)."""
+item); submit, confirm / approve and reject record the status change (and the reason)."""
 from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from app.common.audit import diff_changes, diff_line_items, log_audit
 
 STATUS_LABEL = {"draft": "Draft", "confirmed": "Confirmed", "rejected": "Rejected"}
+# A BOM Structure is approved by someone else, not just confirmed.
+BOM_STATUS_LABEL = {**STATUS_LABEL, "pending": "Pending Approval", "confirmed": "Approved"}
 
 
 def _item(code: Optional[str], name: Optional[str]) -> str:
@@ -29,11 +31,12 @@ def detail_lines(detail) -> List[dict]:
 
 
 def bom_lines(structure) -> List[dict]:
-    """Steps keyed by operation number, materials by step name and item."""
+    """BOMs keyed by their position in the tree, materials by BOM name and item."""
     rows: List[dict] = []
     for i, step in enumerate(structure.steps if structure else []):
         wc = step.work_center
-        rows.append({"key": f"Op {(i + 1) * 10}", "label": f"Op {(i + 1) * 10} - {step.name}", "step": step.name,
+        rows.append({"key": f"BOM {i + 1}", "label": step.name, "step": step.name,
+                     "under": step.parent.name if step.parent else None, "quantity": step.quantity,
                      "work_center": f"{wc.code} - {wc.name}" if wc else None, "setup_minutes": step.setup_minutes,
                      "run_minutes_per_unit": step.minutes_per_unit, "workers": step.workers,
                      "move_minutes": step.move_minutes, "outside_unit_cost": step.outside_unit_cost,
@@ -46,7 +49,7 @@ def bom_lines(structure) -> List[dict]:
 
 BRIEF_FIELDS = ("brief",)
 DETAIL_FIELDS = ("quantity", "colour", "size", "design_url", "brief")
-BOM_STEP_FIELDS = ("step", "work_center", "setup_minutes", "run_minutes_per_unit", "workers", "move_minutes",
+BOM_STEP_FIELDS = ("step", "under", "quantity", "work_center", "setup_minutes", "run_minutes_per_unit", "workers", "move_minutes",
                    "outside_unit_cost", "instructions")
 BOM_MATERIAL_FIELDS = ("quantity", "scrap_pct", "notes")
 
@@ -79,8 +82,11 @@ def log_save(db: Session, user_id: int, entity_type: str, product_id: int, creat
 
 def log_status(db: Session, user_id: int, entity_type: str, product_id: int, old_status: str, new_status: str,
                reason: Optional[str] = None) -> None:
-    values = {"status": {"old": STATUS_LABEL.get(old_status, old_status), "new": STATUS_LABEL.get(new_status, new_status)}}
+    bom = entity_type == "product_bom_structure"
+    labels = BOM_STATUS_LABEL if bom else STATUS_LABEL
+    values = {"status": {"old": labels.get(old_status, old_status), "new": labels.get(new_status, new_status)}}
     if reason:
         values["reason"] = {"old": None, "new": reason}
-    log_audit(db, user_id=user_id or 0, action="confirm" if new_status == "confirmed" else "reject",
+    action = {"pending": "submit", "confirmed": "approve" if bom else "confirm"}.get(new_status, "reject")
+    log_audit(db, user_id=user_id or 0, action=action,
               entity_type=entity_type, entity_id=product_id, changes={"fields": list(values), "values": values})

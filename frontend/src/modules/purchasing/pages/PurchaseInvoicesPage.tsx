@@ -5,7 +5,6 @@
 
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import AssessmentIcon from "@mui/icons-material/Assessment";
-import SearchIcon from "@mui/icons-material/Search";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AddIcon from "@mui/icons-material/Add";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
@@ -16,7 +15,6 @@ import {
   Button,
   Checkbox,
   IconButton,
-  InputAdornment,
   MenuItem,
   Paper,
   Table,
@@ -42,7 +40,6 @@ import {
   MasterDetailLayout,
   modernTableStyles,
   showErrorToast,
-  showSuccessToast,
   TBranchFilter,
   TConfirmDialog,
   TDataGrid,
@@ -53,6 +50,9 @@ import {
   useCrudMutation,
   useMasterDetailState,
   useTConfirmDialog,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -1010,45 +1010,32 @@ export default function PurchaseInvoicesPage() {
             Back to Purchase Invoices
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search invoices..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterBranch || filterSupplier || filterPO)} onClear={handleClearFilters}>
+            <TSearchField label="Search invoices" value={searchQuery} onChange={setSearchQuery} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            <TSupplierFilter
+              label="Supplier"
+              suppliers={suppliers || []}
+              value={filterSupplier}
+              onChange={setFilterSupplier}
             />
-            <Box sx={{ width: 160, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            <Box sx={{ width: 180, flexShrink: 0 }}>
-              <TSupplierFilter suppliers={suppliers || []} value={filterSupplier} onChange={setFilterSupplier} label="" placeholder="All Suppliers" size="small" />
-            </Box>
-            <Box sx={{ width: 160, flexShrink: 0 }}>
-              <Autocomplete
-                size="small"
-                options={purchaseOrders}
-                getOptionLabel={(option) => option.purchasing_order_no || ""}
-                value={purchaseOrders.find((po) => po.purchasing_order_no === filterPO) || null}
-                onChange={(_, newValue) => setFilterPO(newValue?.purchasing_order_no || "")}
-                renderInput={(params) => <TextField {...params} placeholder="All POs" />}
-                clearOnEscape
-                fullWidth
-              />
-            </Box>
-            {(searchQuery || filterBranch || filterSupplier || filterPO) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+            <TFilterDraft
+              value={purchaseOrders.find((po) => po.purchasing_order_no === filterPO) || null}
+              onChange={(newValue) => setFilterPO(newValue?.purchasing_order_no || "")}
+            >
+              {(draft, setDraft) => (
+                <Autocomplete
+                  size="small"
+                  options={purchaseOrders}
+                  getOptionLabel={(option) => option.purchasing_order_no || ""}
+                  clearOnEscape
+                  value={draft}
+                  onChange={(_, v) => setDraft(v)}
+                  renderInput={(params) => <TextField {...params} label="PO" />}
+                />
+              )}
+            </TFilterDraft>
+          </TSearchBar>
           )
         }
         onRefresh={() => {

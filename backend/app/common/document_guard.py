@@ -29,7 +29,11 @@ PRODUCTION_PRINTABLE = frozenset({"released", "in_progress", "completed", "close
 
 
 def is_printable_status(value: Optional[str], document_type: Optional[str] = None) -> bool:
-    allowed = PRODUCTION_PRINTABLE if document_type in ("production-order", "job-card") else APPROVED_OR_LATER
+    allowed = APPROVED_OR_LATER
+    if document_type in ("production-order", "job-card"):
+        allowed = PRODUCTION_PRINTABLE
+    elif document_type == "bom-structure":
+        allowed = {"confirmed"}  # a BOM Structure's approved state
     return (value or "").strip().lower() in allowed
 
 
@@ -46,6 +50,7 @@ def _registry():
     from app.modules.finance.accounting_models import JournalEntry
     from app.modules.finance.models import Expenses
     from app.modules.manufacturing.models import MfgProductionOrder
+    from app.modules.products.bom_structure_models import ProductBomStructure
     from app.modules.purchasing.models import GoodReceivedNote, PurchasingOrder, PurchasingReturn
     from app.modules.sales.models import Invoice, SaleReturn
     from app.modules.sales.quotation_models import SalesQuote
@@ -66,6 +71,7 @@ def _registry():
         "journal-entry": (JournalEntry, "status", "journal entry"),
         "production-order": (MfgProductionOrder, "status", "production order"),
         "job-card": (MfgProductionOrder, "status", "production order"),
+        "bom-structure": (ProductBomStructure, "status", "BOM structure"),
     }
 
 

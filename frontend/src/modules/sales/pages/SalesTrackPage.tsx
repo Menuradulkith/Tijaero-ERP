@@ -23,14 +23,11 @@ import PersonIcon from "@mui/icons-material/Person";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
 import TimelineIcon from "@mui/icons-material/Timeline";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Avatar,
   Box,
-  Button,
   Divider,
   Grid,
-  InputAdornment,
   LinearProgress,
   Paper,
   Stack,
@@ -39,7 +36,6 @@ import {
   TableCell,
   TableHead,
   TableRow,
-  TextField,
   Tooltip,
   Typography,
   useTheme,
@@ -66,6 +62,8 @@ import {
   getStatusProps,
   modernTableStyles,
   showErrorToast,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 
@@ -997,56 +995,30 @@ export default function SalesTrackPage() {
       <MasterDetailLayout
         title="Sales Track"
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search invoice number, customer..."
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+            <TSearchField label="Search invoice number, customer" value={searchQuery} onChange={(v) => {
+                            setSearchQuery(v);
+                            setPage(1);
+                          }} />
+            <TStatusFilter
+              label="Status"
+              options={STATUS_FILTER_OPTIONS}
+              value={filterStatus}
+              onChange={(value) => {
+                setFilterStatus(value);
                 setPage(1);
               }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TStatusFilter
-                options={STATUS_FILTER_OPTIONS}
-                value={filterStatus}
-                onChange={(value) => {
-                  setFilterStatus(value);
-                  setPage(1);
-                }}
-                label=""
-                placeholder="All Status"
-                size="small"
-              />
-            </Box>
-            <Box sx={{ width: 160, flexShrink: 0 }}>
-              <TBranchFilter
-                branches={branches}
-                value={filterBranch}
-                onChange={(value) => {
-                  setFilterBranch(value);
-                  setPage(1);
-                }}
-                label=""
-                placeholder="All Branches"
-                size="small"
-              />
-            </Box>
-            {(searchQuery || filterStatus || filterBranch) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+            <TBranchFilter
+              label="Branch"
+              branches={branches}
+              value={filterBranch}
+              onChange={(value) => {
+                setFilterBranch(value);
+                setPage(1);
+              }}
+            />
+          </TSearchBar>
         }
         masterPanel={masterPanel}
         detailPanel={detailPanel}

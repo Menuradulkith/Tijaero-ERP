@@ -35,6 +35,7 @@ class ApprovalType(str, Enum):
     PAYROLL_BATCH = "payroll_batch"
     COMMISSION_PAYMENT = "commission_payment"
     CUSTOMER_CREDIT_SETTLEMENT = "customer_credit_settlement"
+    BOM_STRUCTURE = "bom_structure"  # a product's BOM Structure
 
 
 class ApprovalStatus(str, Enum):
@@ -283,6 +284,7 @@ class ApprovalService:
             "commission_payment": Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE,
             "commission_approval": Permissions.COMMISSION_APPROVAL_APPROVE,
             "sales_quote": Permissions.QUOTATION_APPROVAL_APPROVE,
+            "bom_structure": Permissions.BOM_APPROVAL_APPROVE,
         }
         return mapping.get(approval_type, Permissions.COMMON_UPDATE)
 
@@ -326,6 +328,16 @@ class ApprovalService:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You cannot approve a quotation you created. Ask another approver.",
+                )
+            return
+        if approval_type == ApprovalType.BOM_STRUCTURE.value:
+            from app.modules.products.bom_structure_models import ProductBomStructure
+
+            maker = db.query(ProductBomStructure.submitted_by).filter(ProductBomStructure.id == reference_id).scalar()
+            if approve and not getattr(user, "is_superuser", False) and maker == user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You cannot approve a BOM structure you submitted. Ask another approver.",
                 )
             return
         if approval_type == ApprovalType.SALES_ORDER.value:
@@ -550,6 +562,10 @@ class ApprovalService:
             ReimbursementService(db).approve_reimbursement(
                 reference_id, ReimbursementApprove(remarks=remarks), user.id
             )
+        elif approval_type == ApprovalType.BOM_STRUCTURE.value:
+            from app.modules.products.bom_structure_service import bom_structure_service
+
+            bom_structure_service.resolve_approval(db, reference_id, approval.id, True, remarks, user.id)
         else:
             approval.status = ApprovalStatus.APPROVED.value
             approval.status_changed_by = user.id
@@ -610,6 +626,10 @@ class ApprovalService:
             except Exception:
                 db.rollback()
                 raise
+        elif approval_type == ApprovalType.BOM_STRUCTURE.value:
+            from app.modules.products.bom_structure_service import bom_structure_service
+
+            bom_structure_service.resolve_approval(db, reference_id, approval.id, False, remarks, user.id)
         else:
             approval.status = ApprovalStatus.REJECTED.value
             approval.status_changed_by = user.id

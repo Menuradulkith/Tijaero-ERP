@@ -22,13 +22,11 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
-  InputAdornment,
   MenuItem,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
-import SearchIcon from "@mui/icons-material/Search";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { useCallback, useMemo, useState } from "react";
@@ -39,12 +37,9 @@ import {
   DetailPanelHeader,
   EmptyState,
   FormSection,
-  handleApiError,
   MasterDetailLayout,
   SearchableList,
   SelectableListItem,
-  showErrorToast,
-  showSuccessToast,
   TSearchableSelect,
   TExportButton,
   type SortOption,
@@ -54,6 +49,9 @@ import {
   useCrudMutation,
   TActivityHistoryPanel,
   useRecordParam,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { usePermission } from "@/auth/permissions";
@@ -535,51 +533,32 @@ export default function AccountingPeriodsPage() {
         title="Accounting Periods"
         icon={<CalendarMonthIcon color="primary" />}
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search periods..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterYear !== "")} onClear={handleClearFilters}>
+            <TSearchField label="Search periods" value={searchQuery} onChange={setSearchQuery} />
+            <TSearchableSelect
+              label="Status"
+              value={filterStatus}
+              onChange={(val) => setFilterStatus(val as string | null)}
+              options={STATUS_FILTER_OPTIONS.map((s) => ({
+                value: s.value,
+                label: s.label,
+                color: s.color,
+              }))}
+              showAllOption
+              allOptionLabel="All Statuses"
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={filterStatus}
-                onChange={(val) => setFilterStatus(val as string | null)}
-                options={STATUS_FILTER_OPTIONS.map((s) => ({
-                  value: s.value,
-                  label: s.label,
-                  color: s.color,
-                }))}
-                showAllOption
-                allOptionLabel="All Statuses"
-                size="small"
-                fullWidth
-              />
-            </Box>
-            <TextField
-              label="Fiscal Year"
-              type="number"
-              size="small"
-              value={filterYear}
-              onChange={(e) => setFilterYear(e.target.value ? Number(e.target.value) : "")}
-              sx={{ width: 140, flexShrink: 0 }}
-            />
-            {(searchQuery || filterStatus || filterYear !== "") && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+            <TFilterDraft value={filterYear} onChange={(v) => setFilterYear(v ? Number(v) : "")}>
+              {(draft, setDraft) => (
+                <TextField
+                  type="number"
+                  size="small"
+                  label="Fiscal Year"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value as typeof draft)}
+                />
+              )}
+            </TFilterDraft>
+          </TSearchBar>
         }
         onRefresh={refetch}
         isLoading={isLoading}

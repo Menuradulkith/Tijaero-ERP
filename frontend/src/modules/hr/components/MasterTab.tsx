@@ -12,16 +12,17 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Alert, Box, Button, FormControlLabel, IconButton, InputAdornment, MenuItem, Switch, TextField, Tooltip, Typography,
+  Alert, Box, Button, FormControlLabel, IconButton, MenuItem, Switch, TextField, Tooltip, Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   ActionToolbar, DetailPanelHeader, FormSection, MasterDetailLayout, TConfirmDialog, TDataGrid, type TDataGridColumn, TSidePanel, TStatusFilter,
   handleApiError, showErrorToast, showSuccessToast, useTConfirmDialog,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 export type FieldDef =
@@ -437,21 +438,15 @@ export default function MasterTab<T extends { id: number; version?: string | nul
             Back to {title}
           </Button>
         ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField size="small" placeholder={`Search ${title.toLowerCase()}...`} value={search} onChange={(e) => setSearch(e.target.value)}
-              sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" color="action" /></InputAdornment> }} />
-            {hasActive && (
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={[{ value: null, label: "All Status" }, { value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }]}
-                  value={statusFilter} onChange={setStatusFilter} label="" placeholder="All Status" size="small" />
-              </Box>
-            )}
-            {(search || statusFilter) && (
-              <Button size="small" sx={{ textTransform: "none" }} onClick={() => { setSearch(""); setStatusFilter(null); }}>Clear</Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(search || statusFilter)} onClear={() => { setSearch(""); setStatusFilter(null); }}>
+            <TSearchField label={`Search ${title.toLowerCase()}`} value={search} onChange={setSearch} />
+            {hasActive && (<TStatusFilter
+              label="Status"
+              options={[{ value: null, label: "All Status" }, { value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }]}
+              value={statusFilter}
+              onChange={setStatusFilter}
+            />)}
+          </TSearchBar>
         )}
         headerActions={inDetail ? undefined : (
           <>

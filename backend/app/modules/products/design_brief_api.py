@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, Path
 from sqlalchemy.orm import Session
 
 from app.auth.models import User
-from app.auth.rbac import Permissions, require_permission
+from app.auth.rbac import Permissions, require_permission, user_has_permission
 from app.db.session import get_db
+from app.modules.products.bom_structure_service import add_supplier_prices
 from app.modules.products.design_brief_schemas import (
     DesignBriefConfirm, DesignBriefItemOption, DesignBriefOut, DesignBriefReject, DesignBriefSave,
 )
@@ -26,7 +27,10 @@ can_update = require_permission(*Permissions.PRODUCT_UPDATE)
     summary="Active Item Catalog items for the Design Brief picker",
 )
 def list_design_brief_item_options(db: Session = Depends(get_db), current_user: User = Depends(can_view)):
-    return design_brief_service.item_options(db)
+    options = design_brief_service.item_options(db)
+    if user_has_permission(current_user, *Permissions.COST_PRICE_VIEW):
+        add_supplier_prices(db, options, "id")
+    return options
 
 
 @router.get(

@@ -5,20 +5,14 @@
  * differences to stock and the GL.
  */
 import { PERMISSIONS, usePermission } from "@/auth/permissions";
-import { TChip, TDataGrid, fmtLKR, type TDataGridColumn } from "@/components/tijaero";
+import { TChip, TDataGrid, fmtLKR, type TDataGridColumn, TSearchBar, TSearchField, TSearchableSelect, TBranchFilter } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
-import { Add as AddIcon, Search as SearchIcon } from "@mui/icons-material";
+import { Add as AddIcon,} from "@mui/icons-material";
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
-  Grid,
-  InputAdornment,
-  MenuItem,
-  Paper,
-  TextField,
   Typography,
 } from "@mui/material";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
@@ -26,7 +20,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import NewStockCountDialog from "../components/NewStockCountDialog";
-import { useDebouncedUrlText, useUrlFilters } from "../components/useUrlFilters";
+import { useUrlFilters } from "../components/useUrlFilters";
 import {
   STOCK_COUNT_STATUS_OPTIONS,
   fmtDateTime,
@@ -53,8 +47,6 @@ export default function StockCountsPage() {
   const branches = filteredBranches || [];
   // Default to the user's own branch like the other warehouse pages; "all" = every branch.
   const branch = filters.branch_code === ALL ? "" : filters.branch_code || defaultBranchCode || "";
-
-  const [searchText, setSearchText] = useDebouncedUrlText(filters.search, (v) => setFilters({ search: v.trim() }));
 
   const [paging, setPaging] = useState({ page: 0, pageSize: 25 });
   const filterSig = FILTER_KEYS.map((k) => filters[k]).join("|");
@@ -175,7 +167,6 @@ export default function StockCountsPage() {
 
   const hasActiveFilters = !!filters.search || !!filters.status;
   const clearFilters = () => {
-    setSearchText("");
     setFilters({ search: "", status: "" });
   };
 
@@ -210,63 +201,26 @@ export default function StockCountsPage() {
         )}
       </Box>
 
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
-        <Grid container spacing={2}>
-          <Grid item xs={12} sm={6} md={4} lg={4}>
-            <TextField
-              fullWidth
-              size="small"
-              label="Search"
-              placeholder="Count no, remark..."
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={3} lg={3}>
-            <Autocomplete
-              size="small"
-              options={branches}
-              getOptionLabel={(o) => o.branch_name || o.branch_code || ""}
-              value={branches.find((b) => b.branch_code === branch) || null}
-              onChange={(_, v) => setFilters({ branch_code: v?.branch_code || ALL })}
-              renderInput={(params) => <TextField {...params} label="Branch" placeholder="All branches" />}
-              noOptionsText={isLoadingRef ? "Loading..." : "No branches found"}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={3} lg={3}>
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="Status"
-              value={filters.status}
-              onChange={(e) => setFilters({ status: e.target.value })}
-              SelectProps={{ displayEmpty: true }}
-              InputLabelProps={{ shrink: true }}
-            >
-              <MenuItem value="">All statuses</MenuItem>
-              {STOCK_COUNT_STATUS_OPTIONS.map((o) => (
-                <MenuItem key={o.value} value={o.value}>
-                  {o.label}
-                </MenuItem>
-              ))}
-            </TextField>
-          </Grid>
-          <Grid item xs={12} sm={6} md={2} lg={2}>
-            <Button variant="outlined" size="small" fullWidth onClick={clearFilters} sx={{ height: 40 }} disabled={!hasActiveFilters}>
-              Clear Filters
-            </Button>
-          </Grid>
-        </Grid>
-      </Paper>
+      <Box>
+        <TSearchBar canClear={hasActiveFilters} onClear={clearFilters}>
+          <TSearchField
+            label="Search count no, remark"
+            value={filters.search}
+            onChange={(v) => setFilters({ search: v.trim() })}
+          />
+          <TBranchFilter
+            branches={branches}
+            value={branch || null}
+            onChange={(v) => setFilters({ branch_code: v ?? ALL })}
+          />
+          <TSearchableSelect
+            label="Status"
+            value={filters.status}
+            onChange={(v) => setFilters({ status: (v as string | null) ?? "" })}
+            options={STOCK_COUNT_STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          />
+        </TSearchBar>
+      </Box>
 
       {isError && <Alert severity="error">Could not load stock counts. Try again in a moment.</Alert>}
 

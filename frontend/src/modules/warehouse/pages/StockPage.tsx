@@ -6,22 +6,15 @@
  * the URL so other pages can link here pre-filtered.
  */
 import { usePermission } from "@/auth/permissions";
-import { TDataGrid, TDataGridColumn } from "@/components/tijaero";
+import { TDataGrid, TDataGridColumn, TSearchBar, TSearchField, TFilterDraft, TSearchableSelect, TBranchFilter } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { materialCategoriesApi } from "@/modules/materials/api";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { todayISO } from "@/utils/formatters";
-import { Search as SearchIcon, Warning as AlertIcon } from "@mui/icons-material";
+import { Warning as AlertIcon } from "@mui/icons-material";
 import {
   Alert,
-  Autocomplete,
   Box,
-  Button,
-  Grid,
-  InputAdornment,
-  MenuItem,
-  Paper,
-  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -29,7 +22,7 @@ import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import ItemStockDrawer from "../components/ItemStockDrawer";
-import { numParam, useDebouncedUrlText, useUrlFilters } from "../components/useUrlFilters";
+import { numParam, useUrlFilters } from "../components/useUrlFilters";
 import {
   STOCK_BUCKET_OPTIONS,
   fetchAllPages,
@@ -87,9 +80,6 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
 
   // No branch in the link: the user's own branch (superusers see all).
   const branch = filters.branch_code === ALL ? "" : filters.branch_code || defaultBranchCode || "";
-  const locations = branch ? allLocations.filter((l) => l.branch_code === branch) : allLocations;
-
-  const [searchText, setSearchText] = useDebouncedUrlText(filters.q, (v) => setFilters({ q: v.trim() }));
 
   const [paging, setPaging] = useState({ page: 0, pageSize: 25 });
   const [sort, setSort] = useState<{ field: string; sort: "asc" | "desc" } | null>(null);
@@ -198,7 +188,6 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
     !!filters.q || !!filters.location_id || !!filters.category_id || !!filters.brand_id || !!filters.bucket;
 
   const clearFilters = () => {
-    setSearchText("");
     setFilters({ q: "", location_id: "", category_id: "", brand_id: "", bucket: "" });
   };
 
@@ -228,96 +217,56 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
         </Typography>
       </Box>
 
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
-        <Grid container spacing={2}>
-          <Grid item xs={12} sm={6} md={4} lg={3}>
-            <TextField
-              fullWidth
-              size="small"
-              label="Search"
-              placeholder={isProducts ? "Product code or name..." : "Item code or name..."}
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={1.5}>
-            <Autocomplete
-              size="small"
-              options={branches}
-              getOptionLabel={(o) => o.branch_name || o.branch_code || ""}
-              value={branches.find((b) => b.branch_code === branch) || null}
-              onChange={(_, v) => setFilters({ branch_code: v?.branch_code || ALL, location_id: "" })}
-              renderInput={(params) => <TextField {...params} label="Branch" placeholder="All branches" />}
-              noOptionsText={isLoadingRef ? "Loading..." : "No branches found"}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={1.5}>
-            <Autocomplete
-              size="small"
-              options={locations}
-              getOptionLabel={(o) => o.name || ""}
-              value={allLocations.find((l) => String(l.id) === filters.location_id) || null}
-              onChange={(_, v) => setFilters({ location_id: v ? String(v.id) : "" })}
-              renderInput={(params) => <TextField {...params} label="Location" placeholder="All locations" />}
-              noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={1.5}>
-            <Autocomplete
-              size="small"
-              options={categories}
-              getOptionLabel={(o) => o.name || ""}
-              value={categories.find((c) => String(c.id) === filters.category_id) || null}
-              onChange={(_, v) => setFilters({ category_id: v ? String(v.id) : "" })}
-              renderInput={(params) => <TextField {...params} label="Category" placeholder="All categories" />}
-              noOptionsText="No categories found"
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={1.5}>
-            <Autocomplete
-              size="small"
-              options={brands}
-              getOptionLabel={(o) => o.brand_name || ""}
-              value={brands.find((b) => String(b.id) === filters.brand_id) || null}
-              onChange={(_, v) => setFilters({ brand_id: v ? String(v.id) : "" })}
-              renderInput={(params) => <TextField {...params} label="Brand" placeholder="All brands" />}
-              noOptionsText="No brands found"
-            />
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={1.5}>
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="Show"
-              value={filters.bucket}
-              onChange={(e) => setFilters({ bucket: e.target.value })}
-              SelectProps={{ displayEmpty: true }}
-              InputLabelProps={{ shrink: true }}
-            >
-              <MenuItem value="">All</MenuItem>
-              {STOCK_BUCKET_OPTIONS.map((o) => (
-                <MenuItem key={o.value} value={o.value}>
-                  {o.label}
-                </MenuItem>
-              ))}
-            </TextField>
-          </Grid>
-          <Grid item xs={12} sm={6} md={4} lg={1.5}>
-            <Button variant="outlined" size="small" fullWidth onClick={clearFilters} sx={{ height: 40 }} disabled={!hasActiveFilters}>
-              Clear Filters
-            </Button>
-          </Grid>
-        </Grid>
-      </Paper>
+      <Box>
+        <TSearchBar canClear={hasActiveFilters} onClear={clearFilters}>
+          <TSearchField
+            label={isProducts ? "Search product code or name" : "Search item code or name"}
+            value={filters.q}
+            onChange={(v) => setFilters({ q: v.trim() })}
+          />
+          <TFilterDraft
+            value={{ branch, location: filters.location_id }}
+            onChange={(v) => setFilters({ branch_code: v.branch || ALL, location_id: v.location })}
+          >
+            {(draft, setDraft) => (
+              <>
+                <TBranchFilter
+                  branches={branches}
+                  value={draft.branch || null}
+                  onChange={(v) => setDraft({ branch: v ?? "", location: "" })}
+                />
+                <TSearchableSelect
+                  label="Location"
+                  value={draft.location}
+                  onChange={(v) => setDraft({ ...draft, location: (v as string | null) ?? "" })}
+                  options={allLocations
+                    .filter((l) => !draft.branch || l.branch_code === draft.branch)
+                    .map((l) => ({ value: String(l.id), label: l.name || "" }))}
+                  noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
+                />
+              </>
+            )}
+          </TFilterDraft>
+          <TSearchableSelect
+            label="Category"
+            value={filters.category_id}
+            onChange={(v) => setFilters({ category_id: (v as string | null) ?? "" })}
+            options={categories.map((c) => ({ value: String(c.id), label: c.name || "" }))}
+          />
+          <TSearchableSelect
+            label="Brand"
+            value={filters.brand_id}
+            onChange={(v) => setFilters({ brand_id: (v as string | null) ?? "" })}
+            options={brands.map((b) => ({ value: String(b.id), label: b.brand_name || "" }))}
+          />
+          <TSearchableSelect
+            label="Show"
+            value={filters.bucket}
+            onChange={(v) => setFilters({ bucket: (v as string | null) ?? "" })}
+            options={STOCK_BUCKET_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          />
+        </TSearchBar>
+      </Box>
 
       {isError && <Alert severity="error">Could not load stock. Try again in a moment.</Alert>}
 

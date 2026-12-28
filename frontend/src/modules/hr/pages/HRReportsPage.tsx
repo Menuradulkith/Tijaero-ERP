@@ -1,8 +1,8 @@
 /** HR Reports — headcount, birthdays and anniversaries, expiries, leave summary, attrition. */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Box, Chip, InputAdornment, LinearProgress, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { MasterDetailLayout, TStatusFilter, TTabs } from "@/components/tijaero";
+import { Box, Chip, LinearProgress, Paper, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
+import { MasterDetailLayout, TStatusFilter, TTabs, TSearchBar, TSearchField } from "@/components/tijaero";
 import { hrReportsApi, type CountRow, type ExpiryRow, type UpcomingRow } from "@/modules/hr/core-api";
 
 const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -84,28 +84,25 @@ export default function HRReportsPage() {
             variant="scrollable"
             showDivider={false}
           />
-          {usesDays && (
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TStatusFilter
-                options={LOOK_AHEAD_OPTIONS}
-                value={String(days)}
-                onChange={(v) => setDays(v ? Number(v) : 30)}
-                label=""
-                placeholder="Look ahead"
-                size="small"
-              />
-            </Box>
-          )}
-          {usesYear && (
-            <TextField
-              size="small"
-              type="number"
-              value={year}
-              onChange={(e) => setYear(Number(e.target.value) || thisYear)}
-              inputProps={{ min: 2000, max: 2100 }}
-              InputProps={{ startAdornment: <InputAdornment position="start">Year</InputAdornment> }}
-              sx={{ width: 140, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
+          {(usesDays || usesYear) && (
+            <TSearchBar>
+              {usesDays && (
+                <TStatusFilter
+                  label="Look ahead"
+                  options={LOOK_AHEAD_OPTIONS}
+                  value={String(days)}
+                  onChange={(v) => setDays(v ? Number(v) : 30)}
+                />
+              )}
+              {usesYear && (
+                <TSearchField
+                  label="Year"
+                  type="number"
+                  value={String(year)}
+                  onChange={(v) => setYear(Number(v) || thisYear)}
+                />
+              )}
+            </TSearchBar>
           )}
         </Box>
       )}>

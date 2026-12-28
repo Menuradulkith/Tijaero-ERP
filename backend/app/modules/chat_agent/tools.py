@@ -588,6 +588,8 @@ def _po_item_material(db: Session, it: Dict):
     product = db.query(Product).filter(Product.id == int(it["product_id"])).first()
     if not product:
         raise ToolError(f"Product {it['product_id']} not found.")
+    if not product.active:
+        raise ToolError(f"Product '{product.name}' is inactive.")
     mid = product_item_id(product)
     if not mid:
         raise ToolError(f"Product '{product.name}' has no Item Catalog item, so it cannot be bought.")
@@ -1403,6 +1405,8 @@ def _v_create_quotation(db: Session, user: User, args: Dict) -> Dict:
         product = db.query(Product).filter(Product.id == int(it["product_id"])).first()
         if not product:
             raise ToolError(f"Product {it['product_id']} not found.")
+        if not product.active:
+            raise ToolError(f"Product '{product.name}' is inactive.")
         qty = int(it["quantity"])
         price = Decimal(str(it["selling_price"]))
         if qty <= 0 or price < 0:
@@ -2387,6 +2391,7 @@ _APPROVAL_APPROVE_PERMS: List[Tuple[str, str]] = [
     Permissions.PAYROLL_APPROVAL_APPROVE,
     Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE,
     Permissions.COMMISSION_APPROVAL_APPROVE,
+    Permissions.BOM_APPROVAL_APPROVE,
 ]
 
 
@@ -3582,7 +3587,7 @@ TOOLS: List[ToolSpec] = [
         description="List pending approvals across ALL modules (sales orders, sale/purchase returns, purchase orders, item transfers, reimbursements, leave, expenses, payments, payroll, commissions...). Use for 'what needs approval'. Optionally filter by approval type. Each row includes approval_id and can_resolve (whether YOU may approve/reject it).",
         parameters=_params(
             {
-                "approval_type": {"type": "string", "description": "Optional filter: sales_order, sale_return, purchase_order, purchase_return, item_transfer, reimbursement, leave, expense, payment_voucher, journal_entry, bank_deposit, payroll_batch, commission_payment, sales_quote."},
+                "approval_type": {"type": "string", "description": "Optional filter: sales_order, sale_return, purchase_order, purchase_return, item_transfer, reimbursement, leave, expense, payment_voucher, journal_entry, bank_deposit, payroll_batch, commission_payment, sales_quote, bom_structure."},
                 "limit": _LIMIT_PROP,
             }
         ),

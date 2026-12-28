@@ -25,9 +25,7 @@ import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import PaymentIcon from "@mui/icons-material/Payment";
 import HistoryIcon from "@mui/icons-material/History";
-import SaveIcon from "@mui/icons-material/Save";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-import SearchIcon from "@mui/icons-material/Search";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import {
@@ -35,9 +33,6 @@ import {
   Autocomplete,
   Box,
   Button,
-  Card,
-  CardContent,
-  Checkbox,
   CircularProgress,
   Collapse,
   Dialog,
@@ -45,8 +40,6 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
-  FormControlLabel,
-  FormGroup,
   IconButton,
   InputAdornment,
   LinearProgress,
@@ -95,6 +88,9 @@ import {
   type TDataGridColumn,
   continueOrReveal,
   canPrintDocument,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -2601,65 +2597,54 @@ export default function GoodReceivedNotesPage() {
             Back to Good Received Notes
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search GRN or PO No"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
-            />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <Autocomplete
-                size="small"
-                options={suppliers}
-                getOptionLabel={(option) => option.company_name || ""}
-                value={suppliers.find((s) => s.id === filterSupplier) || null}
-                onChange={(_, newValue) => setFilterSupplier(newValue?.id || null)}
-                renderInput={(params) => <TextField {...params} placeholder="All Suppliers" />}
-                isOptionEqualToValue={(option, value) => option.id === value.id}
-                fullWidth
-              />
-            </Box>
-            <Box sx={{ width: 160, flexShrink: 0 }}>
-              <Autocomplete
-                size="small"
-                options={poFilterOptions}
-                getOptionLabel={(option: POFilterOption) => option.purchasing_order_no || `PO-${option.id}`}
-                value={poFilterOptions.find((po: POFilterOption) => po.id === filterPOId) || null}
-                onChange={(_, newValue) => setFilterPOId(newValue?.id || null)}
-                renderInput={(params) => <TextField {...params} placeholder="All POs" />}
-                isOptionEqualToValue={(option: any, value: any) => option.id === value.id}
-                fullWidth
-              />
-            </Box>
-            <Box sx={{ width: 160, flexShrink: 0 }}>
-              <Autocomplete
-                size="small"
-                options={createdByUserOptions}
-                value={filterCreatedByUser}
-                onChange={(_, newValue) => setFilterCreatedByUser(newValue || null)}
-                renderInput={(params) => <TextField {...params} placeholder="All Users" />}
-                isOptionEqualToValue={(option, value) => option === value}
-                fullWidth
-              />
-            </Box>
-            {(searchQuery || filterBranch || filterSupplier || filterPOId || filterCreatedByUser) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterBranch || filterSupplier || filterPOId || filterCreatedByUser)} onClear={handleClearFilters}>
+            <TSearchField label="Search GRN or PO No" value={searchQuery} onChange={setSearchQuery} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            <TFilterDraft
+              value={suppliers.find((s) => s.id === filterSupplier) || null}
+              onChange={(newValue) => setFilterSupplier(newValue?.id || null)}
+            >
+              {(draft, setDraft) => (
+                <Autocomplete
+                  size="small"
+                  options={suppliers}
+                  getOptionLabel={(option) => option.company_name || ""}
+                  isOptionEqualToValue={(option, value) => option.id === value.id}
+                  value={draft}
+                  onChange={(_, v) => setDraft(v)}
+                  renderInput={(params) => <TextField {...params} label="Supplier" />}
+                />
+              )}
+            </TFilterDraft>
+            <TFilterDraft
+              value={poFilterOptions.find((po: POFilterOption) => po.id === filterPOId) || null}
+              onChange={(newValue) => setFilterPOId(newValue?.id || null)}
+            >
+              {(draft, setDraft) => (
+                <Autocomplete
+                  size="small"
+                  options={poFilterOptions}
+                  getOptionLabel={(option: POFilterOption) => option.purchasing_order_no || `PO-${option.id}`}
+                  isOptionEqualToValue={(option: any, value: any) => option.id === value.id}
+                  value={draft}
+                  onChange={(_, v) => setDraft(v)}
+                  renderInput={(params) => <TextField {...params} label="PO" />}
+                />
+              )}
+            </TFilterDraft>
+            <TFilterDraft value={filterCreatedByUser} onChange={(newValue) => setFilterCreatedByUser(newValue || null)}>
+              {(draft, setDraft) => (
+                <Autocomplete
+                  size="small"
+                  options={createdByUserOptions}
+                  isOptionEqualToValue={(option, value) => option === value}
+                  value={draft}
+                  onChange={(_, v) => setDraft(v)}
+                  renderInput={(params) => <TextField {...params} label="Created By" />}
+                />
+              )}
+            </TFilterDraft>
+          </TSearchBar>
           )
         }
         headerActions={

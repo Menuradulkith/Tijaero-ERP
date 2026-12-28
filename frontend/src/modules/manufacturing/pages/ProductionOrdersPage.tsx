@@ -35,14 +35,12 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import OutputIcon from "@mui/icons-material/Output";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import RocketLaunchIcon from "@mui/icons-material/RocketLaunch";
-import SearchIcon from "@mui/icons-material/Search";
 import TimerIcon from "@mui/icons-material/Timer";
 import {
   Alert,
   Box,
   Button,
   IconButton,
-  InputAdornment,
   LinearProgress,
   MenuItem,
   Paper,
@@ -57,6 +55,8 @@ import {
   TextField,
   Tooltip,
   Typography,
+  FormControlLabel,
+  Checkbox,
 } from "@mui/material";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,6 +88,9 @@ import {
   useCrudMutation,
   useMasterDetailState,
   useTConfirmDialog,
+  TSearchField,
+  TSearchBar,
+  TFilterDraft,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -184,6 +187,8 @@ interface OrderAction {
   fn: () => Promise<ProductionOrder>;
   success: string;
 }
+
+const NO_BOM = "No approved BOM Structure. Approve it in Product Catalogs first.";
 
 export default function ProductionOrdersPage() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
@@ -396,12 +401,16 @@ export default function ProductionOrdersPage() {
     enabled: (isCreating || isEditing) && hasMadePart,
   });
   const productBoms = useMemo(
-    () =>
-      (madeBomsRaw || []).filter(
+    () => {
+      const own = (madeBomsRaw || []).filter(
         (b) =>
           b.status === "active" &&
           (madeItemId ? b.material_id === madeItemId : !b.material_id && b.product_id === formData.product_id)
-      ),
+      );
+      // Once a BOM Structure is approved it is the BOM; older ones are only for what has none yet.
+      const approved = own.filter((b) => b.structure_id);
+      return approved.length ? approved : own;
+    },
     [madeBomsRaw, madeItemId, formData.product_id]
   );
   const madeUom = (madeProduct || itemById.get(formData.material_id || 0))?.unit_of_measure;
@@ -422,7 +431,7 @@ export default function ProductionOrdersPage() {
       case "material_id":
         return hasMadePart ? undefined : "Choose a product or an item";
       case "bom_id":
-        return formData.bom_id ? undefined : "No active BOM for this product / item";
+        return formData.bom_id ? undefined : NO_BOM;
       case "branch_code":
         return formData.branch_code ? undefined : "Branch is required";
       case "planned_quantity":
@@ -780,7 +789,7 @@ export default function ProductionOrdersPage() {
         error={!!fieldError("bom_id") || (editable && hasMadePart && productBoms.length === 0)}
         helperText={
           fieldError("bom_id") ||
-          (editable && hasMadePart && productBoms.length === 0 ? "No active BOM for this product / item" : undefined)
+          (editable && hasMadePart && productBoms.length === 0 ? NO_BOM : undefined)
         }
       >
         {order && (!editable || !productBoms.some((b) => b.id === order.bom_id)) && (
@@ -789,7 +798,7 @@ export default function ProductionOrdersPage() {
         {editable &&
           productBoms.map((b) => (
             <MenuItem key={b.id} value={b.id}>
-              {b.bom_no} — v{b.version}{b.is_default ? " (default)" : ""}
+              {b.structure_id ? `${b.bom_no} (approved BOM Structure)` : `${b.bom_no} — v${b.version}${b.is_default ? " (default)" : ""}`}
             </MenuItem>
           ))}
       </TextField>
@@ -1542,49 +1551,24 @@ export default function ProductionOrdersPage() {
               Back to Production Orders
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search orders..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              />
-              <Box sx={{ width: 160, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TStatusFilter options={STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All Statuses" size="small" />
-              </Box>
-              <TChip
-                label="Late only"
-                size="small"
-                color={lateOnly ? "error" : "default"}
-                variant={lateOnly ? "filled" : "outlined"}
-                onClick={() => setLateOnly((v) => !v)}
-              />
-              {(searchQuery || filterBranch || filterStatus || lateOnly) && (
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setSearchQuery("");
-                    setFilterBranch(null);
-                    setFilterStatus(null);
-                    setLateOnly(false);
-                  }}
-                  sx={{ textTransform: "none" }}
-                >
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={!!(searchQuery || filterBranch || filterStatus || lateOnly)} onClear={() => {
+              setSearchQuery("");
+              setFilterBranch(null);
+              setFilterStatus(null);
+              setLateOnly(false);
+            }}>
+              <TSearchField label="Search orders" value={searchQuery} onChange={setSearchQuery} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TStatusFilter label="Status" options={STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+              <TFilterDraft value={lateOnly} onChange={setLateOnly}>
+                {(draft, setDraft) => (
+                  <FormControlLabel
+                    control={<Checkbox size="small" checked={draft} onChange={(e) => setDraft(e.target.checked)} />}
+                    label="Late only"
+                  />
+                )}
+              </TFilterDraft>
+            </TSearchBar>
           )
         }
         onRefresh={() => {

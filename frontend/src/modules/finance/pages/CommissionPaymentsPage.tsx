@@ -18,21 +18,17 @@ import MonetizationOnIcon from "@mui/icons-material/MonetizationOn";
 import PendingActionsIcon from "@mui/icons-material/PendingActions";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ReceiptIcon from "@mui/icons-material/Receipt";
-import SearchIcon from "@mui/icons-material/Search";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import {
   Autocomplete,
-  Avatar,
   Box,
   Button,
   Checkbox,
   Grid,
   IconButton,
-  InputAdornment,
   MenuItem,
-  Paper,
   Table,
   TableBody,
   TableCell,
@@ -53,11 +49,8 @@ import {
   EmptyState,
   FormSection,
   getStatusProps,
-  handleApiError,
   MasterDetailLayout,
-  SelectableListItem,
   showErrorToast,
-  showSuccessToast,
   TCurrency,
   TDetailSkeleton,
   TRemarkField,
@@ -72,6 +65,8 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TDatePicker,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { usePermission } from "@/auth/permissions";
@@ -884,52 +879,21 @@ export default function CommissionPaymentsPage() {
             Back to Commission Payments
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search payments..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterAgentId || filterStatus)} onClear={handleClearFilters}>
+            <TSearchField label="Search payments" value={searchQuery} onChange={setSearchQuery} />
+            <TSearchableSelect
+              label="Agent"
+              value={filterAgentId}
+              onChange={(val) => setFilterAgentId(val ? Number(val) : null)}
+              options={agents.map((agent) => ({
+                value: agent.id,
+                label: agent.customer_name,
+              }))}
+              showAllOption
+              allOptionLabel="All Agents"
             />
-            <Box sx={{ width: 180, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={filterAgentId}
-                onChange={(val) => setFilterAgentId(val ? Number(val) : null)}
-                options={agents.map((agent) => ({
-                  value: agent.id,
-                  label: agent.customer_name,
-                }))}
-                showAllOption
-                allOptionLabel="All Agents"
-                placeholder="All Agents"
-                size="small"
-              />
-            </Box>
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TStatusFilter
-                options={PAYMENT_STATUS_OPTIONS}
-                value={filterStatus}
-                onChange={setFilterStatus}
-                label=""
-                placeholder="All Status"
-                size="small"
-              />
-            </Box>
-            {(searchQuery || filterAgentId || filterStatus) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+            <TStatusFilter label="Status" options={PAYMENT_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+          </TSearchBar>
           )
         }
         onRefresh={refetch}

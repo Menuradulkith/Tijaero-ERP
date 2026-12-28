@@ -188,9 +188,14 @@ class CSJobItemService:
                     detail=f"Warranty claim {item.warrent_claim_id} not found",
                 )
 
+    def _check_product_active(self, product_id: int) -> None:
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(self.db, [product_id], "adding it to a support ticket")
+
     def create_job_item(self, item: schemas.CSJobItemCreate) -> CSJobItem:
         self._ticket(item.customer_support_id)
         self._check_refs(item)
+        self._check_product_active(item.product_id)
         db_item = CSJobItem(**item.model_dump(), date=tz.now())
         self.db.add(db_item)
         self.db.commit()
@@ -218,6 +223,8 @@ class CSJobItemService:
         if item.customer_support_id != db_item.customer_support_id:
             self._ticket(item.customer_support_id)
         self._check_refs(item)
+        if item.product_id != db_item.product_id:
+            self._check_product_active(item.product_id)
         for key, value in item.model_dump().items():
             setattr(db_item, key, value)
         self.db.commit()

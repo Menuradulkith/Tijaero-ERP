@@ -26,7 +26,6 @@ import {
   ArrowBack as ArrowBackIcon,
   ArrowForward as ArrowForwardIcon,
   CheckCircle as CheckCircleIcon,
-  Search as SearchIcon,
   Add as AddIcon,
   MoveToInbox as MoveToInboxIcon,
 } from "@mui/icons-material";
@@ -56,6 +55,8 @@ import {
   TStatusChip,
   TAlert,
   modernTableStyles,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 // API
@@ -1267,40 +1268,16 @@ export default function ReceiveNotesPage() {
             Back to Item Receive Notes
           </Button>
         ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search receive notes..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || statusFilter || branchFilter)} onClear={handleClearFilters}>
+            <TSearchField label="Search receive notes" value={searchQuery} onChange={setSearchQuery} />
+            <TStatusFilter label="Status" options={STATUS_FILTER_OPTIONS} value={statusFilter} onChange={setStatusFilter} />
+            <TBranchFilter
+              label="Branch"
+              branches={branches}
+              value={branchFilter || null}
+              onChange={(value) => setBranchFilter(value || "")}
             />
-            <Box sx={{ width: 160, flexShrink: 0 }}>
-              <TStatusFilter options={STATUS_FILTER_OPTIONS} value={statusFilter} onChange={setStatusFilter} label="" placeholder="All Statuses" size="small" />
-            </Box>
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TBranchFilter
-                branches={branches}
-                value={branchFilter || null}
-                onChange={(value) => setBranchFilter(value || "")}
-                label=""
-                placeholder="All Branches"
-                size="small"
-              />
-            </Box>
-            {(searchQuery || statusFilter || branchFilter) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          </TSearchBar>
         )
       }
       onRefresh={() => refetchIRNs()}

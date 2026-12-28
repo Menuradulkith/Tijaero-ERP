@@ -10,8 +10,6 @@ import { exportToCSV } from "@/utils/csvExport";
 import { useNavigate } from "react-router-dom";
 import {
   Box,
-  TextField,
-  MenuItem,
   CircularProgress,
   Typography,
   Paper,
@@ -25,21 +23,25 @@ import {
   TableHead,
   TableRow,
   TableSortLabel,
-  Autocomplete,
   Tabs,
   Tab,
+  FormControlLabel,
+  Checkbox,
 } from "@mui/material";
 import AssessmentIcon from "@mui/icons-material/Assessment";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import DownloadIcon from "@mui/icons-material/Download";
 import PrintIcon from "@mui/icons-material/Print";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import {
   TChip,
   handleApiError,
   showErrorToast,
   fmtLKR,
   TDatePicker,
+  TSearchBar,
+  TFilterDraft,
+  TBranchFilter,
+  TAutocomplete,
 } from "@/components/tijaero";
 import {
   DetailPanelHeader,
@@ -492,97 +494,49 @@ export default function CustomerPaymentReportPage() {
       </Box>
 
       {/* Filters — shared between tabs (customer & branch apply to both; date only for payments) */}
-      <Paper variant="outlined" sx={{ mx: 2, mt: 2, p: 2, borderRadius: 2, overflow: "visible" }}>
-        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1.5 }}>
-          <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Filters</Typography>
-          <Button
-            size="small"
-            variant="text"
-            disabled={
-              dateFrom === defaultFrom &&
-              dateTo === defaultTo &&
-              !selectedCustomer &&
-              selectedBranch === "all" &&
-              !outOverdueOnly
-            }
-            onClick={() => {
-              setDateFrom(defaultFrom);
-              setDateTo(defaultTo);
-              setSelectedCustomer(null);
-              setSelectedBranch("all");
-              setOutOverdueOnly(false);
-            }}
-          >
-            Reset Filters
-          </Button>
-        </Box>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 1.5,
-            flexWrap: "nowrap",
-            overflowX: "auto",
-            overflowY: "visible",
-            pt: 0.5,
-            pb: 0.25,
+      <Box sx={{ mx: 2, mt: 1 }}>
+        <TSearchBar
+          canClear={
+            dateFrom !== defaultFrom ||
+            dateTo !== defaultTo ||
+            !!selectedCustomer ||
+            selectedBranch !== "all" ||
+            outOverdueOnly
+          }
+          onClear={() => {
+            setDateFrom(defaultFrom);
+            setDateTo(defaultTo);
+            setSelectedCustomer(null);
+            setSelectedBranch("all");
+            setOutOverdueOnly(false);
           }}
         >
-          {activeTab === 0 && (
-            <>
-              <TDatePicker
-                size="small"
-                label="Date From"
-                value={dateFrom}
-                onChange={(v) => setDateFrom(v ?? "")}
-                sx={{ minWidth: 155, flex: "0 0 155px" }}
-              />
-              <TDatePicker
-                size="small"
-                label="Date To"
-                value={dateTo}
-                onChange={(v) => setDateTo(v ?? "")}
-                sx={{ minWidth: 155, flex: "0 0 155px" }}
-              />
-            </>
-          )}
-          <Autocomplete
+          {activeTab === 0 && <TDatePicker label="Date From" value={dateFrom} onChange={(v) => setDateFrom(v ?? "")} />}
+          {activeTab === 0 && <TDatePicker label="Date To" value={dateTo} onChange={(v) => setDateTo(v ?? "")} />}
+          <TAutocomplete<Customer>
+            label="Customer"
             options={customers}
             getOptionLabel={(o) => o.customer_name}
             value={selectedCustomer}
-            onChange={(_, v) => setSelectedCustomer(v)}
-            renderInput={(params) => <TextField {...params} label="Customer" size="small" />}
-            sx={{ minWidth: 200, flex: "1 1 200px" }}
+            onChange={(v) => setSelectedCustomer(v as Customer | null)}
           />
-          <TextField
-            select
-            size="small"
-            label="Branch"
-            value={selectedBranch}
-            onChange={(e) => setSelectedBranch(e.target.value)}
-            sx={{ minWidth: 160, flex: "0 0 160px" }}
-          >
-            <MenuItem value="all">All Branches</MenuItem>
-            {branches.map((b) => (
-              <MenuItem key={b.branch_code} value={b.branch_code}>
-                {b.branch_name}
-              </MenuItem>
-            ))}
-          </TextField>
+          <TBranchFilter
+            branches={branches}
+            value={selectedBranch === "all" ? null : selectedBranch}
+            onChange={(v) => setSelectedBranch(v ?? "all")}
+          />
           {activeTab === 1 && (
-            <Button
-              size="small"
-              variant={outOverdueOnly ? "contained" : "outlined"}
-              color="error"
-              startIcon={<WarningAmberIcon />}
-              onClick={() => setOutOverdueOnly((p) => !p)}
-              sx={{ minWidth: 140, flex: "0 0 140px", textTransform: "none" }}
-            >
-              {outOverdueOnly ? "Overdue Only" : "Show Overdue"}
-            </Button>
+            <TFilterDraft value={outOverdueOnly} onChange={setOutOverdueOnly}>
+              {(draft, setDraft) => (
+                <FormControlLabel
+                  control={<Checkbox size="small" checked={draft} onChange={(e) => setDraft(e.target.checked)} />}
+                  label="Overdue only"
+                />
+              )}
+            </TFilterDraft>
           )}
-        </Box>
-      </Paper>
+        </TSearchBar>
+      </Box>
 
       {/* ==================== TAB 0: Payment History ==================== */}
       {activeTab === 0 && (

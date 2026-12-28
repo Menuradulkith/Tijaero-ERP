@@ -566,6 +566,8 @@ class SupplierProductService:
     ) -> models.SupplierProduct:
         supplier = self._ensure_supplier(supplier_id)
         self._ensure_product(data.product_id)
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(self.db, [data.product_id], "linking it to a supplier")
         if self.repo.find_by_pair(supplier_id, data.product_id):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -794,6 +796,8 @@ class PurchasingOrderService:
                         detail=f"Quotation item {quote_item.id} does not belong to quote {order.sales_quote_id}"
                     )
                 _check_quote_item_open(quote_item, line_totals[quote_item_id])
+                from app.modules.products.active import ensure_products_active
+                ensure_products_active(self.db, [quote_item.product_id], "purchasing for a quotation")
                 if po_item.unit_price > quote_item.selling_price:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,

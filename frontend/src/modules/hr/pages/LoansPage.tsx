@@ -6,11 +6,10 @@
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Box, Button, Chip, IconButton, InputAdornment, MenuItem, Table, TableBody, TableCell, TableHead, TableRow, TextField,
+  Box, Button, Chip, IconButton, MenuItem, Table, TableBody, TableCell, TableHead, TableRow, TextField,
   Tooltip, Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
-import SearchIcon from "@mui/icons-material/Search";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
@@ -21,6 +20,8 @@ import type { GridRenderCellParams } from "@mui/x-data-grid";
 import {
   ActionToolbar, DetailPanelHeader, FormSection, MasterDetailLayout, TConfirmDialog, TDataGrid, type TDataGridColumn,
   TSidePanel, TStatusFilter, fmtLKR, handleApiError, modernTableStyles, showErrorToast, showSuccessToast, useConfirmDialog,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { employeesApi, loansApi } from "@/modules/hr/api";
@@ -336,18 +337,13 @@ export default function LoansPage() {
             Back to Loans
           </Button>
         ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flex: 1, minWidth: 0, flexWrap: "wrap" }}>
-            <TextField size="small" placeholder="Search loans..." value={search} onChange={(e) => setSearch(e.target.value)}
-              sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" color="action" /></InputAdornment> }} />
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TStatusFilter options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} label="" placeholder="All Statuses" size="small" />
-            </Box>
-            {(search || statusFilter !== "active") && (
-              <Button size="small" onClick={() => { setSearch(""); setStatusFilter("active"); }} sx={{ textTransform: "none" }}>Clear</Button>
-            )}
+          <>
+            <TSearchBar canClear={!!(search || statusFilter !== "active")} onClear={() => { setSearch(""); setStatusFilter("active"); }}>
+              <TSearchField label="Search loans" value={search} onChange={setSearch} />
+              <TStatusFilter label="Status" options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} />
+            </TSearchBar>
             <Typography variant="body2" color="text.secondary">Outstanding: <strong>{fmtLKR(outstanding)}</strong></Typography>
-          </Box>
+          </>
         )}
         headerActions={!isDetailMode && canCreate ? (
           <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={() => { setOpenId(null); setPlan(null); setForm(newLoan()); }} sx={{ mr: 1 }}>New loan</Button>

@@ -12,6 +12,14 @@ export { TFormActions, type TFormActionsProps } from "./TFormActions";
 export { TLineItemsTable, type TLineItemsTableProps, type TLineItemColumn } from "./TLineItemsTable";
 export { TFilterBar, type TFilterBarProps, type TFilterConfig } from "./TFilterBar";
 export { TTabFilterBar, type TTabFilterBarProps, type TTabFilterTab } from "./TTabFilterBar";
+export {
+  TSearchBar,
+  TSearchField,
+  TFilterDraft,
+  type TSearchBarProps,
+  type TSearchFieldProps,
+  type TFilterDraftProps,
+} from "./TSearchBar";
 export { useFormState, type UseFormStateOptions, type UseFormStateReturn } from "./useFormState";
 export {
   TFilterPanel,

@@ -11,7 +11,6 @@ import { usePermission } from "@/auth/permissions";
 import { exportToCSV as exportRowsToCSV } from "@/utils/csvExport";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Autocomplete,
   Box,
   Grid,
   Paper,
@@ -22,8 +21,6 @@ import {
   TableHead,
   TableRow,
   TablePagination,
-  TextField,
-  InputAdornment,
   IconButton,
   Typography,
   Drawer,
@@ -33,7 +30,6 @@ import {
   CircularProgress,
 } from "@mui/material";
 import {
-  Search as SearchIcon,
   Business as AssetIcon,
   Warning as AlertIcon,
   Refresh as RefreshIcon,
@@ -45,7 +41,7 @@ import {
 } from "@mui/icons-material";
 import { companyAssetsApi, reclassifyApi } from "@/modules/inventory/api";
 import ReclassifyDialog from "@/modules/inventory/components/ReclassifyDialog";
-import { handleApiError, showSuccessToast } from "@/components/tijaero";
+import { handleApiError, showSuccessToast, TSearchBar, TSearchField, TSearchableSelect, TBranchFilter, TDatePicker } from "@/components/tijaero";
 import { TChip, fmtLKR } from "@/components/tijaero";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { KpiSparkCard } from "@/components/dashboard";
@@ -583,162 +579,36 @@ export default function CompanyAssetsDashboard() {
 
       {/* Filters */}
       <Collapse in={showFilters}>
-        <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
-          <Grid container spacing={2}>
-            {/* Branch */}
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <Autocomplete
-                size="small"
-                options={branches}
-                getOptionLabel={(option: any) => option.branch_name || ""}
-                value={branches.find((branch: any) => branch.branch_code === selectedBranch) || null}
-                onChange={(_, value: any) => setSelectedBranch(value?.branch_code || "")}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Branch"
-                    placeholder="Search branches..."
-                  />
-                )}
-                noOptionsText={isLoadingBranches ? "Loading..." : "No branches found"}
-              />
-            </Grid>
-
-            {/* Search */}
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <TextField
-                fullWidth
-                size="small"
-                label="Search"
-                placeholder="Barcode, Inventory No, Item..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              />
-            </Grid>
-
-            {/* Brand */}
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <Autocomplete
-                size="small"
-                options={brands}
-                getOptionLabel={(option: Brand) => option.brand_name || ""}
-                value={brands.find((brand: Brand) => brand.id.toString() === selectedBrand) || null}
-                onChange={(_, value: Brand | null) => setSelectedBrand(value?.id.toString() || "all")}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Brand"
-                    placeholder="Search brands..."
-                  />
-                )}
-                noOptionsText="No brands found"
-              />
-            </Grid>
-
-            {/* Product */}
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <Autocomplete
-                size="small"
-                options={products}
-                getOptionLabel={(option: Product) => option.name || ""}
-                value={products.find((product: Product) => product.id.toString() === selectedProduct) || null}
-                onChange={(_, value: Product | null) => setSelectedProduct(value?.id.toString() || "all")}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Product"
-                    placeholder="Search products..."
-                  />
-                )}
-                noOptionsText="No products found"
-              />
-            </Grid>
-
-            {/* Status */}
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <Autocomplete
-                size="small"
-                options={[
-                  { value: "available", label: "Available" },
-                  { value: "in_use", label: "In Use" },
-                  { value: "retired", label: "Retired" },
-                  { value: "disposed", label: "Disposed" },
-                  { value: "returned", label: "Returned (Non-Restockable)" },
-                ]}
-                getOptionLabel={(option) => option.label}
-                value={[
-                  { value: "available", label: "Available" },
-                  { value: "in_use", label: "In Use" },
-                  { value: "retired", label: "Retired" },
-                  { value: "disposed", label: "Disposed" },
-                  { value: "returned", label: "Returned (Non-Restockable)" },
-                ].find(s => s.value === selectedStatus) || null}
-                onChange={(_, value) => setSelectedStatus(value?.value || "all")}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Status"
-                    placeholder="Filter by status..."
-                  />
-                )}
-                renderOption={(props, option) => (
-                  <Box component="li" {...props}>
-                    <AssetStatusChip status={option.value} />
-                  </Box>
-                )}
-              />
-            </Grid>
-
-            {/* Date From */}
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <TextField
-                fullWidth
-                size="small"
-                type="date"
-                label="Date From"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                InputLabelProps={{ shrink: true }}
-              />
-            </Grid>
-
-            {/* Date To */}
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <TextField
-                fullWidth
-                size="small"
-                type="date"
-                label="Date To"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                InputLabelProps={{ shrink: true }}
-                error={!!dateFrom && !!dateTo && dateTo < dateFrom}
-                helperText={dateFrom && dateTo && dateTo < dateFrom ? "Date To is before Date From" : undefined}
-              />
-            </Grid>
-
-            {/* Clear Filters */}
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <Button
-                variant="outlined"
-                size="small"
-                fullWidth
-                onClick={clearFilters}
-                sx={{ height: 31.125 }}
-              >
-                Clear Filters
-              </Button>
-            </Grid>
-          </Grid>
-        </Paper>
+        <TSearchBar onClear={clearFilters}>
+          <TSearchField label="Search barcode, inventory no, item" value={searchQuery} onChange={setSearchQuery} />
+          <TBranchFilter branches={branches} value={selectedBranch || null} onChange={(v) => setSelectedBranch(v ?? "")} />
+          <TSearchableSelect
+            label="Brand"
+            value={selectedBrand === "all" ? null : selectedBrand}
+            onChange={(v) => setSelectedBrand((v as string | null) ?? "all")}
+            options={brands.map((b: Brand) => ({ value: b.id.toString(), label: b.brand_name || "" }))}
+          />
+          <TSearchableSelect
+            label="Product"
+            value={selectedProduct === "all" ? null : selectedProduct}
+            onChange={(v) => setSelectedProduct((v as string | null) ?? "all")}
+            options={products.map((p: Product) => ({ value: p.id.toString(), label: p.name || "" }))}
+          />
+          <TSearchableSelect
+            label="Status"
+            value={selectedStatus === "all" ? null : selectedStatus}
+            onChange={(v) => setSelectedStatus((v as string | null) ?? "all")}
+            options={[
+              { value: "available", label: "Available" },
+              { value: "in_use", label: "In Use" },
+              { value: "retired", label: "Retired" },
+              { value: "disposed", label: "Disposed" },
+              { value: "returned", label: "Returned (Non-Restockable)" },
+            ]}
+          />
+          <TDatePicker label="Date From" value={dateFrom} onChange={(v) => setDateFrom(v ?? "")} />
+          <TDatePicker label="Date To" value={dateTo} min={dateFrom || undefined} onChange={(v) => setDateTo(v ?? "")} />
+        </TSearchBar>
       </Collapse>
 
       {/* Data Table */}

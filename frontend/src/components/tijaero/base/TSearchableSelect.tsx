@@ -32,6 +32,7 @@ import {
   Chip,
 } from "@mui/material";
 import { SyntheticEvent } from "react";
+import { useFilterDraft, useInSearchBar } from "./filterDraft";
 
 export interface TSearchableSelectOption {
   value: string | number;
@@ -93,8 +94,8 @@ export interface TSearchableSelectProps {
  */
 export function TSearchableSelect({
   label,
-  value,
-  onChange,
+  value: appliedValue,
+  onChange: applyValue,
   options,
   placeholder,
   required = false,
@@ -112,13 +113,18 @@ export function TSearchableSelect({
   multiple = false,
   groupBy,
 }: TSearchableSelectProps) {
+  const inSearchBar = useInSearchBar();
+  const [value, onChange] = useFilterDraft<string | number | null | undefined>(appliedValue, (v) => applyValue(v ?? null));
+
   // Build options list with optional "All" at top
   const allOptions: TSearchableSelectOption[] = showAllOption
     ? [{ value: "", label: allOptionLabel }, ...options]
     : options;
 
   // Find the selected option based on value
-  const selectedOption = allOptions.find((opt) => opt.value === value) || null;
+  // (in a search bar "All" is shown as an empty field)
+  const selectedOption =
+    inSearchBar && value === "" ? null : allOptions.find((opt) => opt.value === value) || null;
 
   // For multiple selection
   const selectedOptions = multiple

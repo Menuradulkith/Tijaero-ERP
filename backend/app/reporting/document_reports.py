@@ -1357,6 +1357,31 @@ class DocumentReportService:
             **self._order_context(order, show_header, show_signatures, custom_remarks),
         )
 
+    def generate_bom_structure_report(
+        self,
+        structure_id: int,
+        show_header: Optional[bool] = None,
+        show_signatures: Optional[bool] = None,
+        custom_remarks: Optional[str] = None,
+    ) -> str:
+        """Printable BOM Structure of a product, the document manufacturing works from. No prices on it."""
+        from app.modules.products.bom_structure_models import ProductBomStructure
+        from app.modules.products.design_brief_service import design_brief_service
+
+        structure = self.db.query(ProductBomStructure).filter(ProductBomStructure.id == structure_id).first()
+        if not structure:
+            raise HTTPException(status_code=404, detail=f"BOM structure #{structure_id} not found")
+        design_brief_service._attach_names(self.db, structure)
+        company = self._get_company_info()
+        return self._render(
+            "bom-structure",
+            doc=documents.build_bom_structure(structure, company),
+            company=company,
+            bom={"id": structure.id, "status": structure.status, "product_code": structure.product.item_code,
+                 "product_name": structure.product.name},
+            options={"show_header": show_header, "show_signatures": show_signatures, "custom_remarks": custom_remarks},
+        )
+
 
 def get_document_report_service(
     db: Session,

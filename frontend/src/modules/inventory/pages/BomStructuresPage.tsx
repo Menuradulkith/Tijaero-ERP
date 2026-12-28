@@ -4,9 +4,10 @@
  * List: server-paged table, newest change first, with search (product code / name), a status filter
  * that shows the count per status, sortable columns and CSV export of all matching rows.
  * Detail (/product-catalogs/boms/:productId): the same BOM Structure editor as the product page's
- * tab (Edit / Save / Cancel, Confirm / Reject), a Routing view (each step as an operation at a work
+ * tab (Edit / Save / Cancel, Send for Approval, Approve / Reject), a Routing view (each BOM as an operation at a work
  * center: times, lead time and cost per unit for a batch quantity), plus a Material Summary that totals each item over
- * all steps (with scrap), like a summarized BOM. BOMs are created only on the product page's
+ * all BOMs (with scrap), like a summarized BOM. /product-catalogs/bom-approvals is the same list with
+ * only the BOMs waiting for approval. BOMs are created only on the product page's
  * BOM Structure tab; a product without one shows a link there instead of an editor.
  */
 import { useEffect, useMemo, useState } from "react";
@@ -17,7 +18,6 @@ import {
   Button,
   Chip,
   CircularProgress,
-  InputAdornment,
   Paper,
   Table,
   TableBody,
@@ -33,7 +33,6 @@ import type { GridPaginationModel, GridRenderCellParams } from "@mui/x-data-grid
 import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import SearchIcon from "@mui/icons-material/Search";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePermission } from "@/auth/permissions";
 import {
@@ -44,47 +43,55 @@ import {
   type TDataGridColumn,
   TTabs,
   fmtLKR,
+  TSearchField,
+  TSearchBar,
+  TStatusFilter,
 } from "@/components/tijaero";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { fetchAllPages } from "@/utils/fetchAllPages";
 import { formatDateTimeReadable } from "@/utils/formatters";
 import { bomStructureApi, productsApi } from "../api";
 import { useProductBomStructure } from "../components/ProductBomStructure";
-import type { BomStructure, BomStructureListRow, DesignBriefStatus } from "../types";
+import { flattenSteps, makingOrder } from "../components/bomTree";
+import { savingInert } from "../components/savingInert";
+import type { BomStructure, BomStructureListRow, BomStructureStatus } from "../types";
 
 const LIST_KEY = "product-bom-structures";
 const BASE = "/product-catalogs/boms";
 
-const STATUS: Record<DesignBriefStatus, { label: string; color: "warning" | "success" | "error" }> = {
+const STATUS: Record<BomStructureStatus, { label: string; color: "warning" | "info" | "success" | "error" }> = {
   draft: { label: "Draft", color: "warning" },
-  confirmed: { label: "Confirmed", color: "success" },
+  pending: { label: "Pending Approval", color: "info" },
+  confirmed: { label: "Approved", color: "success" },
   rejected: { label: "Rejected", color: "error" },
 };
-const FILTERS: { value: DesignBriefStatus | null; label: string }[] = [
+const FILTERS: { value: BomStructureStatus | null; label: string }[] = [
   { value: null, label: "All" },
   { value: "draft", label: "Draft" },
-  { value: "confirmed", label: "Confirmed" },
+  { value: "pending", label: "Pending Approval" },
+  { value: "confirmed", label: "Approved" },
   { value: "rejected", label: "Rejected" },
 ];
 
 const fmtNum = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 4 });
 const minutesLabel = (n?: number | null) => (n == null ? "-" : `${fmtNum(n)} min`);
 
-export default function BomStructuresPage() {
+export default function BomStructuresPage({ approvals = false }: { approvals?: boolean }) {
   const { productId: idParam } = useParams();
   const productId = idParam && /^\d+$/.test(idParam) ? Number(idParam) : null;
-  return productId ? <BomDetail productId={productId} /> : <BomList />;
+  return productId ? <BomDetail productId={productId} /> : <BomList key={String(approvals)} approvals={approvals} />;
 }
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
-function BomList() {
+function BomList({ approvals }: { approvals: boolean }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
-  const [status, setStatus] = useState<DesignBriefStatus | null>(null);
+  const defaultStatus: BomStructureStatus | null = approvals ? "pending" : null;
+  const [status, setStatus] = useState<BomStructureStatus | null>(defaultStatus);
   const [paging, setPaging] = useState<GridPaginationModel>({ page: 0, pageSize: 25 });
   const [sort, setSort] = useState<{ field: string; sort: "asc" | "desc" } | null>(null);
 
@@ -133,14 +140,14 @@ function BomList() {
       {
         field: "status",
         header: "Status",
-        width: 120,
+        width: 150,
         align: "center",
         headerAlign: "center",
         renderCell: (p: GridRenderCellParams<BomStructureListRow>) => (
           <Chip size="small" label={STATUS[p.row.status].label} color={STATUS[p.row.status].color} />
         ),
       },
-      { field: "step_count", header: "Steps", width: 90, type: "number" },
+      { field: "step_count", header: "BOMs", width: 90, type: "number" },
       { field: "material_count", header: "Materials", width: 105, type: "number" },
       {
         field: "total_minutes",
@@ -167,7 +174,7 @@ function BomList() {
       },
       {
         field: "confirmed_at",
-        header: "Confirmed",
+        header: "Approved",
         width: 200,
         hideOnMobile: true,
         renderCell: (p: GridRenderCellParams<BomStructureListRow>) =>
@@ -205,7 +212,7 @@ function BomList() {
     fetchAllPages((page) => bomStructureApi.getPage({ ...query, page, size: 200 })).then((rows) =>
       rows.map((r) => ({
         ...r,
-        status: STATUS[r.status].label as DesignBriefStatus,
+        status: STATUS[r.status].label as BomStructureStatus,
         category_name: r.category_name || "-",
         total_minutes: r.total_minutes ?? null,
         updated_at: `${formatDateTimeReadable(r.updated_at)} ${r.updated_by_name || ""}`.trim(),
@@ -218,53 +225,22 @@ function BomList() {
   return (
     <>
       <MasterDetailLayout
-        title="BOM"
+        title={approvals ? "BOM Approvals" : "BOM"}
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search product code or name..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              inputProps={{ maxLength: 255, "aria-label": "Search BOMs" }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 260, maxWidth: "100%", "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
-            <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }} role="group" aria-label="Filter by status">
-              {FILTERS.map((f) => {
+          <TSearchBar canClear={!!(search || status !== defaultStatus)} onClear={() => {
+            setSearch("");
+            setStatus(defaultStatus);
+          }}>
+            <TSearchField label="Search product code or name" value={search} onChange={setSearch} />
+            <TStatusFilter
+              options={FILTERS.map((f) => {
                 const n = counts ? (f.value ? counts[f.value] : counts.all) : undefined;
-                const selected = status === f.value;
-                return (
-                  <Chip
-                    key={f.label}
-                    label={n == null ? f.label : `${f.label} (${n})`}
-                    color={selected ? (f.value ? STATUS[f.value].color : "primary") : "default"}
-                    variant={selected ? "filled" : "outlined"}
-                    onClick={() => setStatus(f.value)}
-                    aria-pressed={selected}
-                  />
-                );
+                return { value: f.value, label: n == null ? f.label : `${f.label} (${n})` };
               })}
-            </Box>
-            {(search || status) && (
-              <Button
-                size="small"
-                onClick={() => {
-                  setSearch("");
-                  setStatus(null);
-                }}
-                sx={{ textTransform: "none" }}
-              >
-                Clear
-              </Button>
-            )}
-          </Box>
+              value={status}
+              onChange={(v) => setStatus(v as BomStructureStatus | null)}
+            />
+          </TSearchBar>
         }
         onRefresh={() => queryClient.invalidateQueries({ queryKey: [LIST_KEY] })}
       >
@@ -288,9 +264,11 @@ function BomList() {
               emptyMessage={
                 isError
                   ? "Could not load the BOMs. Use refresh to try again."
-                  : q || status
-                    ? "No BOMs match the search or filter"
-                    : "No BOMs yet. They are created on a product's BOM Structure tab."
+                  : approvals && !q && status === "pending"
+                    ? "No BOMs are waiting for approval."
+                    : q || status
+                      ? "No BOMs match the search or filter"
+                      : "No BOMs yet. They are created on a product's BOM Structure tab."
               }
               autoHeight={false}
               height="100%"
@@ -327,7 +305,17 @@ function BomDetail({ productId }: { productId: number }) {
     enabled: !!product,
   });
   // This page never creates a BOM: only an existing one can be edited here.
-  const bom = useProductBomStructure(product ? productId : null, canUpdate && !!structure);
+  const bom = useProductBomStructure(
+    product ? productId : null,
+    canUpdate && !!structure,
+    () => {
+      // Completing the last design tab makes the product active.
+      queryClient.invalidateQueries({ queryKey: ["product", productId] });
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["referenceData"] });
+    },
+    product?.name,
+  );
   const noBom = !!product && !structureLoading && structure === null;
 
   useEffect(() => {
@@ -439,7 +427,7 @@ function BomDetail({ productId }: { productId: number }) {
           startActions={openProduct}
           endActions={bom.decisionActions}
         />
-        <Box sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
+        <Box {...savingInert(bom.isSaving)} sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
           {noBom ? (
             <Paper variant="outlined" sx={{ p: 4, textAlign: "center" }}>
               <AccountTreeOutlinedIcon color="disabled" sx={{ fontSize: 40, mb: 1 }} />
@@ -471,7 +459,7 @@ function BomDetail({ productId }: { productId: number }) {
   );
 }
 
-// ─── Material Summary (summarized BOM: each item totalled over all steps) ────
+// ─── Material Summary (summarized BOM: each item totalled over all BOMs) ─────
 
 interface SummaryRow {
   material_id: number;
@@ -488,7 +476,8 @@ interface SummaryRow {
 function MaterialSummary({ structure }: { structure: BomStructure }) {
   const rows = useMemo(() => {
     const map = new Map<number, SummaryRow>();
-    structure.steps.forEach((s, i) => {
+    // Quantities are per one of their BOM: multiply by how many of that BOM one product needs.
+    flattenSteps(structure.steps).forEach(({ node: s, perProduct }) => {
       for (const m of s.materials) {
         const row =
           map.get(m.material_id) ??
@@ -503,9 +492,9 @@ function MaterialSummary({ structure }: { structure: BomStructure }) {
             steps: [],
             subAssembly: false,
           } satisfies SummaryRow);
-        row.quantity += m.quantity;
-        row.withScrap += m.quantity * (1 + (m.scrap_pct || 0) / 100);
-        row.steps.push(`${i + 1}. ${s.name}`);
+        row.quantity += m.quantity * perProduct;
+        row.withScrap += m.quantity * perProduct * (1 + (m.scrap_pct || 0) / 100);
+        row.steps.push(s.name);
         row.subAssembly ||= !!m.sub_structure;
         map.set(m.material_id, row);
       }
@@ -516,7 +505,7 @@ function MaterialSummary({ structure }: { structure: BomStructure }) {
   const lines = structure.steps.reduce((n, s) => n + s.materials.length, 0);
   const minutes = structure.steps.reduce((n, s) => n + (s.minutes_per_unit ?? 0), 0);
   const stats = [
-    { label: "Steps", value: String(structure.steps.length) },
+    { label: "BOMs", value: String(structure.steps.length) },
     { label: "Material lines", value: String(lines) },
     { label: "Distinct items", value: String(rows.length) },
     { label: "Time per unit", value: minutes ? minutesLabel(minutes) : "-" },
@@ -542,7 +531,7 @@ function MaterialSummary({ structure }: { structure: BomStructure }) {
             Materials per Product
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Each item totalled over all steps, for one unit of the product. &quot;With scrap&quot; adds the scrap % of
+            Each item totalled over all BOMs, for one unit of the product. &quot;With scrap&quot; adds the scrap % of
             each line.
           </Typography>
         </Box>
@@ -598,7 +587,7 @@ function MaterialSummary({ structure }: { structure: BomStructure }) {
   );
 }
 
-// ─── Routing (each step is an operation at a work center) ─────────────────────
+// ─── Routing (each BOM is an operation at a work center) ──────────────────────
 
 interface RoutingRow {
   op: number;
@@ -625,7 +614,7 @@ const fmtMinutes = (m: number) => {
 // Same formulas as Manufacturing BOMs: work minutes = (setup + run × qty) ÷ efficiency, costed at the
 // center's hourly rates (labour × workers); an outside center charges its cost per unit instead.
 function routingRows(structure: BomStructure, qty: number): RoutingRow[] {
-  return structure.steps.map((s, i) => {
+  return makingOrder(structure.steps).map(({ node: s }, i) => {
     const wc = s.work_center;
     const setup = s.setup_minutes ?? 0;
     const run = s.minutes_per_unit ?? 0;
@@ -728,7 +717,7 @@ function RoutingView({ structure }: { structure: BomStructure }) {
       {uncosted > 0 && (
         <Alert severity="info">
           {uncosted} operation{uncosted === 1 ? " has" : "s have"} no work center, so{" "}
-          {uncosted === 1 ? "it is" : "they are"} not costed. Add a work center in the step to include it.
+          {uncosted === 1 ? "it is" : "they are"} not costed. Add a work center in the BOM to include it.
         </Alert>
       )}
 

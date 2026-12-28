@@ -9,14 +9,12 @@ import {
   Box,
   Button,
   IconButton,
-  InputAdornment,
   TextField,
   Tooltip,
 } from "@mui/material";
 import {
   History as HistoryIcon,
   LocalAtm as CashIcon,
-  Search as SearchIcon,
   ArrowBack as ArrowBackIcon,
   OpenInNew as OpenInNewIcon,
 } from "@mui/icons-material";
@@ -36,6 +34,8 @@ import {
   fmtLKR,
   TActivityHistoryPanel,
   TRemarkField,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { cashPaymentsApi } from "@/modules/finance/api";
@@ -392,30 +392,10 @@ export default function CashPaymentsPage() {
             Back to Cash Payments
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search cash payments..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
-            />
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            {(searchQuery || filterBranch) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={handleClearFilters}>
+            <TSearchField label="Search cash payments" value={searchQuery} onChange={setSearchQuery} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+          </TSearchBar>
         )
       }
       onRefresh={refetch}

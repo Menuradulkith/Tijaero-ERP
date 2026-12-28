@@ -228,6 +228,22 @@ def preferred_supplier_names(db: Session, material_ids: List[int]) -> dict:
     return {material_id: name for material_id, name in rows}
 
 
+def preferred_supplier_prices(db: Session, material_ids) -> dict:
+    """material id -> (price, supplier name) of its preferred supplier (active links only), in one query."""
+    from app.modules.purchasing.models import Supplier
+
+    if not material_ids:
+        return {}
+    rows = (
+        db.query(MaterialSupplier.material_id, MaterialSupplier.cost_price, Supplier.company_name)
+        .join(Supplier, Supplier.id == MaterialSupplier.supplier_id)
+        .filter(MaterialSupplier.material_id.in_(material_ids), MaterialSupplier.is_preferred.is_(True),
+                MaterialSupplier.active.is_(True))
+        .all()
+    )
+    return {material_id: (float(price), name) for material_id, price, name in rows}
+
+
 def stamp_link_display_fields(db: Session, links: List[MaterialSupplier]) -> List[MaterialSupplier]:
     """Attach material/supplier display names, one batched query each."""
     from app.modules.purchasing.models import Supplier

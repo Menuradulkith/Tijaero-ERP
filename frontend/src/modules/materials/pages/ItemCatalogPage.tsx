@@ -30,6 +30,8 @@ import {
   useCrudMutation,
     useMasterDetailState,
     TActivityHistoryPanel,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { formatDateTimeReadable } from "@/utils/formatters";
 import { useCurrencyStore } from "@/state/currencyStore";
@@ -41,7 +43,6 @@ import {
     History as HistoryIcon,
     Inventory as InventoryIcon,
     LocalShipping as SuppliersIcon,
-    Search as SearchIcon,
     OpenInNew as OpenInNewIcon,
 } from "@mui/icons-material";
 import {
@@ -2816,70 +2817,36 @@ export default function ItemCatalogPage({
                 Back to Item Catalog
               </Button>
             ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search item..."
-                value={productState.searchQuery}
-                onChange={(e) => productState.setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 160, flexShrink: 0 }}
+            <TSearchBar canClear={!!(productState.searchQuery || productActiveFilter || productSupplierFilter || productCategoryFilter || productBrandFilter)} onClear={handleClearProductFilters}>
+              <TSearchField label="Search item" value={productState.searchQuery} onChange={(v) => productState.setSearchQuery(v)} />
+              <TStatusFilter
+                label="Status"
+                options={PRODUCT_ACTIVE_FILTER_OPTIONS}
+                value={productActiveFilter}
+                onChange={setProductActiveFilter}
               />
-              <Box sx={{ width: 110, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={PRODUCT_ACTIVE_FILTER_OPTIONS}
-                  value={productActiveFilter}
-                  onChange={setProductActiveFilter}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 130, flexShrink: 0 }}>
-                <TAutocomplete<Supplier>
-                  label=""
-                  placeholder="All Suppliers"
-                  options={suppliersForFilter}
-                  value={productSupplierFilter}
-                  onChange={(value) => setProductSupplierFilter(value as Supplier | null)}
-                  getOptionLabel={(s) => s.company_name}
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 130, flexShrink: 0 }}>
-                <TAutocomplete<Category>
-                  label=""
-                  placeholder="All Categories"
-                  options={categories || []}
-                  value={productCategoryFilter}
-                  onChange={(value) => setProductCategoryFilter(value as Category | null)}
-                  getOptionLabel={(c) => c.name}
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 130, flexShrink: 0 }}>
-                <TAutocomplete<Brand>
-                  label=""
-                  placeholder="All Brands"
-                  options={brands || []}
-                  value={productBrandFilter}
-                  onChange={(value) => setProductBrandFilter(value as Brand | null)}
-                  getOptionLabel={(b) => b.brand_name}
-                  size="small"
-                />
-              </Box>
-              {(productState.searchQuery || productActiveFilter || productSupplierFilter || productCategoryFilter || productBrandFilter) && (
-                <Button size="small" onClick={handleClearProductFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+              <TAutocomplete<Supplier>
+                label="Supplier"
+                options={suppliersForFilter}
+                value={productSupplierFilter}
+                onChange={(value) => setProductSupplierFilter(value as Supplier | null)}
+                getOptionLabel={(s) => s.company_name}
+              />
+              <TAutocomplete<Category>
+                label="Category"
+                options={categories || []}
+                value={productCategoryFilter}
+                onChange={(value) => setProductCategoryFilter(value as Category | null)}
+                getOptionLabel={(c) => c.name}
+              />
+              <TAutocomplete<Brand>
+                label="Brand"
+                options={brands || []}
+                value={productBrandFilter}
+                onChange={(value) => setProductBrandFilter(value as Brand | null)}
+                getOptionLabel={(b) => b.brand_name}
+              />
+            </TSearchBar>
             )
           ) : activeTab === 1 ? (
             isCategoryDetailMode ? (
@@ -2892,37 +2859,15 @@ export default function ItemCatalogPage({
                 Back to Categories
               </Button>
             ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search category..."
-                value={categoryState.searchQuery}
-                onChange={(e) => categoryState.setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(categoryState.searchQuery || categoryActiveFilter)} onClear={handleClearCategoryFilters}>
+              <TSearchField label="Search category" value={categoryState.searchQuery} onChange={(v) => categoryState.setSearchQuery(v)} />
+              <TStatusFilter
+                label="Status"
+                options={PRODUCT_ACTIVE_FILTER_OPTIONS}
+                value={categoryActiveFilter}
+                onChange={setCategoryActiveFilter}
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={PRODUCT_ACTIVE_FILTER_OPTIONS}
-                  value={categoryActiveFilter}
-                  onChange={setCategoryActiveFilter}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              {(categoryState.searchQuery || categoryActiveFilter) && (
-                <Button size="small" onClick={handleClearCategoryFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
             )
           ) : (
             isBrandDetailMode ? (
@@ -2935,37 +2880,15 @@ export default function ItemCatalogPage({
                 Back to Brands
               </Button>
             ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search brand..."
-                value={brandState.searchQuery}
-                onChange={(e) => brandState.setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(brandState.searchQuery || brandActiveFilter)} onClear={handleClearBrandFilters}>
+              <TSearchField label="Search brand" value={brandState.searchQuery} onChange={(v) => brandState.setSearchQuery(v)} />
+              <TStatusFilter
+                label="Status"
+                options={PRODUCT_ACTIVE_FILTER_OPTIONS}
+                value={brandActiveFilter}
+                onChange={setBrandActiveFilter}
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={PRODUCT_ACTIVE_FILTER_OPTIONS}
-                  value={brandActiveFilter}
-                  onChange={setBrandActiveFilter}
-                  label=""
-                  placeholder="All Status"
-                  size="small"
-                />
-              </Box>
-              {(brandState.searchQuery || brandActiveFilter) && (
-                <Button size="small" onClick={handleClearBrandFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
             )
           )
         }

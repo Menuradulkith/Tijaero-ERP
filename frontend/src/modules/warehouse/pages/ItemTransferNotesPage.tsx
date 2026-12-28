@@ -27,7 +27,6 @@ import {
   Alert,
   InputAdornment,
   Tooltip,
-  Avatar,
   Autocomplete,
   ToggleButton,
   ToggleButtonGroup,
@@ -38,9 +37,7 @@ import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-import SaveIcon from "@mui/icons-material/Save";
 import DeleteIcon from "@mui/icons-material/Delete";
-import SearchIcon from "@mui/icons-material/Search";
 import AddIcon from "@mui/icons-material/Add";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
@@ -69,6 +66,8 @@ import {
   type TDataGridColumn,
   TRemarkField,
   continueOrReveal,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 
@@ -1388,37 +1387,10 @@ export default function ItemTransferNotesPage() {
             Back to Item Transfer Notes
           </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search transfer notes..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
-              />
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TBranchFilter
-                  branches={branches}
-                  value={filterBranch}
-                  onChange={setFilterBranch}
-                  label=""
-                  placeholder="All Branches"
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterBranch) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={handleClearFilters}>
+              <TSearchField label="Search transfer notes" value={searchQuery} onChange={setSearchQuery} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            </TSearchBar>
           )
         }
         onRefresh={() => {

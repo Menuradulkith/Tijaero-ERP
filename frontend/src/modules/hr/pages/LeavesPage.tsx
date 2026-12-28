@@ -6,10 +6,9 @@
  */
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Button, IconButton, InputAdornment, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
+import { Box, Button, IconButton, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
 import EventAvailableIcon from "@mui/icons-material/EventAvailable";
 import EventBusyIcon from "@mui/icons-material/EventBusy";
-import SearchIcon from "@mui/icons-material/Search";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
@@ -36,6 +35,8 @@ import {
   showSuccessToast,
   useMasterDetailState,
   useTConfirmDialog,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { leavesApi, employeesApi } from "@/modules/hr/api";
@@ -594,37 +595,10 @@ export default function LeavesPage() {
               Back to Leaves
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search by employee, type, reason..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              />
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TStatusFilter
-                  options={STATUS_OPTIONS}
-                  value={filterStatus}
-                  onChange={setFilterStatus}
-                  label=""
-                  placeholder="All Statuses"
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterStatus) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
+              <TSearchField label="Search by employee, type, reason" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter label="Status" options={STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+            </TSearchBar>
           )
         }
         headerActions={

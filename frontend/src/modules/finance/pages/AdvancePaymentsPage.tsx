@@ -10,7 +10,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Autocomplete,
   Box,
-  Button,
   IconButton,
   InputAdornment,
   MenuItem,
@@ -26,7 +25,6 @@ import {
   Person as PersonIcon,
   Store as SupplierIcon,
   CheckCircle as CheckCircleIcon,
-  Search as SearchIcon,
 } from "@mui/icons-material";
 import { advancePaymentsApi } from "@/modules/finance/api";
 import { customersApi } from "@/modules/customers/api";
@@ -48,9 +46,7 @@ import {
   ActionToolbar,
   FormSection,
   EmptyState,
-  handleApiError,
   showErrorToast,
-  showSuccessToast,
   SortOption,
   TDetailSkeleton,
   TExportButton,
@@ -64,6 +60,9 @@ import {
   TActivityHistoryPanel,
   TRemarkField,
   TDatePicker,
+  TSearchField,
+  TSearchBar,
+  TSearchableSelect,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { useCurrencyStore } from "@/state/currencyStore";
@@ -1084,46 +1083,20 @@ export default function AdvancePaymentsPage() {
                 </ToggleButton>
               </ToggleButtonGroup>
             </Box>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder={`Search ${advanceType} advances...`}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
-              />
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              <Box sx={{ width: 190, flexShrink: 0 }}>
-                {advanceType === "supplier" ? (
-                  <TSupplierFilter suppliers={suppliers || []} value={filterEntity} onChange={setFilterEntity} label="" placeholder="All Suppliers" size="small" />
-                ) : (
-                  <Autocomplete
-                    size="small"
-                    options={customers}
-                    getOptionLabel={(option: Customer) => option.customer_name || ""}
-                    value={customers.find((c: Customer) => c.id === filterEntity) || null}
-                    onChange={(_, newVal) => setFilterEntity((newVal as Customer)?.id || null)}
-                    isOptionEqualToValue={(option, value) => option.id === value.id}
-                    renderInput={(params) => <TextField {...params} placeholder="All Customers" />}
-                    fullWidth
-                  />
-                )}
-              </Box>
-              {(searchQuery || filterBranch || filterEntity !== null) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
+            <TSearchBar canClear={!!(searchQuery || filterBranch || filterEntity !== null)} onClear={handleClearFilters}>
+              <TSearchField label={`Search ${advanceType} advances`} value={searchQuery} onChange={setSearchQuery} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              {advanceType === "supplier" ? (
+                <TSupplierFilter suppliers={suppliers || []} value={filterEntity} onChange={setFilterEntity} />
+              ) : (
+                <TSearchableSelect
+                  label="Customer"
+                  value={filterEntity}
+                  onChange={(v) => setFilterEntity(v == null ? null : Number(v))}
+                  options={customers.map((c: Customer) => ({ value: c.id, label: c.customer_name || "" }))}
+                />
               )}
-            </Box>
+            </TSearchBar>
           </Box>
         }
         onRefresh={refetchData}

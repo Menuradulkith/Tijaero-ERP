@@ -41,7 +41,8 @@ export type TPrintDocumentType =
   | "item-transfer-note"
   | "voucher"
   | "production-order"
-  | "job-card";
+  | "job-card"
+  | "bom-structure";
 
 export interface TPrintButtonProps {
   /** Document type for generating report URL */

@@ -9,7 +9,6 @@ import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Autocomplete,
-  Avatar,
   Box,
   Button,
   Dialog,
@@ -20,7 +19,6 @@ import {
   IconButton,
   InputAdornment,
   MenuItem,
-  Paper,
   TextField,
   Tooltip,
   Typography,
@@ -30,7 +28,6 @@ import {
   CheckCircle as CheckCircleIcon,
   History as HistoryIcon,
   Undo as UndoIcon,
-  Search as SearchIcon,
   Add as AddIcon,
   ArrowBack as ArrowBackIcon,
   OpenInNew as OpenInNewIcon,
@@ -44,7 +41,6 @@ import {
   ActionToolbar,
   FormSection,
   EmptyState,
-  SelectableListItem,
   handleApiError,
   useMasterDetailState,
   useRecordParam,
@@ -63,6 +59,8 @@ import {
   type TDataGridColumn,
   TRemarkField,
   TDatePicker,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 
@@ -964,45 +962,16 @@ export default function SupplierAdvancePaymentsPage() {
             Back to Supplier Advances
           </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search advances..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(searchQuery || filterBranch || filterSupplier)} onClear={handleClearFilters}>
+              <TSearchField label="Search advances" value={searchQuery} onChange={setSearchQuery} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TSupplierFilter
+                label="Supplier"
+                suppliers={suppliers || []}
+                value={filterSupplier}
+                onChange={setFilterSupplier}
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TBranchFilter
-                  branches={branches}
-                  value={filterBranch}
-                  onChange={setFilterBranch}
-                  label=""
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TSupplierFilter
-                  suppliers={suppliers || []}
-                  value={filterSupplier}
-                  onChange={setFilterSupplier}
-                  label=""
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterBranch || filterSupplier) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
           )
         }
         onRefresh={refetch}

@@ -9,12 +9,10 @@
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import HistoryIcon from "@mui/icons-material/History";
 import {
-  Avatar,
   Box,
   Button,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   MenuItem,
   Paper,
   Switch,
@@ -27,7 +25,6 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import SearchIcon from "@mui/icons-material/Search";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AddIcon from "@mui/icons-material/Add";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
@@ -41,11 +38,7 @@ import {
   DetailPanelHeader,
   EmptyState,
   FormSection,
-  handleApiError,
   MasterDetailLayout,
-  SelectableListItem,
-  showErrorToast,
-  showSuccessToast,
   TSearchableSelect,
   TDetailSkeleton,
   useMasterDetailState,
@@ -56,6 +49,8 @@ import {
   TActivityHistoryPanel,
   TDataGrid,
   type TDataGridColumn,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { formatDateTimeReadable } from "@/utils/formatters";
 
@@ -730,59 +725,33 @@ export default function ChartOfAccountsPage() {
             Back to Chart of Accounts
           </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search accounts..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(searchQuery || filterType || filterActive)} onClear={handleClearFilters}>
+              <TSearchField label="Search accounts" value={searchQuery} onChange={setSearchQuery} />
+              <TSearchableSelect
+                label="Type"
+                value={filterType}
+                onChange={(val) => setFilterType(val as string | null)}
+                options={ACCOUNT_TYPES.map((t) => ({
+                  value: t.value,
+                  label: t.label,
+                  color: t.color,
+                }))}
+                showAllOption
+                allOptionLabel="All Types"
               />
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TSearchableSelect
-                  label=""
-                  value={filterType}
-                  onChange={(val) => setFilterType(val as string | null)}
-                  options={ACCOUNT_TYPES.map((t) => ({
-                    value: t.value,
-                    label: t.label,
-                    color: t.color,
-                  }))}
-                  showAllOption
-                  allOptionLabel="All Types"
-                  placeholder="Search types..."
-                  size="small"
-                />
-              </Box>
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TSearchableSelect
-                  label=""
-                  value={filterActive}
-                  onChange={(val) => setFilterActive(val as string | null)}
-                  options={STATUS_FILTER_OPTIONS.map((s) => ({
-                    value: s.value,
-                    label: s.label,
-                    color: s.color,
-                  }))}
-                  showAllOption
-                  allOptionLabel="All Statuses"
-                  placeholder="Search status..."
-                  size="small"
-                />
-              </Box>
-              {(searchQuery || filterType || filterActive) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+              <TSearchableSelect
+                label="Status"
+                value={filterActive}
+                onChange={(val) => setFilterActive(val as string | null)}
+                options={STATUS_FILTER_OPTIONS.map((s) => ({
+                  value: s.value,
+                  label: s.label,
+                  color: s.color,
+                }))}
+                showAllOption
+                allOptionLabel="All Statuses"
+              />
+            </TSearchBar>
           )
         }
         onRefresh={refetch}

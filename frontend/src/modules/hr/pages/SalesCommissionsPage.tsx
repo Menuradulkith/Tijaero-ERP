@@ -19,7 +19,6 @@ import {
   Box,
   Button,
   IconButton,
-  InputAdornment,
   MenuItem,
   Table,
   TableBody,
@@ -41,7 +40,6 @@ import {
   Done as FinalizeIcon,
   OpenInNew as OpenInNewIcon,
   Payment as PaymentIcon,
-  Search as SearchIcon,
   Assessment as SummaryIcon,
   Groups as TeamIcon,
 } from "@mui/icons-material";
@@ -74,6 +72,9 @@ import {
   type TFilterBranch,
   type TFilterStatusOption,
   TRemarkField,
+  TSearchField,
+  TFilterDraft,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -155,8 +156,6 @@ const statusChipConfig = (status: string) => {
   const s = getStatusProps(status, cfg.statusMap, cfg.label);
   return { label: s.label, color: s.color };
 };
-
-const roundedFilterSx = { flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } };
 
 /** Read-only label/value pair used inside FormSection grids. */
 function ReadField({ label, children }: { label: string; children: ReactNode }) {
@@ -933,80 +932,53 @@ export default function SalesCommissionsPage() {
       Back to Sales Commissions
     </Button>
   ) : (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-      <TextField
-        size="small"
-        placeholder={activeTab === "summaries" ? "Search branch / period" : "Search officer / branch"}
-        value={searchQuery}
-        onChange={(e) => setSearchQuery(e.target.value)}
-        InputProps={{
-          startAdornment: (
-            <InputAdornment position="start">
-              <SearchIcon fontSize="small" color="action" />
-            </InputAdornment>
-          ),
-        }}
-        sx={{ width: 190, ...roundedFilterSx }}
+    <TSearchBar canClear={hasActiveFilters} onClear={handleClearFilters}>
+      <TSearchField label={activeTab === "summaries" ? "Search branch / period" : "Search officer / branch"} value={searchQuery} onChange={setSearchQuery} />
+      <TStatusFilter
+        label="Status"
+        options={activeTab === "summaries" ? SUMMARY_STATUS_FILTER_OPTIONS : COMMISSION_STATUS_FILTER_OPTIONS}
+        value={selectedStatus}
+        onChange={setSelectedStatus}
       />
-      <Box sx={{ width: 170, ...roundedFilterSx }}>
-        <TStatusFilter
-          options={activeTab === "summaries" ? SUMMARY_STATUS_FILTER_OPTIONS : COMMISSION_STATUS_FILTER_OPTIONS}
-          value={selectedStatus}
-          onChange={setSelectedStatus}
-          label=""
-          placeholder="All Statuses"
-          size="small"
-        />
-      </Box>
-      <Box sx={{ width: 160, ...roundedFilterSx }}>
-        <TBranchFilter
-          branches={branchOptions}
-          value={selectedBranch}
-          onChange={setSelectedBranch}
-          label=""
-          placeholder="All Branches"
-          size="small"
-        />
-      </Box>
-      <Box sx={{ width: 100, ...roundedFilterSx }}>
-        <TextField
-          select
-          fullWidth
-          size="small"
-          value={selectedYear}
-          onChange={(e) => setSelectedYear(Number(e.target.value))}
-          inputProps={{ "aria-label": "Year" }}
-        >
-          {YEARS.map((y) => (
-            <MenuItem key={y} value={y}>
-              {y}
-            </MenuItem>
-          ))}
-        </TextField>
-      </Box>
-      <Box sx={{ width: 140, ...roundedFilterSx }}>
-        <TextField
-          select
-          fullWidth
-          size="small"
-          value={selectedMonth}
-          onChange={(e) => setSelectedMonth(Number(e.target.value))}
-          inputProps={{ "aria-label": "Month" }}
-        >
-          <MenuItem value={0}>All Months</MenuItem>
-          {MONTHS.map((m) => (
-            <MenuItem key={m.value} value={m.value}>
-              {m.label}
-            </MenuItem>
-          ))}
-        </TextField>
-      </Box>
-      {hasActiveFilters && (
-        <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-          Clear
-        </Button>
-      )}
-    </Box>
+      <TBranchFilter label="Branch" branches={branchOptions} value={selectedBranch} onChange={setSelectedBranch} />
+      <TFilterDraft value={selectedYear} onChange={(v) => setSelectedYear(Number(v))}>
+        {(draft, setDraft) => (
+          <TextField
+            select
+            size="small"
+            inputProps={{ "aria-label": "Year" }}
+            label="Year"
+            value={draft}
+            onChange={(e) => setDraft(Number(e.target.value))}
+          >
+            {YEARS.map((y) => (
+              <MenuItem key={y} value={y}>
+                {y}
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
+      </TFilterDraft>
+      <TFilterDraft value={selectedMonth} onChange={(v) => setSelectedMonth(Number(v))}>
+        {(draft, setDraft) => (
+          <TextField
+            select
+            size="small"
+            inputProps={{ "aria-label": "Month" }}
+            label="Month"
+            value={draft}
+            onChange={(e) => setDraft(Number(e.target.value))}
+          >
+            <MenuItem value={0}>All Months</MenuItem>
+            {MONTHS.map((m) => (
+                        <MenuItem key={m.value} value={m.value}>
+                          {m.label}
+                        </MenuItem>
+                      ))}
+          </TextField>
+        )}
+      </TFilterDraft>
+    </TSearchBar>
   );
 
   const headerActions = isDetailMode ? undefined : activeTab === "summaries" ? (

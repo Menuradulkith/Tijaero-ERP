@@ -281,8 +281,12 @@ class TestCatalogDuplicates:
 
 
 class TestPreferredSupplier:
-    def test_only_one_preferred_supplier_per_product(self, superclient):
+    def test_only_one_preferred_supplier_per_product(self, db, superclient):
+        from app.modules.products.models import Product
+
         p = _product(superclient)
+        db.get(Product, p["id"]).active = True  # new products start inactive; only active ones can be linked
+        db.flush()
         s1, s2 = _supplier(superclient), _supplier(superclient)
         m1 = superclient.post(f"{PUR}/suppliers/{s1['id']}/products", json={"product_id": p["id"], "cost_price": 90, "is_preferred": True})
         assert m1.status_code == 201, m1.text

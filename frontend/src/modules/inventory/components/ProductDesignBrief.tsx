@@ -26,7 +26,7 @@ import {
 import { designBriefApi } from "../api";
 import type { DesignBrief, DesignBriefItemOption, DesignBriefStatus } from "../types";
 import {
-  AuditCaption,
+  DocActivityHistory,
   CategoryItemFields,
   DocStatusAlerts,
   EmptyLines,
@@ -35,6 +35,7 @@ import {
   RejectReasonDialog,
 } from "./DesignDocParts";
 import { buildCategories, itemOptionsFor, type ItemLine, MAX_TEXT, UNCATEGORISED } from "./designDocUtils";
+import { useDocSaveGuard } from "./useDocSaveGuard";
 
 interface DraftLine extends ItemLine {
   brief: string;
@@ -65,10 +66,17 @@ const STATUS_CHIP: Record<DesignBriefStatus, { label: string; color: "warning" |
  * Design Brief state + UI for one product. The Products page wires the returned callbacks into its
  * own ActionToolbar (same Edit / Save / Cancel as General and Pricing) and renders `panel` in the tab.
  */
-export function useProductDesignBrief(productId: number | null, canEdit: boolean) {
+export function useProductDesignBrief(
+  productId: number | null,
+  canEdit: boolean,
+  /** After a confirm: the last tab confirmed makes the product active, so its record may have changed. */
+  onConfirmed?: (productId: number) => void,
+) {
   const queryClient = useQueryClient();
   const confirmDialog = useConfirmDialog();
-  const qKey = ["product-design-brief", productId];
+  const keyOf = (id: number | null) => ["product-design-brief", id];
+  const qKey = keyOf(productId);
+  const guard = useDocSaveGuard<DesignBrief>(productId, "Design brief", confirmDialog.confirm);
 
   const [editing, setEditing] = useState(false);
   const [lines, setLines] = useState<DraftLine[]>([]);
@@ -97,12 +105,15 @@ export function useProductDesignBrief(productId: number | null, canEdit: boolean
   const {
     data: brief,
     isLoading,
+    isFetching,
     isError,
     refetch,
   } = useQuery({
     queryKey: qKey,
     queryFn: () => designBriefApi.get(productId as number),
     enabled: productId != null,
+    // Always checked when a product is opened: other users save and confirm these too.
+    staleTime: 0,
   });
 
   const { data: options = [], isLoading: optionsLoading } = useQuery({
@@ -117,51 +128,54 @@ export function useProductDesignBrief(productId: number | null, canEdit: boolean
   const isLocked = status === "confirmed";
   const rows = editing ? lines : toDraft(brief);
 
-  const afterWrite = (data: DesignBrief, message: string) => {
-    queryClient.setQueryData(qKey, data);
+  // `id` is the product the write was made for: the user may have opened another one since.
+  const afterWrite = (id: number, data: DesignBrief, message: string) => {
+    queryClient.setQueryData(keyOf(id), data);
     showSuccessToast(message);
   };
-  const onWriteError = (e: unknown, fallback: string) => {
+  const onWriteError = (id: number, e: unknown, fallback: string, saving = false) => {
     showErrorToast(handleApiError(e, fallback));
-    // Someone else changed it (or it got locked): show the current brief.
-    if (axios.isAxiosError(e) && e.response?.status === 409) {
-      setEditing(false);
-      refetch();
-    }
+    // Someone else changed it (or it got locked).
+    if (!axios.isAxiosError(e) || e.response?.status !== 409) return;
+    if (saving) void guard.onConflict(id, keyOf(id), designBriefApi.get, () => setEditing(false));
+    else queryClient.invalidateQueries({ queryKey: keyOf(id) });
   };
 
   const saveMut = useMutation({
-    mutationFn: () =>
-      designBriefApi.save(productId as number, {
-        expected_version: brief?.version ?? null,
+    mutationFn: (id: number) =>
+      designBriefApi.save(id, {
+        expected_version: guard.baseVersion.current,
         notes: notes.trim() || null,
         lines: lines.map((l) => ({
           material_id: l.material_id as number,
           brief: l.brief.trim() || null,
         })),
       }),
-    onSuccess: (data) => {
-      afterWrite(data, "Design brief saved");
-      setEditing(false);
+    onSuccess: (data, id) => {
+      afterWrite(id, data, "Design brief saved");
+      if (guard.isCurrent(id)) setEditing(false);
     },
-    onError: (e) => onWriteError(e, "Failed to save the design brief."),
+    onError: (e, id) => onWriteError(id, e, "Failed to save the design brief.", true),
     onSettled: release,
   });
 
   const confirmMut = useMutation({
-    mutationFn: () => designBriefApi.confirm(productId as number, brief?.version ?? null),
-    onSuccess: (data) => afterWrite(data, "Design brief confirmed and locked"),
-    onError: (e) => onWriteError(e, "Failed to confirm the design brief."),
+    mutationFn: (id: number) => designBriefApi.confirm(id, brief?.version ?? null),
+    onSuccess: (data, id) => {
+      afterWrite(id, data, "Design brief confirmed and locked");
+      onConfirmed?.(id);
+    },
+    onError: (e, id) => onWriteError(id, e, "Failed to confirm the design brief."),
     onSettled: release,
   });
 
   const rejectMut = useMutation({
-    mutationFn: () => designBriefApi.reject(productId as number, brief?.version ?? null, rejectReason.trim()),
-    onSuccess: (data) => {
-      afterWrite(data, "Design brief rejected");
+    mutationFn: (id: number) => designBriefApi.reject(id, brief?.version ?? null, rejectReason.trim()),
+    onSuccess: (data, id) => {
+      afterWrite(id, data, "Design brief rejected");
       setRejectOpen(false);
     },
-    onError: (e) => onWriteError(e, "Failed to reject the design brief."),
+    onError: (e, id) => onWriteError(id, e, "Failed to reject the design brief."),
     onSettled: release,
   });
 
@@ -181,15 +195,19 @@ export function useProductDesignBrief(productId: number | null, canEdit: boolean
     const draft = toDraft(brief);
     setLines(draft.length ? draft : [blankLine(null, "")]);
     setNotes(brief?.notes ?? "");
+    guard.baseVersion.current = brief?.version ?? null;
     setShowErrors(false);
     setEditing(true);
   };
 
-  const cancelEdit = async () => {
+  const isDirty = () => {
+    if (!editing) return false;
     const meaningful = lines.filter((l) => l.material_id != null || l.brief.trim());
-    const dirty = comparable(meaningful) !== comparable(toDraft(brief)) || notes !== (brief?.notes ?? "");
+    return comparable(meaningful) !== comparable(toDraft(brief)) || notes !== (brief?.notes ?? "");
+  };
+  const cancelEdit = async () => {
     if (
-      dirty &&
+      isDirty() &&
       !(await confirmDialog.confirm({
         title: "Discard Changes",
         message: "Discard your changes to the design brief?",
@@ -207,7 +225,7 @@ export function useProductDesignBrief(productId: number | null, canEdit: boolean
       showErrorToast("Fill in the highlighted fields first.");
       return;
     }
-    runOnce(() => saveMut.mutate());
+    runOnce(() => saveMut.mutate(productId as number));
   };
 
   // A new line starts in the last line's category, so several tags can be added one after another.
@@ -229,7 +247,7 @@ export function useProductDesignBrief(productId: number | null, canEdit: boolean
       confirmColor: "success",
       type: "warning",
     });
-    if (ok) runOnce(() => confirmMut.mutate());
+    if (ok) runOnce(() => confirmMut.mutate(productId as number));
   };
 
   const canChange = canEdit && !isLocked;
@@ -378,12 +396,7 @@ export function useProductDesignBrief(productId: number | null, canEdit: boolean
         </Paper>
       )}
 
-      {brief && !editing && (
-        <AuditCaption
-          doc={brief}
-          history={productId ? { entityType: "product_design_brief", entityId: productId } : undefined}
-        />
-      )}
+      {brief && !editing && <DocActivityHistory doc={brief} entityType="product_design_brief" productId={productId} />}
 
       <RejectReasonDialog
         open={rejectOpen}
@@ -391,7 +404,7 @@ export function useProductDesignBrief(productId: number | null, canEdit: boolean
         reason={rejectReason}
         onReasonChange={setRejectReason}
         onClose={() => setRejectOpen(false)}
-        onSubmit={() => runOnce(() => rejectMut.mutate())}
+        onSubmit={() => runOnce(() => rejectMut.mutate(productId as number))}
         pending={rejectMut.isPending}
         placeholder="e.g., Tag colour must be black, logo too small..."
       />
@@ -405,9 +418,13 @@ export function useProductDesignBrief(productId: number | null, canEdit: boolean
     decisionActions,
     /** Status chip for the detail header (null until the brief is first saved). */
     statusChip: status ? STATUS_CHIP[status] : null,
+    /** Confirmed = this tab is complete (a product needs all of them to be made active). */
+    isConfirmed: isLocked,
     editing,
+    /** Typed changes that are not saved yet. */
+    isDirty: isDirty(),
     /** Edit is offered until the brief is confirmed (creates it the first time). */
-    canEdit: canChange && !isLoading && !isError,
+    canEdit: canChange && !isLoading && !isError && !(isFetching && !brief),
     isSaving: busy,
     startEdit,
     save,

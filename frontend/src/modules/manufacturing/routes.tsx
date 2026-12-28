@@ -4,7 +4,6 @@ import ProductionOrdersPage from "./pages/ProductionOrdersPage";
 import JobCardsPage from "./pages/JobCardsPage";
 import MaterialRequirementsPage from "./pages/MaterialRequirementsPage";
 import ReorderRulesPage from "./pages/ReorderRulesPage";
-import BOMsPage from "./pages/BOMsPage";
 import WorkCentersPage from "./pages/WorkCentersPage";
 import BatchTracePage from "./pages/BatchTracePage";
 import ProtectedRoute from "@/auth/components/ProtectedRoute";
@@ -18,7 +17,6 @@ export default function ManufacturingRoutes() {
       <Route path="job-cards" element={<ProtectedRoute resource="shop_floor" action="view"><JobCardsPage /></ProtectedRoute>} />
       <Route path="mrp" element={<ProtectedRoute resource="mrp" action="view"><MaterialRequirementsPage /></ProtectedRoute>} />
       <Route path="reorder-rules" element={<ProtectedRoute resource="mrp" action="view"><ReorderRulesPage /></ProtectedRoute>} />
-      <Route path="boms" element={<ProtectedRoute resource="boms" action="view"><BOMsPage /></ProtectedRoute>} />
       <Route path="work-centers" element={<ProtectedRoute resource="work_centers" action="view"><WorkCentersPage /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="." replace />} />
     </Routes>

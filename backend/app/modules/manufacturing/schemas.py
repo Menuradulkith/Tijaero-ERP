@@ -85,6 +85,9 @@ class _MadeIn(BaseModel):
 
 
 # ═══════════════════════════ work centers ═══════════════════════════
+_DefaultMinutes = Annotated[Decimal, Field(ge=0, le=Decimal("99999999"), decimal_places=2)]
+
+
 class WorkCenterIn(BaseModel):
     code: ReqStr(30)
     name: ReqStr(150)
@@ -99,6 +102,11 @@ class WorkCenterIn(BaseModel):
     # Outside work: another company does this step (charged per unit, not by time)
     is_outside: bool = False
     supplier_id: OptId = None
+    # Starting values for the operations of a BOM on this center (run time is per product, so not here)
+    default_setup_minutes: Optional[_DefaultMinutes] = None
+    default_move_minutes: Optional[_DefaultMinutes] = None
+    default_workers: Optional[int] = Field(None, ge=1, le=1000)
+    default_outside_unit_cost: Optional[Money] = None
 
 
 class WorkCenterUpdate(BaseModel):
@@ -114,6 +122,10 @@ class WorkCenterUpdate(BaseModel):
     active: Optional[bool] = None
     is_outside: Optional[bool] = None
     supplier_id: OptId = None
+    default_setup_minutes: Optional[_DefaultMinutes] = None
+    default_move_minutes: Optional[_DefaultMinutes] = None
+    default_workers: Optional[int] = Field(None, ge=1, le=1000)
+    default_outside_unit_cost: Optional[Money] = None
 
 
 class WorkCenterOut(_Out):
@@ -131,6 +143,10 @@ class WorkCenterOut(_Out):
     is_outside: bool = False
     supplier_id: Optional[int] = None
     supplier_name: Optional[str] = None
+    default_setup_minutes: Optional[Decimal] = None
+    default_move_minutes: Optional[Decimal] = None
+    default_workers: Optional[int] = None
+    default_outside_unit_cost: Optional[Decimal] = None
     # Open load: planned minutes not yet booked on released / in-progress orders
     open_load_minutes: Decimal = Decimal("0")
     open_operations: int = 0
@@ -249,6 +265,8 @@ class BOMOut(_Out):
     unit_of_measure: Optional[str] = None
     product_cost_price: Decimal = Decimal("0")
     version: str
+    # The approved product BOM Structure it was made from
+    structure_id: Optional[int] = None
     output_quantity: Decimal
     status: str
     is_default: bool

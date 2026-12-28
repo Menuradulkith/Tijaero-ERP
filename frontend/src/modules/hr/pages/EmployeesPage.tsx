@@ -6,19 +6,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import {
-  Alert, Avatar, Box, Button, Chip, FormControlLabel, IconButton, InputAdornment,
+  Alert, Avatar, Box, Button, Chip, FormControlLabel, IconButton,
   LinearProgress, MenuItem, Paper, Switch, TextField, Tooltip, Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import BadgeIcon from "@mui/icons-material/Badge";
-import SearchIcon from "@mui/icons-material/Search";
 import DownloadIcon from "@mui/icons-material/Download";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import type { GridPaginationModel } from "@mui/x-data-grid";
 
 import {
   MasterDetailLayout, TDataGrid, type TDataGridColumn, handleApiError, showErrorToast, showSuccessToast, TConfirmDialog, useTConfirmDialog,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import {
   ActionToolbar, DetailPanelHeader, FormSection, getStatusProps, TBranchFilter, TDetailSkeleton, TSidePanel, TStatusChip, TStatusFilter, TTabs,
@@ -649,29 +650,22 @@ export default function EmployeesPage() {
         titleSlot={inRecord ? (
           <Button size="small" startIcon={<ArrowBackIcon fontSize="small" />} onClick={backToList} sx={{ textTransform: "none" }}>Back to Employees</Button>
         ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField size="small" placeholder="Search name, ID, email..." value={search} onChange={(e) => setSearch(e.target.value)}
-              sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" color="action" /></InputAdornment> }} />
-            <Box sx={{ width: 200, flexShrink: 0 }}>
-              <TStatusFilter
-                options={[{ value: null, label: "All Departments" }, ...departments.map((d) => ({ value: String(d.id), label: d.name }))]}
-                value={department === "" ? null : String(department)} onChange={(v) => setDepartment(v ? Number(v) : "")}
-                label="" placeholder="All Departments" size="small" />
-            </Box>
-            <Box sx={{ width: 160, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}>
-              <TBranchFilter branches={branchList} value={branch || null} onChange={(v) => setBranch(v ?? "")} label="" placeholder="All Branches" size="small" />
-            </Box>
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TStatusFilter
-                options={[{ value: null, label: "All Statuses" }, { value: "live", label: "In service" }, ...Object.entries(STATUS_META).map(([k, m]) => ({ value: k, label: m.label }))]}
-                value={status === "" ? null : status} onChange={(v) => setStatus(v ?? "")}
-                label="" placeholder="All Statuses" size="small" />
-            </Box>
-            {(search || department || branch || status !== "live") && (
-              <Button size="small" sx={{ textTransform: "none" }} onClick={() => { setSearch(""); setDepartment(""); setBranch(""); setStatus("live"); }}>Clear</Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(search || department || branch || status !== "live")} onClear={() => { setSearch(""); setDepartment(""); setBranch(""); setStatus("live"); }}>
+            <TSearchField label="Search name, ID, email" value={search} onChange={setSearch} />
+            <TStatusFilter
+              label="Department"
+              options={[{ value: null, label: "All Departments" }, ...departments.map((d) => ({ value: String(d.id), label: d.name }))]}
+              value={department === "" ? null : String(department)}
+              onChange={(v) => setDepartment(v ? Number(v) : "")}
+            />
+            <TBranchFilter label="Branch" branches={branchList} value={branch || null} onChange={(v) => setBranch(v ?? "")} />
+            <TStatusFilter
+              label="Status"
+              options={[{ value: null, label: "All Statuses" }, { value: "live", label: "In service" }, ...Object.entries(STATUS_META).map(([k, m]) => ({ value: k, label: m.label }))]}
+              value={status === "" ? null : status}
+              onChange={(v) => setStatus(v ?? "")}
+            />
+          </TSearchBar>
         )}
         headerActions={!inRecord && canCreate ? (
           <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={startCreate} sx={{ mr: 1 }}>Add Employee</Button>

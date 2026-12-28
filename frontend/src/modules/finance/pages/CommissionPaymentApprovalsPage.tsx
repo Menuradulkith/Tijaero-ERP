@@ -14,12 +14,10 @@ import FactCheckIcon from "@mui/icons-material/FactCheck";
 import HistoryIcon from "@mui/icons-material/History";
 import PersonIcon from "@mui/icons-material/Person";
 import VerifiedIcon from "@mui/icons-material/Verified";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Box,
   Button,
   IconButton,
-  InputAdornment,
   Paper,
   Table,
   TableBody,
@@ -40,7 +38,6 @@ import {
   fmtLKR,
   FormSection,
   getStatusProps,
-  handleApiError,
   MasterDetailLayout,
   SearchableList,
   SelectableListItem,
@@ -50,11 +47,11 @@ import {
   TSearchableSelect,
   TStatusChip,
   modernTableStyles,
-  showErrorToast,
-  showSuccessToast,
   useCrudMutation,
   useTConfirmDialog,
   TActivityHistoryPanel,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { usePermission } from "@/auth/permissions";
@@ -695,58 +692,32 @@ export default function CommissionPaymentApprovalsPage() {
         title="Commission Payment Approvals"
         icon={<FactCheckIcon color="primary" />}
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search by payment no, agent..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterAgentId)} onClear={handleClearFilters}>
+            <TSearchField label="Search by payment no, agent" value={searchQuery} onChange={setSearchQuery} />
+            <TSearchableSelect
+              label="Status"
+              value={filterStatus}
+              onChange={(val) => setFilterStatus(val as string | null)}
+              options={STATUS_FILTER_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+                color: opt.color,
+              }))}
+              showAllOption
+              allOptionLabel="All Statuses"
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={filterStatus}
-                onChange={(val) => setFilterStatus(val as string | null)}
-                options={STATUS_FILTER_OPTIONS.map((opt) => ({
-                  value: opt.value,
-                  label: opt.label,
-                  color: opt.color,
-                }))}
-                showAllOption
-                allOptionLabel="All Statuses"
-                placeholder="All Statuses"
-                size="small"
-              />
-            </Box>
-            <Box sx={{ width: 180, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={filterAgentId}
-                onChange={(val) => setFilterAgentId(val ? Number(val) : null)}
-                options={agents.map((agent) => ({
-                  value: agent.id,
-                  label: agent.customer_name,
-                }))}
-                showAllOption
-                allOptionLabel="All Agents"
-                placeholder="All Agents"
-                size="small"
-              />
-            </Box>
-            {(searchQuery || filterStatus || filterAgentId) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+            <TSearchableSelect
+              label="Agent"
+              value={filterAgentId}
+              onChange={(val) => setFilterAgentId(val ? Number(val) : null)}
+              options={agents.map((agent) => ({
+                value: agent.id,
+                label: agent.customer_name,
+              }))}
+              showAllOption
+              allOptionLabel="All Agents"
+            />
+          </TSearchBar>
         }
         onRefresh={refetch}
         isLoading={isLoading}

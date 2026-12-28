@@ -17,7 +17,6 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CategoryIcon from "@mui/icons-material/Category";
 import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
 import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
-import SearchIcon from "@mui/icons-material/Search";
 import SellIcon from "@mui/icons-material/Sell";
 import TrendingDownIcon from "@mui/icons-material/TrendingDown";
 import UndoIcon from "@mui/icons-material/Undo";
@@ -31,7 +30,6 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  InputAdornment,
   MenuItem,
   Stack,
   Switch,
@@ -61,6 +59,8 @@ import {
   useRecordParam,
   useTabParam,
   TDatePicker,
+  TSearchBar,
+  TSearchField,
 } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { chartOfAccountsApi } from "@/modules/finance/api";
@@ -164,38 +164,6 @@ function BackButton({ label, onClick }: { label: string; onClick: () => void }) 
   );
 }
 
-function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
-  return (
-    <TextField
-      size="small"
-      placeholder={placeholder}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      InputProps={{
-        startAdornment: (
-          <InputAdornment position="start">
-            <SearchIcon fontSize="small" color="action" />
-          </InputAdornment>
-        ),
-      }}
-      sx={{ width: 190, flexShrink: 0 }}
-    />
-  );
-}
-
-function FilterRow({ children, showClear, onClear }: { children: ReactNode; showClear: boolean; onClear: () => void }) {
-  return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-      {children}
-      {showClear && (
-        <Button size="small" onClick={onClear} sx={{ textTransform: "none" }}>
-          Clear
-        </Button>
-      )}
-    </Box>
-  );
-}
-
 function StatusSelect({
   value,
   onChange,
@@ -206,18 +174,14 @@ function StatusSelect({
   options: { value: string; label: string }[];
 }) {
   return (
-    <Box sx={{ width: 150, flexShrink: 0 }}>
-      <TSearchableSelect
-        label=""
-        value={value}
-        onChange={(v) => onChange(v as string | null)}
-        options={options}
-        showAllOption
-        allOptionLabel="All Statuses"
-        placeholder="Search status..."
-        size="small"
-      />
-    </Box>
+    <TSearchableSelect
+      label="Status"
+      value={value}
+      onChange={(v) => onChange(v as string | null)}
+      options={options}
+      showAllOption
+      allOptionLabel="All Statuses"
+    />
   );
 }
 
@@ -875,20 +839,18 @@ function RegisterTab({ nav }: { nav: TabNav }) {
           detailMode ? (
             <BackButton label="Back to Register" onClick={back} />
           ) : (
-            <FilterRow
-              showClear={!!search || !!branch || status !== "in_use"}
+            <TSearchBar
+              canClear={!!search || !!branch || status !== "in_use"}
               onClear={() => {
                 setSearch("");
                 setBranch(null);
                 setStatus("in_use");
               }}
             >
-              <SearchBox value={search} onChange={setSearch} placeholder="Search assets..." />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TBranchFilter branches={filteredBranches} value={branch} onChange={setBranch} label="" size="small" />
-              </Box>
+              <TSearchField label="Search assets" value={search} onChange={setSearch} />
+              <TBranchFilter branches={filteredBranches} value={branch} onChange={setBranch} />
               <StatusSelect value={status} onChange={setStatus} options={REGISTER_STATUS_OPTIONS} />
-            </FilterRow>
+            </TSearchBar>
           )
         }
         headerActions={!detailMode && canCreate ? <AddButton label="Add Asset" onClick={() => setCreating(true)} /> : undefined}
@@ -1246,16 +1208,16 @@ function DepreciationTab({ nav }: { nav: TabNav }) {
         detailMode ? (
           <BackButton label="Back to Depreciation" onClick={back} />
         ) : (
-          <FilterRow
-            showClear={!!search || !!status}
+          <TSearchBar
+            canClear={!!search || !!status}
             onClear={() => {
               setSearch("");
               setStatus(null);
             }}
           >
-            <SearchBox value={search} onChange={setSearch} placeholder="Search runs..." />
+            <TSearchField label="Search runs" value={search} onChange={setSearch} />
             <StatusSelect value={status} onChange={setStatus} options={RUN_STATUS_OPTIONS} />
-          </FilterRow>
+          </TSearchBar>
         )
       }
       headerActions={
@@ -1592,16 +1554,16 @@ function AssetClassesTab({ nav }: { nav: TabNav }) {
         detailMode ? (
           <BackButton label="Back to Asset Classes" onClick={back} />
         ) : (
-          <FilterRow
-            showClear={!!search || !!status}
+          <TSearchBar
+            canClear={!!search || !!status}
             onClear={() => {
               setSearch("");
               setStatus(null);
             }}
           >
-            <SearchBox value={search} onChange={setSearch} placeholder="Search classes..." />
+            <TSearchField label="Search classes" value={search} onChange={setSearch} />
             <StatusSelect value={status} onChange={setStatus} options={CLASS_STATUS_OPTIONS} />
-          </FilterRow>
+          </TSearchBar>
         )
       }
       headerActions={!detailMode && canEdit ? <AddButton label="Add Asset Class" onClick={() => setCreating(true)} /> : undefined}

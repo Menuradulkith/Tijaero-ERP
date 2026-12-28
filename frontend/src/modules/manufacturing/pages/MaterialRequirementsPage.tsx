@@ -15,7 +15,6 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PlaylistAddCheckIcon from "@mui/icons-material/PlaylistAddCheck";
 import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
 import RuleIcon from "@mui/icons-material/Rule";
-import SearchIcon from "@mui/icons-material/Search";
 import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
 import {
   Box,
@@ -23,9 +22,7 @@ import {
   Checkbox,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   Stack,
-  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -46,6 +43,9 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TSidePanel,
+  TSearchField,
+  TSearchBar,
+  TFilterDraft,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { useReferenceData } from "@/hooks";
@@ -417,35 +417,18 @@ export default function MaterialRequirementsPage() {
         title="Material Requirements"
         icon={<PlaylistAddCheckIcon />}
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search items..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-            />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            <FormControlLabel
-              control={<Checkbox size="small" checked={shortagesOnly} onChange={(e) => setShortagesOnly(e.target.checked)} />}
-              label={<Typography variant="body2">Suggestions only</Typography>}
-            />
-            {filtersSet && (
-              <Button size="small" sx={{ textTransform: "none" }}
-                onClick={() => { setSearchQuery(""); setFilterBranch(null); setShortagesOnly(true); }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(filtersSet)} onClear={() => { setSearchQuery(""); setFilterBranch(null); setShortagesOnly(true); }}>
+            <TSearchField label="Search items" value={searchQuery} onChange={setSearchQuery} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            <TFilterDraft value={shortagesOnly} onChange={setShortagesOnly}>
+              {(draft, setDraft) => (
+                <FormControlLabel
+                  control={<Checkbox size="small" checked={draft} onChange={(e) => setDraft(e.target.checked)} />}
+                  label="Suggestions only"
+                />
+              )}
+            </TFilterDraft>
+          </TSearchBar>
         }
         onRefresh={() => queryClient.invalidateQueries({ queryKey: ["mrp"] })}
         isLoading={isLoading}

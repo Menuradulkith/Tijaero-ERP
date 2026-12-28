@@ -26,7 +26,6 @@ import {
   DialogContent,
   DialogActions,
   IconButton,
-  InputAdornment,
   Tooltip,
 } from "@mui/material";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
@@ -36,7 +35,6 @@ import HistoryIcon from "@mui/icons-material/History";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import SearchIcon from "@mui/icons-material/Search";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 
 // Import tijaero components
@@ -60,6 +58,9 @@ import {
   TActivityHistoryPanel,
   TDataGrid,
   type TDataGridColumn,
+  TSearchField,
+  TDatePicker,
+  TSearchBar,
 } from "@/components/tijaero";
 // ConfirmDialog now uses TConfirmDialog from tijaero
 
@@ -790,60 +791,14 @@ export default function POApprovalsPage() {
               Back to PO Approvals
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search orders..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              />
-              <Box sx={{ width: 170, flexShrink: 0 }}>
-                <TStatusFilter options={PO_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All Statuses" size="small" />
-              </Box>
-              <Box sx={{ width: 160, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
-                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>From</Typography>
-                <TextField
-                  size="small"
-                  type="date"
-                  value={filterDateFrom}
-                  onChange={(e) => setFilterDateFrom(e.target.value)}
-                  sx={{ width: 150, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-                />
-              </Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
-                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>To</Typography>
-                <TextField
-                  size="small"
-                  type="date"
-                  value={filterDateTo}
-                  onChange={(e) => setFilterDateTo(e.target.value)}
-                  sx={{ width: 150, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-                />
-              </Box>
-              <TextField
-                size="small"
-                placeholder="Requested by..."
-                value={filterRequestedBy}
-                onChange={(e) => setFilterRequestedBy(e.target.value)}
-                sx={{ width: 160, flexShrink: 0, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-              />
-              {(searchQuery || filterStatus || filterBranch || filterDateFrom || filterDateTo || filterRequestedBy) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterDateFrom || filterDateTo || filterRequestedBy)} onClear={handleClearFilters}>
+              <TSearchField label="Search orders" value={searchQuery} onChange={setSearchQuery} />
+              <TStatusFilter label="Status" options={PO_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TDatePicker label="Date From" value={filterDateFrom} onChange={(v) => setFilterDateFrom(v ?? "")} />
+              <TDatePicker label="Date To" value={filterDateTo} onChange={(v) => setFilterDateTo(v ?? "")} />
+              <TSearchField label="Requested By" value={filterRequestedBy} onChange={setFilterRequestedBy} />
+            </TSearchBar>
           )
         }
         onRefresh={() => refetch()}

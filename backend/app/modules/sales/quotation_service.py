@@ -184,6 +184,9 @@ class SalesQuoteService:
                     detail=f"Customer agent '{agent.customer_name}' is inactive. Please reactivate the agent before creating a quotation."
                 )
 
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(db, (i.product_id for i in quote_data.items), "adding it to a quotation")
+
         # Generate quote number
         quote_no = self.repository.get_next_quote_number(
             db, 
@@ -326,6 +329,10 @@ class SalesQuoteService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Customer agent '{agent.customer_name}' is inactive. Please reactivate the agent before updating the quotation."
                 )
+
+        if quote_data.items is not None:
+            from app.modules.products.active import ensure_products_active
+            ensure_products_active(db, (i.product_id for i in quote_data.items), "adding it to a quotation")
 
         # SAL-15: the merged header must respect the same discount cap as a new quotation
         _new_type = update_dict.get('discount_type')
@@ -542,6 +549,11 @@ class SalesQuoteService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot submit quote in '{quote.status}' status for approval"
             )
+
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(
+            db, (i.product_id for i in quote.items if i.item_status != "cancelled"), "submitting the quotation"
+        )
 
         quote.status = QuoteStatus.PENDING_APPROVAL.value
 
@@ -1075,6 +1087,10 @@ class SalesQuoteService:
         # bug). Lock the matching sales_stock rows here so two concurrent SO
         # conversions, or an SO conversion racing a normal POS sale, can't
         # both claim the same physical unit.
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(
+            db, (item_map[r.item_id].product_id for r in request.items if r.item_id in item_map), "creating a sales order"
+        )
         invoice_items_to_create = []  # (qi, [SalesStock, ...])
         for req_item in request.items:
             qi = item_map.get(req_item.item_id)

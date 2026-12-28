@@ -21,13 +21,14 @@ import {
   TSearchableSelect,
   useRecordParam,
   TDatePicker,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CancelIcon from "@mui/icons-material/Cancel";
 import ReceiptIcon from "@mui/icons-material/Receipt";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Alert,
   Box,
@@ -36,7 +37,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  InputAdornment,
   MenuItem,
   TextField,
   Typography,
@@ -362,46 +362,20 @@ export default function PaymentVouchersPage() {
               Back to Payment Vouchers
             </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search vouchers..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
+            <TSearchBar canClear={!!(searchTerm || statusFilter)} onClear={() => {
+              setSearchTerm("");
+              setStatusFilter(null);
+            }}>
+              <TSearchField label="Search vouchers" value={searchTerm} onChange={setSearchTerm} />
+              <TSearchableSelect
+                label="Status"
+                value={statusFilter}
+                onChange={(v) => setStatusFilter(v as string | null)}
+                options={STATUS_OPTIONS}
+                showAllOption
+                allOptionLabel="All Statuses"
               />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TSearchableSelect
-                  label=""
-                  value={statusFilter}
-                  onChange={(v) => setStatusFilter(v as string | null)}
-                  options={STATUS_OPTIONS}
-                  showAllOption
-                  allOptionLabel="All Statuses"
-                  placeholder="Search status..."
-                  size="small"
-                />
-              </Box>
-              {(searchTerm || statusFilter) && (
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setSearchTerm("");
-                    setStatusFilter(null);
-                  }}
-                  sx={{ textTransform: "none" }}
-                >
-                  Clear
-                </Button>
-              )}
-            </Box>
+            </TSearchBar>
           )
         }
         headerActions={

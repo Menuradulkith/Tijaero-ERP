@@ -19,7 +19,6 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   Alert,
-  Autocomplete,
   Avatar,
   Box,
   Button,
@@ -32,7 +31,6 @@ import {
   ListItemButton,
   ListItemText,
   Stack,
-  TextField,
   Tooltip,
   Typography,
   alpha,
@@ -67,7 +65,7 @@ import {
   KpiSparkCard,
   type BreakdownSlice,
 } from "@/components/dashboard";
-import { TChip, fmtLKR, TPageSkeleton, TStatusChip } from "@/components/tijaero";
+import { TChip, fmtLKR, TPageSkeleton, TStatusChip, TSearchBar, TBranchFilter } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { salesApi } from "../api";
@@ -186,15 +184,11 @@ export default function SalesDashboard() {
           )}
         </Box>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-          <Autocomplete
-            size="small"
-            options={branches}
-            getOptionLabel={(o) => `${o.branch_code} — ${o.branch_name}`}
-            value={branches.find((b) => b.branch_code === filterBranch) || null}
-            onChange={(_, v) => setFilterBranch(v?.branch_code || null)}
-            sx={{ minWidth: 220, bgcolor: "background.paper", borderRadius: 2 }}
-            renderInput={(p) => <TextField {...p} placeholder="All Branches" size="small" />}
-          />
+          <Box sx={{ width: 260 }}>
+            <TSearchBar>
+              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            </TSearchBar>
+          </Box>
           <Tooltip title="Refresh">
             <IconButton size="small" onClick={() => refetch()} disabled={isFetching}
               sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}>

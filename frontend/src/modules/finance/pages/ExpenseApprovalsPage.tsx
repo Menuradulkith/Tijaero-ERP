@@ -9,7 +9,6 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
 import HistoryIcon from "@mui/icons-material/History";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
-import SearchIcon from "@mui/icons-material/Search";
 import {
   Alert,
   Box,
@@ -19,7 +18,6 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
-  InputAdornment,
   TextField,
   Tooltip,
   Typography,
@@ -35,12 +33,9 @@ import {
   fmtLKR,
   FormSection,
   getStatusProps,
-  handleApiError,
   MasterDetailLayout,
   SearchableList,
   SelectableListItem,
-  showErrorToast,
-  showSuccessToast,
   type SortOption,
   TBranchFilter,
   TConfirmDialog,
@@ -51,6 +46,8 @@ import {
   useCrudMutation,
   useTConfirmDialog,
   TActivityHistoryPanel,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { useReferenceData } from "@/hooks";
@@ -565,52 +562,22 @@ export default function ExpenseApprovalsPage() {
         title="Expense Approvals"
         icon={<ReceiptLongIcon color="primary" />}
         titleSlot={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search expenses..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+            <TSearchField label="Search expenses" value={searchQuery} onChange={setSearchQuery} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            <TSearchableSelect
+              label="Status"
+              value={filterStatus}
+              onChange={(val) => setFilterStatus(val as string | null)}
+              options={STATUS_FILTER_OPTIONS.map((s) => ({
+                value: s.value,
+                label: s.label,
+                color: s.color,
+              }))}
+              showAllOption
+              allOptionLabel="All Statuses"
             />
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TBranchFilter
-                branches={branches}
-                value={filterBranch}
-                onChange={setFilterBranch}
-                label=""
-                size="small"
-              />
-            </Box>
-            <Box sx={{ width: 150, flexShrink: 0 }}>
-              <TSearchableSelect
-                label=""
-                value={filterStatus}
-                onChange={(val) => setFilterStatus(val as string | null)}
-                options={STATUS_FILTER_OPTIONS.map((s) => ({
-                  value: s.value,
-                  label: s.label,
-                  color: s.color,
-                }))}
-                showAllOption
-                allOptionLabel="All Statuses"
-                placeholder="Search status..."
-                size="small"
-              />
-            </Box>
-            {(searchQuery || filterStatus || filterBranch) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          </TSearchBar>
         }
         onRefresh={() => {
           queryClient.invalidateQueries({ queryKey: ["expense-approvals"] });

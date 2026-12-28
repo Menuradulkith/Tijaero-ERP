@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from app.common.base_schemas import FormattedDateTime, TijaeroBaseSchema, VersionedSchema
-from app.modules.products.design_brief_schemas import DesignBriefStatus, _Id, _Notes, _Versioned
+from app.modules.products.design_brief_schemas import _Id, _Notes, _Versioned
 
 MAX_STEPS = 50
 MAX_MATERIALS_PER_STEP = 100
 _StepName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
 _Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=150)]
+
+
+# pending = waiting for approval; confirmed = approved (locked)
+BomStructureStatus = Literal["draft", "pending", "confirmed", "rejected"]
 
 
 class BomMaterialIn(BaseModel):
@@ -23,8 +27,12 @@ class BomMaterialIn(BaseModel):
 
 class BomStepIn(BaseModel):
     name: _StepName
+    # Position (in `steps`) of the BOM this one belongs to; None = the root BOM
+    parent_index: Optional[int] = Field(None, ge=0)
+    # How many of this BOM go into one of its parent
+    quantity: Decimal = Field(Decimal("1"), gt=0, le=Decimal("99999999"), decimal_places=4)
     work_area: Optional[_Short] = None
-    # Run time per unit (minutes)
+    # Run time per unit of the finished product (minutes)
     minutes_per_unit: Optional[Decimal] = Field(None, ge=0, le=Decimal("99999999"), decimal_places=2)
     instructions: Optional[_Notes] = None
     # Routing
@@ -38,7 +46,22 @@ class BomStepIn(BaseModel):
 
 class BomStructureSave(_Versioned):
     notes: Optional[_Notes] = None
+    # The tree, parents before their children
     steps: List[BomStepIn] = Field(default_factory=list, max_length=MAX_STEPS)
+
+    @model_validator(mode="after")
+    def _one_tree(self):
+        for i, step in enumerate(self.steps):
+            if i == 0:
+                if step.parent_index is not None:
+                    raise ValueError("The first BOM must be the root BOM.")
+                if step.quantity != 1:
+                    raise ValueError("The root BOM is for one product: its quantity must be 1.")
+            elif step.parent_index is None:
+                raise ValueError("A product has only one root BOM. Add the others under it.")
+            elif step.parent_index >= i:
+                raise ValueError("A BOM must come after the BOM it belongs to.")
+        return self
 
 
 class BomSubStructure(BaseModel):
@@ -46,7 +69,7 @@ class BomSubStructure(BaseModel):
     product_id: int
     product_code: str
     product_name: str
-    status: DesignBriefStatus
+    status: BomStructureStatus
     steps: List["BomStepOut"] = []
 
 
@@ -62,6 +85,9 @@ class BomMaterialOut(TijaeroBaseSchema):
     scrap_pct: float
     notes: Optional[str] = None
     sort_order: int
+    # The preferred supplier's current price; only filled for users who may see cost prices.
+    unit_price: Optional[float] = None
+    price_supplier_name: Optional[str] = None
     # Set when the item is another product's stock item and that product has its own structure.
     sub_structure: Optional[BomSubStructure] = None
 
@@ -78,10 +104,17 @@ class BomWorkCenter(BaseModel):
     working_hours_per_day: float
     labor_rate_per_hour: float
     overhead_rate_per_hour: float
+    # Fill the BOM's fields when the center is picked
+    default_setup_minutes: Optional[float] = None
+    default_move_minutes: Optional[float] = None
+    default_workers: Optional[int] = None
+    default_outside_unit_cost: Optional[float] = None
 
 
 class BomStepOut(TijaeroBaseSchema):
     id: int
+    parent_id: Optional[int] = None
+    quantity: float = 1
     sort_order: int
     name: str
     work_area: Optional[str] = None
@@ -99,9 +132,13 @@ class BomStepOut(TijaeroBaseSchema):
 class BomStructureOut(TijaeroBaseSchema, VersionedSchema):
     id: int
     product_id: int
-    status: DesignBriefStatus
+    status: BomStructureStatus
     notes: Optional[str] = None
     steps: List[BomStepOut] = []
+    submitted_by_name: Optional[str] = None
+    submitted_at: Optional[FormattedDateTime] = None
+    # Set while pending: the approval to approve / reject
+    approval_id: Optional[int] = None
     confirmed_by_name: Optional[str] = None
     confirmed_at: Optional[FormattedDateTime] = None
     rejected_by_name: Optional[str] = None
@@ -124,7 +161,7 @@ class BomStructureListRow(TijaeroBaseSchema):
     product_name: str
     product_active: bool
     category_name: Optional[str] = None
-    status: DesignBriefStatus
+    status: BomStructureStatus
     step_count: int
     material_count: int
     total_minutes: Optional[float] = None
@@ -139,6 +176,7 @@ class BomStructureListRow(TijaeroBaseSchema):
 class BomStatusCounts(BaseModel):
     all: int = 0
     draft: int = 0
+    pending: int = 0
     confirmed: int = 0
     rejected: int = 0
 

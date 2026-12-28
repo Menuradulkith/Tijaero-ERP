@@ -23,6 +23,7 @@ _APPROVALS: Dict[str, Tuple[str, str, str]] = {
     "sales_order": ("sales", "/sales/approvals/so-approvals", "Sales order"),
     "sale_return": ("sales", "/sales/approvals/return-approvals", "Sale return"),
     "sales_quote": ("sales", "/sales/approvals/quotation-approvals", "Quotation"),
+    "bom_structure": ("inventory", "/product-catalogs/boms", "BOM structure"),
     "purchase_order": ("purchasing", "/purchasing/approvals/po-approvals", "Purchase order"),
     "purchase_return": ("purchasing", "/purchasing/approvals/return-approvals", "Purchase return"),
     "item_transfer": ("warehouse", "/warehouse/item-transfer-notes", "Stock transfer"),

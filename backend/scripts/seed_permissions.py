@@ -135,6 +135,9 @@ def seed_permissions():
         {"name": "create_products", "resource": "products", "action": "create", "description": "Create products"},
         {"name": "update_products", "resource": "products", "action": "update", "description": "Update products"},
         {"name": "delete_products", "resource": "products", "action": "delete", "description": "Delete products"},
+        # BOM Structure approvals
+        {"name": "view_bom_approvals", "resource": "bom_approvals", "action": "view", "description": "View BOM approvals"},
+        {"name": "approve_bom_approvals", "resource": "bom_approvals", "action": "approve", "description": "Approve/reject BOM structures"},
         # Categories
         {"name": "view_categories", "resource": "categories", "action": "view", "description": "View categories"},
         {"name": "create_categories", "resource": "categories", "action": "create", "description": "Create categories"},
@@ -687,7 +690,7 @@ def seed_permissions():
                 "view_production_orders", "create_production_orders", "update_production_orders",
                 "delete_production_orders", "approve_production_orders",
                 "view_shop_floor", "update_shop_floor", "view_mrp", "update_mrp",
-                "view_products", "view_sales_stock", "view_dashboard",
+                "view_products", "view_bom_approvals", "approve_bom_approvals", "view_sales_stock", "view_dashboard",
             ),
         },
         {
@@ -696,6 +699,7 @@ def seed_permissions():
             "permissions": perms(
                 # Inventory
                 "view_products", "create_products", "update_products", "delete_products",
+                "view_bom_approvals", "approve_bom_approvals",
                 "view_categories", "create_categories", "update_categories", "delete_categories",
                 "view_brands", "create_brands", "update_brands", "delete_brands",
                 "view_materials", "create_materials", "update_materials", "delete_materials",

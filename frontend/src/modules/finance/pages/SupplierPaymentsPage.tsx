@@ -65,7 +65,6 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import DeleteIcon from "@mui/icons-material/Delete";
 import CreditCardIcon from "@mui/icons-material/CreditCard";
 import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
-import SearchIcon from "@mui/icons-material/Search";
 import WarningIcon from "@mui/icons-material/Warning";
 import AssessmentIcon from "@mui/icons-material/Assessment";
 import {
@@ -80,6 +79,9 @@ import {
   TRemarkField,
   useRecordParam,
   TDatePicker,
+  TSearchBar,
+  TSearchField,
+  TBranchFilter,
 } from "@/components/tijaero";
 
 import {
@@ -90,7 +92,6 @@ import {
   ActionToolbar,
   FormSection,
   EmptyState,
-  TFilterPanel,
 } from "@/components/tijaero";
 
 import {
@@ -1230,45 +1231,22 @@ export default function SupplierPaymentsPage() {
         })()}
 
         {/* Filters Section */}
-        <TFilterPanel>
-          {/* PO/Document Search */}
-          <TextField
-            placeholder="Search bill or PO number..."
-            size="small"
-            value={documentSearchQuery}
-            onChange={(e) => setDocumentSearchQuery(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" color="action" />
-                </InputAdornment>
-              ),
+        <Box sx={{ mb: 1.5 }}>
+          <TSearchBar
+            canClear={!!documentSearchQuery || selectedBranch !== "all"}
+            onClear={() => {
+              setDocumentSearchQuery("");
+              setSelectedBranch("all");
             }}
-            sx={{ minWidth: 250 }}
-          />
-          
-          {/* Branch Filter */}
-          <Autocomplete
-            options={[{ branch_code: "all", branch_name: "All Branches" }, ...branches]}
-            isOptionEqualToValue={(option, value) => option.branch_code === value.branch_code}
-            getOptionLabel={(option) =>
-              option.branch_code === "all"
-                ? option.branch_name
-                : `${option.branch_name} (${option.branch_code})`
-            }
-            value={branches.find(b => b.branch_code === selectedBranch) || { branch_code: "all", branch_name: "All Branches" }}
-            onChange={(_, newValue) => setSelectedBranch(newValue?.branch_code || "all")}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label="Filter by Branch"
-                size="small"
-              />
-            )}
-            sx={{ minWidth: 200 }}
-            disableClearable
-          />
-        </TFilterPanel>
+          >
+            <TSearchField label="Search bill or PO number" value={documentSearchQuery} onChange={setDocumentSearchQuery} />
+            <TBranchFilter
+              branches={branches}
+              value={selectedBranch === "all" ? null : selectedBranch}
+              onChange={(v) => setSelectedBranch(v ?? "all")}
+            />
+          </TSearchBar>
+        </Box>
 
         {/* Payment Type Tabs */}
         <Tabs

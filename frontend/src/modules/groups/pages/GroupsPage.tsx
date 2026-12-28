@@ -4,21 +4,17 @@
 
 import HistoryIcon from "@mui/icons-material/History";
 import SecurityIcon from "@mui/icons-material/Security";
-import SearchIcon from "@mui/icons-material/Search";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import {
     Alert,
-    Avatar,
     Box,
     Button,
     Card,
     CardContent,
     Checkbox,
     IconButton,
-    InputAdornment,
-    Paper,
     TextField,
     Tooltip,
     Typography,
@@ -41,8 +37,9 @@ import {
     showErrorToast,
     showSuccessToast,
     TDataGrid,
-    SelectableListItem,
     type TDataGridColumn,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import { hasPermission, usePermission } from "@/auth/permissions";
 import { useAuthStore } from "@/state/authStore";
@@ -444,13 +441,9 @@ export default function GroupsPage() {
               title={`Permissions (${formData.permission_ids.length} selected)`}
               columns={1}
               titleAction={
-                <TextField
-                  size="small"
-                  placeholder="Search permissions..."
-                  value={permissionSearch}
-                  onChange={(e) => setPermissionSearch(e.target.value)}
-                  sx={{ width: 220 }}
-                />
+                <TSearchBar canClear={!!permissionSearch} onClear={() => setPermissionSearch("")}>
+                  <TSearchField label="Search permissions" value={permissionSearch} onChange={setPermissionSearch} />
+                </TSearchBar>
               }
             >
               <Box sx={{ maxHeight: 400, overflowY: "auto" }}>
@@ -539,22 +532,9 @@ export default function GroupsPage() {
             Back to Roles
           </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search roles..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
-              />
-            </Box>
+            <TSearchBar canClear={!!searchQuery} onClear={() => setSearchQuery("")}>
+              <TSearchField label="Search roles" value={searchQuery} onChange={setSearchQuery} />
+            </TSearchBar>
           )
         }
         onRefresh={loadData}

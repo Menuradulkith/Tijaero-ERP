@@ -15,6 +15,9 @@ import {
   showSuccessToast,
   useTConfirmDialog,
   type TDataGridColumn,
+  TSearchBar,
+  TSearchField,
+  TFilterDraft,
 } from "@/components/tijaero";
 import { KpiSparkCard } from "@/components/dashboard";
 import { useReferenceData } from "@/hooks";
@@ -33,7 +36,6 @@ import {
   PlaylistAddCheck as FillIcon,
   Publish as PostIcon,
   Save as SaveIcon,
-  Search as SearchIcon,
   TrendingDown as LossIcon,
   TrendingUp as GainIcon,
 } from "@mui/icons-material";
@@ -49,7 +51,6 @@ import {
   FormControlLabel,
   Grid,
   IconButton,
-  InputAdornment,
   Link as MuiLink,
   Paper,
   Switch,
@@ -821,35 +822,39 @@ export default function StockCountDetailPage() {
       </Grid>
 
       {/* Sheet filters */}
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
-        <TextField
-          size="small"
-          placeholder="Search item, location, batch, serial..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon fontSize="small" />
-              </InputAdornment>
-            ),
+      <Box>
+        <TSearchBar
+          canClear={!!search || onlyDifferences || onlyUncounted}
+          onClear={() => {
+            setSearch("");
+            setOnlyDifferences(false);
+            setOnlyUncounted(false);
           }}
-          sx={{ width: { xs: "100%", sm: 320 }, "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-        />
-        <FormControlLabel
-          control={<Switch size="small" checked={onlyDifferences} onChange={(e) => setOnlyDifferences(e.target.checked)} />}
-          label="Only differences"
-        />
-        <FormControlLabel
-          control={<Switch size="small" checked={onlyUncounted} onChange={(e) => setOnlyUncounted(e.target.checked)} />}
-          label="Only uncounted"
-        />
+        >
+          <TSearchField label="Search item, location, batch, serial" value={search} onChange={setSearch} />
+          <TFilterDraft value={onlyDifferences} onChange={setOnlyDifferences}>
+            {(draft, setDraft) => (
+              <FormControlLabel
+                control={<Switch size="small" checked={draft} onChange={(e) => setDraft(e.target.checked)} />}
+                label="Only differences"
+              />
+            )}
+          </TFilterDraft>
+          <TFilterDraft value={onlyUncounted} onChange={setOnlyUncounted}>
+            {(draft, setDraft) => (
+              <FormControlLabel
+                control={<Switch size="small" checked={draft} onChange={(e) => setDraft(e.target.checked)} />}
+                label="Only uncounted"
+              />
+            )}
+          </TFilterDraft>
+        </TSearchBar>
         {(onlyDifferences || onlyUncounted) && dirty && (
           <Typography variant="caption" color="text.secondary">
             Filters use saved counts.
           </Typography>
         )}
-      </Paper>
+      </Box>
 
       <Box sx={{ flex: 1, minHeight: 480, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <TDataGrid

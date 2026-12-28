@@ -29,9 +29,10 @@ import {
     useMasterDetailState,
     useTConfirmDialog,
     TActivityHistoryPanel,
-    SelectableListItem,
     TRemarkField,
   continueOrReveal,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { useReferenceData } from "@/hooks";
@@ -43,7 +44,6 @@ import { salesStockApi } from "@/modules/inventory/api";
 import { Brand, SalesStock } from "@/modules/inventory/types";
 import {
     Add as AddIcon,
-    ThumbUp as ApproveIcon,
     Cancel as CancelIcon,
     Delete as DeleteIcon,
     Edit as EditIcon,
@@ -60,12 +60,10 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import HistoryIcon from "@mui/icons-material/History";
 import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
 import RemoveCircleOutlineIcon from "@mui/icons-material/RemoveCircleOutline";
-import SearchIcon from "@mui/icons-material/Search";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import {
   Alert,
   Autocomplete,
-  Avatar,
   Box,
   Button,
   CircularProgress,
@@ -89,8 +87,6 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
-  Switch,
-  FormControlLabel,
 } from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -4596,33 +4592,11 @@ export default function SalesPage() {
             Back to Sales
           </Button>
           ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-              <TextField
-                size="small"
-                placeholder="Search by invoice no, customer name..."
-                value={state.searchQuery}
-                onChange={(e) => state.setSearchQuery(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" color="action" />
-                    </InputAdornment>
-                  ),
-                }}
-                sx={{ width: 190, flexShrink: 0 }}
-              />
-              <Box sx={{ width: 150, flexShrink: 0 }}>
-                <TStatusFilter options={INVOICE_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} label="" placeholder="All Status" size="small" />
-              </Box>
-              <Box sx={{ width: 160, flexShrink: 0 }}>
-                <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-              </Box>
-              {(state.searchQuery || filterStatus || filterBranch) && (
-                <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                  Clear
-                </Button>
-              )}
-            </Box>
+            <TSearchBar canClear={!!(state.searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+              <TSearchField label="Search by invoice no, customer name" value={state.searchQuery} onChange={(v) => state.setSearchQuery(v)} />
+              <TStatusFilter label="Status" options={INVOICE_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
+              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+            </TSearchBar>
           )
         }
         headerActions={

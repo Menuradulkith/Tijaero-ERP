@@ -6,12 +6,9 @@
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Avatar,
   Box,
   Button,
   IconButton,
-  InputAdornment,
-  Paper,
   TextField,
   Tooltip,
   Typography,
@@ -19,7 +16,6 @@ import {
 import {
   CreditScore as CreditIcon,
   History as HistoryIcon,
-  Search as SearchIcon,
   ArrowBack as ArrowBackIcon,
   OpenInNew as OpenInNewIcon,
 } from "@mui/icons-material";
@@ -31,7 +27,6 @@ import {
   DetailPanelHeader,
   FormSection,
   EmptyState,
-  SelectableListItem,
   useMasterDetailState,
   useRecordParam,
   TDetailSkeleton,
@@ -40,6 +35,8 @@ import {
   TActivityHistoryPanel,
   TDataGrid,
   type TDataGridColumn,
+  TSearchField,
+  TSearchBar,
 } from "@/components/tijaero";
 
 import { creditPaymentsApi } from "@/modules/finance/api";
@@ -399,30 +396,10 @@ export default function CreditPaymentsPage() {
             Back to Credit Payments
           </Button>
           ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
-            <TextField
-              size="small"
-              placeholder="Search credit payments..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" color="action" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{ width: 190, flexShrink: 0 }}
-            />
-            <Box sx={{ width: 170, flexShrink: 0 }}>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} label="" placeholder="All Branches" size="small" />
-            </Box>
-            {(searchQuery || filterBranch) && (
-              <Button size="small" onClick={handleClearFilters} sx={{ textTransform: "none" }}>
-                Clear
-              </Button>
-            )}
-          </Box>
+          <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={handleClearFilters}>
+            <TSearchField label="Search credit payments" value={searchQuery} onChange={setSearchQuery} />
+            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+          </TSearchBar>
         )
       }
       onRefresh={refetch}

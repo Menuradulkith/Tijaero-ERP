@@ -23,6 +23,14 @@ export default function InventoryRoutes() {
         }
       />
       <Route
+        path="bom-approvals"
+        element={
+          <ProtectedRoute resource="bom_approvals" action="view">
+            <BomStructuresPage approvals />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="boms/:productId"
         element={
           <ProtectedRoute resource="products" action="view">
