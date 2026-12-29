@@ -67,7 +67,7 @@ def get_bom_structure(product_id: ProductId, db: Session = Depends(get_db), curr
 @router.put(
     "/products/{product_id}/bom-structure",
     response_model=BomStructureOut,
-    summary="Save a Product's BOM Structure (draft or rejected only)",
+    summary="Save a Product's BOM Structure and send it for approval (decided through /common/approvals)",
 )
 def save_bom_structure(
     product_id: ProductId,
@@ -76,17 +76,3 @@ def save_bom_structure(
     current_user: User = Depends(can_update),
 ):
     return _with_prices(db, current_user, bom_structure_service.save(db, product_id, data, current_user.id))
-
-
-@router.post(
-    "/products/{product_id}/bom-structure/submit",
-    response_model=BomStructureOut,
-    summary="Send a BOM Structure for approval (decided through /common/approvals)",
-)
-def submit_bom_structure(
-    product_id: ProductId,
-    data: DesignBriefConfirm,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(can_update),
-):
-    return _with_prices(db, current_user, bom_structure_service.submit(db, product_id, data, current_user.id))

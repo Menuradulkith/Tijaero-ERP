@@ -2,9 +2,10 @@
 
 * One structure per product, created on its first save. It is a tree: one root BOM (the finished product)
   with BOMs nested under it, each a stage made for the BOM above it; kept in the order sent (parents first).
-* Draft / rejected can be edited (saving a rejected structure moves it back to draft).
-* Submit (draft only, with its root BOM) sends it for approval and locks it while pending. Another user with
-  the bom_approvals permission approves it (locked for good) or rejects it with a reason.
+* Every save sends it for approval and locks it while pending: there is no separate submit step. Another user
+  with the bom_approvals permission approves it (locked for good) or rejects it with a reason; a rejected one
+  is edited and saved again. "Draft" is only left on structures saved before this rule.
+* Every BOM needs a work center: it becomes an operation of the production order, scheduled and costed there.
 * Materials can only be items of the product's confirmed Design Detail.
 * Every write takes the version token from the last read (no version + structure exists = stale).
 * Multi-level: a material that is another product's stock item, when that product has its own
@@ -22,7 +23,6 @@ from app.core.concurrency import advisory_xact_lock
 from app.modules.materials.models import Material
 from app.modules.products.bom_structure_models import ProductBomMaterial, ProductBomStep, ProductBomStructure
 from app.modules.products.bom_structure_schemas import BomStructureSave
-from app.modules.products.design_brief_schemas import DesignBriefConfirm
 from app.modules.products.design_brief_service import _bad_request, _conflict, design_brief_service
 from app.modules.products import doc_history
 from app.modules.products.active import activate_if_complete
@@ -100,12 +100,13 @@ class BomStructureService:
         return {r[0] for r in rows}
 
     def _check_work_centers(self, db: Session, data: BomStructureSave, structure) -> Dict[int, object]:
-        """The steps' work centers: they must exist; an inactive one may only stay where it already was."""
+        """Every BOM is made at a work center: it must exist; an inactive one may only stay where it already was."""
         from app.modules.manufacturing.models import MfgWorkCenter
 
-        ids = {s.work_center_id for s in data.steps if s.work_center_id}
-        if not ids:
-            return {}
+        without = [s.name for s in data.steps if not s.work_center_id]
+        if without:
+            raise _bad_request(f"Select a work center for: {', '.join(without)}")
+        ids = {s.work_center_id for s in data.steps}
         found = {w.id: w for w in db.query(MfgWorkCenter).filter(MfgWorkCenter.id.in_(ids)).all()}
         missing = sorted(i for i in ids if i not in found)
         if missing:
@@ -296,6 +297,9 @@ class BomStructureService:
 
     # ── writes ─────────────────────────────────────────────────────────────
     def save(self, db: Session, product_id: int, data: BomStructureSave, user_id: int) -> dict:
+        """Save it and send it for approval, both or neither."""
+        from app.modules.common.approval_service import ApprovalType, approval_service
+
         product = design_brief_service._lock_product(db, product_id, lock=True)
         structure = self._structure(db, product_id)
         self._ensure_fresh(structure, data.expected_version)
@@ -340,7 +344,8 @@ class BomStructureService:
         now = tz.now()
         created = structure is None
         lines_before = doc_history.bom_lines(structure)
-        header_before = {} if created else {"notes": structure.notes, "status": doc_history.BOM_STATUS_LABEL.get(structure.status)}
+        header_before = {} if created else {"notes": structure.notes}
+        old_status = "draft" if created else structure.status
         if structure is None:
             structure = ProductBomStructure(product_id=product_id, status="draft", created_by=user_id, created_at=now)
             db.add(structure)
@@ -348,21 +353,20 @@ class BomStructureService:
             structure.steps.clear()
             db.flush()
         structure.notes = data.notes or None
-        structure.status = "draft"
         structure.updated_by = user_id
         structure.updated_at = now
         audit = dict(created_by=user_id, updated_by=user_id, created_at=now, updated_at=now)
         rows: List[ProductBomStep] = []
         for step_order, step in enumerate(data.steps):
-            wc = work_centers.get(step.work_center_id) if step.work_center_id else None
+            wc = work_centers[step.work_center_id]
             row = ProductBomStep(
                 parent=rows[step.parent_index] if step.parent_index is not None else None, quantity=step.quantity,
                 sort_order=step_order, name=step.name, work_area=step.work_area or None,
                 minutes_per_unit=step.minutes_per_unit, instructions=step.instructions or None,
-                work_center_id=wc.id if wc else None, work_center=wc, setup_minutes=step.setup_minutes,
+                work_center_id=wc.id, work_center=wc, setup_minutes=step.setup_minutes,
                 move_minutes=step.move_minutes, workers=step.workers,
                 # A cost per unit only means something for an outside work center.
-                outside_unit_cost=step.outside_unit_cost if wc is not None and wc.is_outside else None,
+                outside_unit_cost=step.outside_unit_cost if wc.is_outside else None,
                 **audit,
             )
             for order, line in enumerate(step.materials):
@@ -375,11 +379,18 @@ class BomStructureService:
                 ))
             rows.append(row)
             structure.steps.append(row)
-        header_after = {"notes": structure.notes}
-        if not created:
-            header_after["status"] = "Draft"
-        doc_history.log_save(db, user_id, "product_bom_structure", product_id, created, header_before, header_after,
-                             lines_before, doc_history.bom_lines(structure), (), "BOMs & materials")
+        doc_history.log_save(db, user_id, "product_bom_structure", product_id, created, header_before,
+                             {"notes": structure.notes}, lines_before, doc_history.bom_lines(structure), (),
+                             "BOMs & materials")
+        db.flush()  # the approval needs its id
+        approval = approval_service.create_approval_request(
+            db, ApprovalType.BOM_STRUCTURE, structure.id, product.item_code[:200], branch_code="", requested_by=user_id,
+        )  # products belong to no branch: approvers are found company-wide
+        structure.status = "pending"
+        structure.approval_id = approval.id
+        structure.submitted_by = user_id
+        structure.submitted_at = now
+        doc_history.log_status(db, user_id, "product_bom_structure", product_id, old_status, "pending")
         db.commit()
         db.expire_all()
         return self._result(db, product)
@@ -393,36 +404,6 @@ class BomStructureService:
             raise _bad_request(
                 f"A material can be added to the BOM structure only once: {', '.join(codes) or repeated}."
             )
-
-    def submit(self, db: Session, product_id: int, data: DesignBriefConfirm, user_id: int) -> dict:
-        """Send the draft for approval: locked while it waits."""
-        from app.modules.common.approval_service import ApprovalType, approval_service
-
-        product = design_brief_service._lock_product(db, product_id, lock=True)
-        structure = self._structure(db, product_id)
-        if structure is None:
-            raise _bad_request("Save the BOM structure before you send it for approval.")
-        self._ensure_fresh(structure, data.expected_version)
-        if structure.status in LOCKED:
-            raise _conflict(LOCKED[structure.status])
-        if structure.status != "draft":
-            raise _bad_request("Only a draft BOM structure can be sent for approval. Edit and save it first.")
-        if not structure.steps:
-            raise _bad_request("Add the root BOM before you send the BOM structure for approval.")
-        self._ensure_materials_once(db, structure.steps)  # drafts saved before this rule
-        approval = approval_service.create_approval_request(
-            db, ApprovalType.BOM_STRUCTURE, structure.id, product.item_code[:200], branch_code="", requested_by=user_id,
-        )  # products belong to no branch: approvers are found company-wide
-        now = tz.now()
-        structure.status = "pending"
-        structure.approval_id = approval.id
-        structure.submitted_by = user_id
-        structure.submitted_at = now
-        structure.updated_by = user_id
-        structure.updated_at = now
-        doc_history.log_status(db, user_id, "product_bom_structure", product_id, "draft", "pending")
-        db.commit()
-        return self._result(db, product)
 
     def resolve_approval(self, db: Session, structure_id: int, approval_id: int, approve: bool,
                          remarks: Optional[str], user_id: int) -> None:

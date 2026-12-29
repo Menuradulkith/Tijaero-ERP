@@ -10,7 +10,7 @@ TODAY = date.today()
 FIRST = TODAY.replace(day=1)
 PERIOD = {"payroll_month": TODAY.month, "payroll_year": TODAY.year}
 NEXT_MONTH = (FIRST + timedelta(days=32)).replace(day=1)
-HR_PERMS = [(r, a) for r in ("hr_dashboard", "payroll", "salary_profiles", "leave_allocations", "leaves", "attendance", "employees")
+HR_PERMS = [(r, a) for r in ("hr_dashboard", "payroll", "salary_profiles", "leave_allocations", "leaves", "attendance", "employees", "payroll_processing")
             for a in ("view", "create", "update", "delete")]
 
 

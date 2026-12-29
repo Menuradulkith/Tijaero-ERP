@@ -8,6 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth.models import Branch
+from app.common.audit import log_audit
 
 from . import accounting_schemas as schemas
 from .accounting_models import ChartOfAccounts, JournalEntry, PostingRule, PostingRuleDetail, VoucherType
@@ -156,14 +157,19 @@ class PostingRuleService:
         self.db.flush()  # delete old details before re-inserting the same control values
         for value, account_id in details.items():
             rule.details.append(PostingRuleDetail(control_value=value, account_id=account_id, created_by=user_id))
+        self.db.flush()
+        log_audit(self.db, user_id=user_id or 0, action="update", entity_type="posting_rule", entity_id=rule.id,
+                  changes={"posting_type": posting_type, "account_id": data.account_id, "split_by": control, "details": details})
         self.db.commit()
         return self.list_rules()
 
-    def reset_rule(self, posting_type: str) -> schemas.PostingRuleSetup:
+    def reset_rule(self, posting_type: str, user_id: Optional[int] = None) -> schemas.PostingRuleSetup:
         if posting_type not in POSTING_TYPES:
             raise HTTPException(status_code=404, detail=f"Unknown posting type {posting_type}")
-        rule = self.db.query(PostingRule).filter(PostingRule.posting_type == posting_type).first()
+        rule = self.db.query(PostingRule).filter(PostingRule.posting_type == posting_type).with_for_update().first()
         if rule is not None:
+            log_audit(self.db, user_id=user_id or 0, action="delete", entity_type="posting_rule", entity_id=rule.id,
+                      changes={"posting_type": posting_type, "account_id": rule.account_id})
             self.db.delete(rule)
             self.db.commit()
         return self.list_rules()

@@ -3663,8 +3663,10 @@ class SupplierCreditsSettleService:
     
     def create(self, settle: schemas.SupplierCreditsSettleCreate, created_by: Optional[int] = None) -> models.SupplierCreditsSettle:
 
+        from app.modules.finance.guards import serialize
         from app.modules.purchasing.credit_service import SupplierCreditService
 
+        serialize(self.db, "supplier-settle-no", settle.supplier_credits_settle_no.lower())
         if self.db.query(models.SupplierCreditsSettle.id).filter(
             models.SupplierCreditsSettle.supplier_credits_settle_no == settle.supplier_credits_settle_no
         ).first():
@@ -3832,16 +3834,23 @@ class SupplierCreditsSettleService:
             transactions=enriched_transactions
         )
     
-    def delete(self, settle_id: int) -> bool:
+    def delete(self, settle_id: int, deleted_by: Optional[int] = None) -> bool:
 
         from app.modules.purchasing.credit_service import SupplierCreditService
         
-        settle = self.repo.get_by_id(settle_id)
+        settle = self.db.query(models.SupplierCreditsSettle).filter(
+            models.SupplierCreditsSettle.id == settle_id).with_for_update().first()
         if not settle:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Credit settlement with id {settle_id} not found"
             )
+        if settle.status == "verified":
+            # Its payment is in the ledger and the cashbook: cancelling reverses them, deleting would not.
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="A verified settlement can't be deleted. Cancel it instead; that also reverses the payment.")
+        log_audit(self.db, user_id=deleted_by or 0, action="delete", entity_type="credit_settlement", entity_id=settle_id,
+                  changes={"settle_no": settle.supplier_credits_settle_no, "status": settle.status})
         
         supplier_id = settle.suppliers_id
         result = self.repo.delete(settle_id)
@@ -3852,7 +3861,7 @@ class SupplierCreditsSettleService:
         
         return result
     
-    def verify_settlement(self, settle_id: int, verified_by: int = None) -> models.SupplierCreditsSettle:
+    def verify_settlement(self, settle_id: int, verified_by: int = None, maker_checker: bool = True) -> models.SupplierCreditsSettle:
         """Verify a credit settlement"""
         # Lock the settlement row to prevent concurrent verification
         settle = self.db.query(models.SupplierCreditsSettle).filter(
@@ -3869,6 +3878,8 @@ class SupplierCreditsSettleService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Only pending settlements can be verified. Current status: {settle.status}"
             )
+        if maker_checker and verified_by and settle.created_by == verified_by:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You cannot verify a settlement you entered")
         
         from datetime import datetime
         settle.status = "verified"
@@ -4030,6 +4041,11 @@ class SupplierPaymentService:
                     detail=f"Purchase order {order.purchasing_order_no} belongs to branch {order.branch_code}.",
                 )
             self._check_po_payment_limit(order, Decimal(str(payment.payment_amount)))
+        from app.modules.finance.guards import refuse_repeat
+        refuse_repeat(self.db, models.SupplierPayment, "supplier payment", {
+            k: getattr(payment, k) for k in ("supplier_id", "purchasing_order_id", "payment_date", "payment_method", "payment_amount",
+                                             "reference_number", "branch_code", "payment_for", "invoice_reference", "remarks")
+        }, models.SupplierPayment.status != "cancelled")
         
         created_payment = self.repo.create(payment, created_by)
         log_audit(
@@ -4264,8 +4280,12 @@ class SupplierPaymentService:
 
         return result
     
+    def _locked_payment(self, payment_id: int) -> Optional[models.SupplierPayment]:
+        """The payment, held until commit: verify, cancel and delete of one payment run one after the other."""
+        return self.db.query(models.SupplierPayment).filter(models.SupplierPayment.id == payment_id).with_for_update().first()
+
     def cancel_payment(self, payment_id: int, remarks: str = None, cancelled_by: Optional[int] = None) -> models.SupplierPayment:
-        payment = self.repo.get_by_id(payment_id)
+        payment = self._locked_payment(payment_id)
         if not payment:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -4339,8 +4359,8 @@ class SupplierPaymentService:
         self.db.commit()
         return cancelled_payment
     
-    def delete_payment(self, payment_id: int) -> bool:
-        payment = self.repo.get_by_id(payment_id)
+    def delete_payment(self, payment_id: int, deleted_by: Optional[int] = None) -> bool:
+        payment = self._locked_payment(payment_id)
         if not payment:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -4358,10 +4378,13 @@ class SupplierPaymentService:
                 detail="This payment is allocated to invoices; cancel it instead (cancelling restores the invoice balances).",
             )
         
+        log_audit(self.db, user_id=deleted_by or 0, action="delete", entity_type="supplier_payment", entity_id=payment_id,
+                  changes={"payment_no": payment.payment_no, "amount": str(payment.payment_amount)})
         return self.repo.delete(payment_id)
     
-    def get_supplier_payments(self, supplier_id: int, skip: int = 0, limit: int = 100) -> List[models.SupplierPayment]:
-        return self.repo.get_by_supplier(supplier_id, skip, limit)
+    def get_supplier_payments(self, supplier_id: int, skip: int = 0, limit: int = 100,
+                              branch_codes: Optional[List[str]] = None) -> List[models.SupplierPayment]:
+        return self.repo.get_all(schemas.SupplierPaymentListFilter(supplier_id=supplier_id, branch_codes=branch_codes, skip=skip, limit=limit))
 
 
 def po_advance_remaining(db: Session, po_id: int) -> Decimal:
@@ -4468,6 +4491,10 @@ class SupplierAdvancePaymentService:
                     ),
                 )
         
+        from app.modules.finance.guards import refuse_repeat
+        refuse_repeat(self.db, models.SupplierAdvancePayment, "supplier advance", {
+            k: getattr(data, k) for k in ("supplier_id", "purchasing_order_id", "payment_date", "payment_method", "original_amount",
+                                          "reference_number", "branch_code", "remarks")})
         advance = self.repo.create(data, created_by)
         
         # ── GL Auto-Posting: Scenario 31 – Supplier Advance Created ───
@@ -4516,7 +4543,7 @@ class SupplierAdvancePaymentService:
     def list_advances(self, filters: schemas.SupplierAdvancePaymentListFilter) -> List[models.SupplierAdvancePayment]:
         return self.repo.get_all(filters)
     
-    def get_supplier_balance(self, supplier_id: int) -> schemas.SupplierAdvanceBalanceSummary:
+    def get_supplier_balance(self, supplier_id: int, branch_codes: Optional[List[str]] = None) -> schemas.SupplierAdvanceBalanceSummary:
         """Get advance payment balance summary for a supplier"""
         supplier = self.supplier_repo.get_by_id(supplier_id)
         if not supplier:
@@ -4527,6 +4554,8 @@ class SupplierAdvancePaymentService:
         
         # Get all active advances
         active_advances = self.repo.get_active_by_supplier(supplier_id)
+        if branch_codes is not None:
+            active_advances = [a for a in active_advances if a.branch_code in branch_codes]
         
         # Calculate totals
         total_advances = sum(float(a.original_amount) for a in active_advances)
@@ -4543,8 +4572,13 @@ class SupplierAdvancePaymentService:
             advances=active_advances
         )
     
+    def _locked_advance(self, advance_id: int) -> Optional[models.SupplierAdvancePayment]:
+        """The advance, held until commit: returns, applications and deletion each see the balance the other left."""
+        return self.db.query(models.SupplierAdvancePayment).filter(
+            models.SupplierAdvancePayment.id == advance_id).with_for_update().first()
+
     def update_advance(self, advance_id: int, data: schemas.SupplierAdvancePaymentUpdate) -> models.SupplierAdvancePayment:
-        advance = self.repo.get_by_id(advance_id)
+        advance = self._locked_advance(advance_id)
         if not advance:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -4575,7 +4609,7 @@ class SupplierAdvancePaymentService:
         from app.modules.finance.posting_dates import check_posting_date
 
         check_posting_date(self.db, data.return_date, "Return date")
-        advance = self.repo.get_by_id(advance_id)
+        advance = self._locked_advance(advance_id)
         if not advance:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -4670,9 +4704,9 @@ class SupplierAdvancePaymentService:
         self.db.refresh(advance)
         return advance
 
-    def delete_advance(self, advance_id: int) -> bool:
-        """Delete an advance payment (only if no applications)"""
-        advance = self.repo.get_by_id(advance_id)
+    def delete_advance(self, advance_id: int, deleted_by: Optional[int] = None) -> bool:
+        """Delete an advance payment (only if no applications); its journal and cashbook row are reversed with it."""
+        advance = self._locked_advance(advance_id)
         if not advance:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -4684,6 +4718,21 @@ class SupplierAdvancePaymentService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cannot delete advance payment that has applications"
             )
+        if Decimal(str(advance.returned_amount or 0)) > 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="The supplier already returned money of this advance, so it can't be deleted.")
+
+        from app.modules.finance.accounting_models import JournalEntry, JournalEntryLine
+        from app.modules.finance.accounting_service import JournalEntryService
+        journals = self.db.query(JournalEntry.id).join(JournalEntryLine, JournalEntryLine.journal_entry_id == JournalEntry.id).filter(
+            JournalEntryLine.reference_type == "SupplierAdvance", JournalEntryLine.reference_id == advance_id,
+            JournalEntry.status == "posted", JournalEntry.entry_type == "Auto").distinct().all()
+        for (je_id,) in journals:
+            JournalEntryService(self.db).reverse_journal_entry(
+                je_id, reversed_by=deleted_by or 0, reason=f"Supplier advance {advance.advance_no} deleted", commit=False)
+        log_audit(self.db, user_id=deleted_by or 0, action="delete", entity_type="supplier_advance", entity_id=advance_id,
+                  changes={"advance_no": advance.advance_no, "amount": str(advance.original_amount)})
+        self.db.flush()
         
         return self.repo.delete(advance_id)
     
@@ -4693,7 +4742,7 @@ class SupplierAdvancePaymentService:
         This reduces the advance remaining balance and marks the corresponding GRN as partially/fully paid
         """
         # Validate advance exists and is not fully applied
-        advance = self.repo.get_by_id(data.advance_id)
+        advance = self._locked_advance(data.advance_id)
         if not advance:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -4722,9 +4771,16 @@ class SupplierAdvancePaymentService:
             # An advance can only settle what the GRN still owes (after payments, returns and other advances).
             from app.modules.purchasing.credit_service import SupplierCreditService
 
-            self.db.query(models.GoodReceivedNote).filter(
+            grn = self.db.query(models.GoodReceivedNote).filter(
                 models.GoodReceivedNote.id == data.grn_id
             ).with_for_update().first()
+            if grn is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"GRN {data.grn_id} not found")
+            order = self.db.query(models.PurchasingOrder.first_suppliers_id, models.PurchasingOrder.second_suppliers_id).filter(
+                models.PurchasingOrder.id == grn.purchasingorders_id).first()
+            if order is None or advance.supplier_id not in (order.first_suppliers_id, order.second_suppliers_id):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail=f"GRN {grn.good_received_no} is from another supplier than advance {advance.advance_no}.")
             grn_remaining = SupplierCreditService()._get_grn_remaining_payable(self.db, data.grn_id)
             if Decimal(str(data.applied_amount)) > grn_remaining:
                 raise HTTPException(

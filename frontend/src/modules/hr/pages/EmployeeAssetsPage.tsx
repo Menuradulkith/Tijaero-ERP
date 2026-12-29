@@ -30,10 +30,12 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
-import { employeeAssetsApi, employeesApi } from "@/modules/hr/api";
+import { employeeAssetsApi } from "@/modules/hr/api";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
+import { useEmployeeNames } from "@/modules/hr/hooks";
 import { companyAssetsApi } from "@/modules/inventory/api";
 import { formatDateTimeReadable } from "@/utils/formatters";
-import { isLiveEmployee, type EmployeeAsset, type EmployeeAssetCreate } from "@/modules/hr/types";
+import type { EmployeeAsset, EmployeeAssetCreate } from "@/modules/hr/types";
 
 const INITIAL_FORM: EmployeeAssetCreate = {
   employee_id: "",
@@ -43,11 +45,13 @@ const INITIAL_FORM: EmployeeAssetCreate = {
 };
 
 export default function EmployeeAssetsPage() {
-  const { data: employees } = useQuery({ queryKey: ["hr-employees-light"], queryFn: () => employeesApi.getAll({ limit: 500 }) });
-  const { data: assetOptions } = useQuery({
-    queryKey: ["hr-assignable-assets"],
-    queryFn: async () => (await companyAssetsApi.getAll()).filter((a) => !["retired", "disposed"].includes(a.status)),
-  });
+  const { nameOf } = useEmployeeNames();
+  const { data: allAssets } = useQuery({ queryKey: ["hr-assignable-assets"], queryFn: () => companyAssetsApi.getAll() });
+  const assetOptions = useMemo(() => (allAssets || []).filter((a) => !["retired", "disposed"].includes(a.status)), [allAssets]);
+  const assetName = useCallback((id: number) => {
+    const a = (allAssets || []).find((x) => x.id === id);
+    return a ? `${a.item} (${a.inventory_no})` : `Asset #${id}`;
+  }, [allAssets]);
   const qc = useQueryClient();
   const canCreate = usePermission("hr_assets", "create");
   const canUpdate = usePermission("hr_assets", "update");
@@ -78,13 +82,13 @@ export default function EmployeeAssetsPage() {
   const filtered = useMemo(() => {
     const q = searchQuery.toLowerCase();
     const list = (assets || []).filter(
-      (a) => !q || a.employee_id.toLowerCase().includes(q) || String(a.asset_id).includes(q) || (a.assign_reason || "").toLowerCase().includes(q)
+      (a) => !q || a.employee_id.toLowerCase().includes(q) || nameOf(a.employee_id).toLowerCase().includes(q) || assetName(a.asset_id).toLowerCase().includes(q) || (a.assign_reason || "").toLowerCase().includes(q)
     );
     // Fixed default order (newest first) — the browse table's own
     // column-header sort takes over from here.
     list.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
     return list;
-  }, [assets, searchQuery]);
+  }, [assets, searchQuery, nameOf, assetName]);
 
   const createMut = useMutation({
     mutationFn: (d: EmployeeAssetCreate) => employeeAssetsApi.create(d),
@@ -168,14 +172,13 @@ export default function EmployeeAssetsPage() {
 
   const columns: TDataGridColumn<EmployeeAsset>[] = useMemo(
     () => [
-      { field: "employee_id", header: "Employee", width: 150 },
+      { field: "employee_id", header: "Employee", flex: 1, minWidth: 170, renderCell: (params: GridRenderCellParams<EmployeeAsset>) => nameOf(params.row.employee_id) },
       {
         field: "asset_id",
-        header: "Asset ID",
-        width: 110,
-        align: "right",
-        headerAlign: "right",
-        renderCell: (params: GridRenderCellParams<EmployeeAsset>) => `#${params.row.asset_id}`,
+        header: "Asset",
+        flex: 1,
+        minWidth: 180,
+        renderCell: (params: GridRenderCellParams<EmployeeAsset>) => assetName(params.row.asset_id),
       },
       {
         field: "assign_reason",
@@ -195,7 +198,7 @@ export default function EmployeeAssetsPage() {
             status={params.row.revoke_assignment ? "revoked" : "active"}
             statusMap="activeInactive"
             customMap={{
-              revoked: { label: "Revoked", color: "error" },
+              revoked: { label: "Returned", color: "default" },
               active: { label: "Active", color: "success" },
             }}
             size="small"
@@ -231,7 +234,7 @@ export default function EmployeeAssetsPage() {
         ),
       },
     ],
-    [handleSelectItem]
+    [handleSelectItem, nameOf, assetName]
   );
 
   // Browse mode: a full-width table of every assignment. Sorting is done
@@ -258,12 +261,12 @@ export default function EmployeeAssetsPage() {
   const detailContent = (
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <DetailPanelHeader
-        breadcrumbs={[{ label: "HR", href: "/hr" }, { label: "Assets", href: "/hr/assets" },
-          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Assignment" : `#${selectedItem?.id}` }] : [])]}
-        title={selectedItem ? `${selectedItem.employee_id} • Asset #${selectedItem.asset_id}` : ""}
+        breadcrumbs={[{ label: "HR", href: "/hr" }, { label: "Employee Assets", href: "/hr/assets" },
+          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Assignment" : nameOf(selectedItem?.employee_id ?? "") }] : [])]}
+        title={selectedItem ? `${nameOf(selectedItem.employee_id)} • ${assetName(selectedItem.asset_id)}` : ""}
         titleIcon={<DevicesIcon color="primary" />}
         isCreating={isCreating} createTitle="New Asset Assignment" noSelectionTitle="Select an Assignment"
-        chips={selectedItem && !isCreating ? [{ label: selectedItem.revoke_assignment ? "Revoked" : "Active", color: selectedItem.revoke_assignment ? ("error" as const) : ("success" as const) }] : []}
+        chips={selectedItem && !isCreating ? [{ label: selectedItem.revoke_assignment ? "Returned" : "Active", color: selectedItem.revoke_assignment ? ("default" as const) : ("success" as const) }] : []}
       />
       <ActionToolbar canCreate={canCreate} canUpdate={canUpdate} canDelete={canDelete} hasSelectedItem={!!selectedItem}
         isCreating={isCreating} isEditing={isEditing} isSaving={isSaving} isFormValid={isFormValid}
@@ -277,13 +280,9 @@ export default function EmployeeAssetsPage() {
         ) : (
           <>
             <FormSection title="Assignment Details" columns={2}>
-              <TextField label="Employee" size="small" select value={formData.employee_id} onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })} disabled={isDisabled || !isCreating} required>
-                {(employees || []).filter((emp) => isLiveEmployee(emp) || emp.employee_id === formData.employee_id).map((emp) => (
-                  <MenuItem key={emp.id} value={emp.employee_id}>{emp.full_name ? `${emp.full_name} (${emp.employee_id})` : emp.employee_id}</MenuItem>
-                ))}
-              </TextField>
+              <EmployeeSelect by="code" value={formData.employee_id} onChange={(code) => setFormData({ ...formData, employee_id: code })} disabled={isDisabled || !isCreating} required />
               <TextField label="Asset" size="small" select value={formData.asset_id || ""} onChange={(e) => setFormData({ ...formData, asset_id: Number(e.target.value) })} disabled={isDisabled || !isCreating} required>
-                {(assetOptions || []).map((a) => (
+                {assetOptions.map((a) => (
                   <MenuItem key={a.id} value={a.id}>{a.inventory_no} — {a.item} ({a.branch_code}){a.status === "in_use" ? " · in use" : ""}</MenuItem>
                 ))}
               </TextField>
@@ -292,7 +291,7 @@ export default function EmployeeAssetsPage() {
               </Box>
               <FormControlLabel
                 control={<Switch checked={formData.revoke_assignment} onChange={(e) => setFormData({ ...formData, revoke_assignment: e.target.checked })} disabled={isDisabled} />}
-                label="Revoke Assignment"
+                label="Returned by the employee"
               />
             </FormSection>
             {selectedItem && !isCreating && !isEditing && (

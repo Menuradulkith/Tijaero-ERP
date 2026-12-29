@@ -8,6 +8,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 from app.db.session import get_db
+from app.auth.dependencies import get_user_branch_filter
 from app.auth.models import User
 from app.auth.rbac import require_permission, Permissions
 
@@ -38,9 +39,10 @@ def list_commissions(
     date_to: Optional[date] = Query(None, description="Filter commissions up to this date"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_VIEW)),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
     return commission_service.get_commissions(
-        db, skip, limit, agent_id, status_filter, search, date_from, date_to
+        db, skip, limit, agent_id, status_filter, search, date_from, date_to, branch_codes=user_branches
     )
 
 
@@ -54,8 +56,9 @@ def list_commissions(
 def get_all_agents_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_VIEW)),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
-    return commission_service.get_all_agents_summary(db)
+    return commission_service.get_all_agents_summary(db, branch_codes=user_branches)
 
 
 @router.get(
@@ -69,8 +72,9 @@ def get_agent_summary(
     agent_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_VIEW)),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
-    return commission_service.get_agent_summary(db, agent_id)
+    return commission_service.get_agent_summary(db, agent_id, branch_codes=user_branches)
 
 
 @router.get(
@@ -84,8 +88,9 @@ def get_pending_commissions_for_agent(
     agent_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_VIEW)),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
-    return commission_service.get_pending_commissions_for_agent(db, agent_id)
+    return commission_service.get_pending_commissions_for_agent(db, agent_id, branch_codes=user_branches)
 
 
 @router.get(
@@ -100,6 +105,7 @@ def get_commission(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_VIEW)),
 ):
+    commission_service.check_scope(db, current_user, commission_id=commission_id)
     return commission_service.get_commission(db, commission_id)
 
 
@@ -132,6 +138,7 @@ def update_commission(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_UPDATE)),
 ):
+    commission_service.check_scope(db, current_user, commission_id=commission_id)
     return commission_service.update_commission(db, commission_id, data)
 
 
@@ -147,7 +154,8 @@ def approve_commission(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.COMMISSION_APPROVAL_APPROVE)),
 ):
-    return commission_service.approve_commission(db, commission_id, current_user.id)
+    commission_service.check_scope(db, current_user, commission_id=commission_id)
+    return commission_service.approve_commission(db, commission_id, current_user.id, user=current_user)
 
 
 @router.post(
@@ -162,6 +170,7 @@ def decline_commission(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.COMMISSION_APPROVAL_APPROVE)),
 ):
+    commission_service.check_scope(db, current_user, commission_id=commission_id)
     return commission_service.decline_commission(db, commission_id, current_user.id)
 
 
@@ -177,6 +186,7 @@ def delete_commission(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_DELETE)),
 ):
+    commission_service.check_scope(db, current_user, commission_id=commission_id)
     return commission_service.delete_commission(db, commission_id)
 
 
@@ -198,9 +208,10 @@ def list_payments(
     search: Optional[str] = Query(None, description="Search by payment no or agent name"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.COMMISSION_PAYMENT_VIEW)),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
     return commission_service.get_payments(
-        db, skip, limit, agent_id, status_filter, search
+        db, skip, limit, agent_id, status_filter, search, branch_codes=user_branches
     )
 
 
@@ -215,6 +226,7 @@ def get_payment_details(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.COMMISSION_PAYMENT_VIEW)),
 ):
+    commission_service.check_scope(db, current_user, payment_id=payment_id)
     return commission_service.get_payment_with_items(db, payment_id)
 
 
@@ -236,6 +248,8 @@ def create_payment(
 
     if not validate_branch_access(current_user, data.branch_code):
         raise HTTPException(status_code=403, detail=f"Access denied to branch: {data.branch_code}")
+    for item in data.items:
+        commission_service.check_scope(db, current_user, commission_id=item.commission_id)
     return commission_service.create_payment(db, data, current_user.id)
 
 
@@ -251,7 +265,8 @@ def verify_payment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE)),
 ):
-    return commission_service.verify_payment(db, payment_id, current_user.id)
+    commission_service.check_scope(db, current_user, payment_id=payment_id)
+    return commission_service.verify_payment(db, payment_id, current_user.id, user=current_user)
 
 
 @router.post(
@@ -266,6 +281,7 @@ def cancel_payment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.COMMISSION_PAYMENT_UPDATE)),
 ):
+    commission_service.check_scope(db, current_user, payment_id=payment_id)
     return commission_service.cancel_payment(db, payment_id, cancelled_by=current_user.id)
 
 
@@ -286,8 +302,9 @@ def get_pending_commissions_report(
     date_to: Optional[date] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_VIEW)),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
-    return commission_service.get_pending_commissions_report(db, agent_id, date_from, date_to)
+    return commission_service.get_pending_commissions_report(db, agent_id, date_from, date_to, branch_codes=user_branches)
 
 
 @router.get(
@@ -303,8 +320,9 @@ def get_agent_summary_report(
     date_to: Optional[date] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_VIEW)),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
-    return commission_service.get_agent_summary_report(db, agent_id, date_from, date_to)
+    return commission_service.get_agent_summary_report(db, agent_id, date_from, date_to, branch_codes=user_branches)
 
 
 @router.get(
@@ -321,5 +339,6 @@ def get_payment_history_report(
     limit: int = Query(100, ge=1, le=100000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.AGENT_COMMISSION_VIEW)),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
-    return commission_service.get_payment_history_report(db, agent_id, date_from, date_to, skip, limit)
+    return commission_service.get_payment_history_report(db, agent_id, date_from, date_to, skip, limit, branch_codes=user_branches)

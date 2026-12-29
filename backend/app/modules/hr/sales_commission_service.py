@@ -20,6 +20,8 @@ from app.modules.sales.models import Invoice, InvoiceItems, SaleReturn
 from app.modules.products.models import Product
 from app.modules.employees.models import Employee, EmployeeSalaryProfile
 from app.auth.models import Branch, User
+from app.common.audit import log_audit
+from app.modules.hr.locks import lock_key, payroll_inputs
 
 
 class SalesCommissionService:
@@ -151,8 +153,11 @@ class SalesCommissionService:
         start_date, end_date = self._get_period_dates(year, month)
         month_name = self._get_month_name(year, month)
 
+        lock_key(self.db, f"sales-summary-{year}-{month}")   # two at once would both insert the same month
         # Get branches to process
         if data.branch_code:
+            if not self.db.query(Branch.id).filter(Branch.branch_code == data.branch_code).first():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Branch '{data.branch_code}' not found")
             branches = [data.branch_code]
         elif branch_codes is not None:
             branches = list(branch_codes)
@@ -169,7 +174,7 @@ class SalesCommissionService:
                 MonthlyBranchSalesSummary.branch_code == branch_code,
                 MonthlyBranchSalesSummary.fiscal_year == year,
                 MonthlyBranchSalesSummary.fiscal_month == month,
-            ).first()
+            ).with_for_update().first()   # finalizing at the same moment must not be overwritten
 
             if existing and existing.status != "draft":
                 # Skip if already finalized
@@ -326,6 +331,8 @@ class SalesCommissionService:
         summary.finalized_at = tz.now()
         summary.updated_at = tz.now()
 
+        log_audit(self.db, user_id=user_id, action="finalize", entity_type="sales_summary", entity_id=summary.id,
+                  changes={"month": summary.month_name, "branch": summary.branch_code, "gross_profit": str(summary.gross_profit)})
         self.db.commit()
         self.db.refresh(summary)
 
@@ -359,6 +366,8 @@ class SalesCommissionService:
                 detail="Summary must be finalized before calculating commissions"
             )
 
+        # An officer of two branches gets one commission a month: both branches' calculations take turns
+        lock_key(self.db, f"commission-{summary.fiscal_year}-{summary.fiscal_month}")
         # Check if commissions already exist for this summary
         existing_commissions = self.db.query(SalesOfficerMonthlyCommission).filter(
             SalesOfficerMonthlyCommission.monthly_sales_summary_id == summary_id
@@ -490,6 +499,8 @@ class SalesCommissionService:
             commission.remarks = data.remarks
         commission.updated_at = tz.now()
 
+        log_audit(self.db, user_id=user_id, action="approve", entity_type="sales_commission", entity_id=commission.id,
+                  changes={"employee": commission.employee_id, "amount": str(commission.individual_commission_amount)})
         self.db.commit()
         self.db.refresh(commission)
         return self._commission_to_response(commission)
@@ -538,6 +549,8 @@ class SalesCommissionService:
         commission.remarks = f"Rejected: {data.rejection_reason}"
         commission.updated_at = tz.now()
 
+        log_audit(self.db, user_id=user_id, action="reject", entity_type="sales_commission", entity_id=commission.id,
+                  changes={"employee": commission.employee_id, "reason": data.rejection_reason})
         self.db.commit()
         self.db.refresh(commission)
         return self._commission_to_response(commission)
@@ -550,7 +563,8 @@ class SalesCommissionService:
         self,
         fiscal_year: int,
         fiscal_month: int,
-        employee_id: Optional[int] = None
+        employee_id: Optional[int] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> List[schemas.SalesOfficerCommissionResponse]:
         """
         Get approved commissions ready for payroll inclusion.
@@ -565,15 +579,20 @@ class SalesCommissionService:
         if employee_id:
             query = query.filter(SalesOfficerMonthlyCommission.employee_id == employee_id)
 
+        if branch_codes is not None:
+            query = query.filter(SalesOfficerMonthlyCommission.branch_code.in_(branch_codes))
+
         commissions = query.all()
         return [self._commission_to_response(c) for c in commissions]
 
     def mark_commission_as_paid(
         self,
         commission_id: int,
-        payroll_id: int
+        payroll_id: int,
+        user_id: int = 0,
     ) -> schemas.SalesOfficerCommissionResponse:
         """Mark commission as paid and link to payroll record"""
+        payroll_inputs(self.db)   # a run may be putting it into someone's pay
         commission = self.db.query(SalesOfficerMonthlyCommission).filter(
             SalesOfficerMonthlyCommission.id == commission_id
         ).with_for_update().first()
@@ -583,6 +602,10 @@ class SalesCommissionService:
         if commission.status != "approved":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Only an approved commission can be marked paid (current status: {commission.status})")
         from app.modules.employees.models import EmployeePayroll
+        if commission.paid_in_payroll_id and commission.paid_in_payroll_id != payroll_id:
+            batch_no = self.db.query(EmployeePayroll.payroll_batch_no).filter(EmployeePayroll.id == commission.paid_in_payroll_id).scalar()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"This commission is already in payroll {batch_no}; it is marked paid when that payroll is paid")
         rec = self.db.query(EmployeePayroll).filter(EmployeePayroll.id == payroll_id).first()
         if not rec:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payroll record not found")
@@ -598,6 +621,8 @@ class SalesCommissionService:
         commission.paid_in_payroll_id = payroll_id
         commission.updated_at = tz.now()
 
+        log_audit(self.db, user_id=user_id, action="mark_paid", entity_type="sales_commission", entity_id=commission.id,
+                  changes={"payroll_id": payroll_id, "amount": str(commission.individual_commission_amount)})
         self.db.commit()
         self.db.refresh(commission)
         return self._commission_to_response(commission)
@@ -637,7 +662,7 @@ class SalesCommissionService:
         """Get a single summary with its commissions"""
         summary = self.db.query(MonthlyBranchSalesSummary).filter(
             MonthlyBranchSalesSummary.id == summary_id
-        ).with_for_update().first()
+        ).first()
 
         if not summary:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Summary not found")
@@ -701,32 +726,34 @@ class SalesCommissionService:
     # Dashboard / Analytics
     # =========================================================================
 
-    def get_dashboard_stats(self) -> schemas.CommissionDashboardStats:
-        """Get overview statistics for commission dashboard"""
+    def get_dashboard_stats(self, branch_codes: Optional[List[str]] = None) -> schemas.CommissionDashboardStats:
+        """Get overview statistics for commission dashboard (only `branch_codes` when given)"""
+        summary_scope = [] if branch_codes is None else [MonthlyBranchSalesSummary.branch_code.in_(branch_codes)]
+        scope = [] if branch_codes is None else [SalesOfficerMonthlyCommission.branch_code.in_(branch_codes)]
         # Summary counts
         pending_summaries = self.db.query(func.count(MonthlyBranchSalesSummary.id)).filter(
-            MonthlyBranchSalesSummary.status == "draft"
+            MonthlyBranchSalesSummary.status == "draft", *summary_scope
         ).scalar() or 0
 
         finalized_summaries = self.db.query(func.count(MonthlyBranchSalesSummary.id)).filter(
-            MonthlyBranchSalesSummary.status.in_(["finalized", "commission_calculated"])
+            MonthlyBranchSalesSummary.status.in_(["finalized", "commission_calculated"]), *summary_scope
         ).scalar() or 0
 
         # Commission counts and amounts
         pending_comms = self.db.query(
             func.count(SalesOfficerMonthlyCommission.id),
             func.coalesce(func.sum(SalesOfficerMonthlyCommission.individual_commission_amount), 0)
-        ).filter(SalesOfficerMonthlyCommission.status == "pending").first()
+        ).filter(SalesOfficerMonthlyCommission.status == "pending", *scope).first()
 
         approved_comms = self.db.query(
             func.count(SalesOfficerMonthlyCommission.id),
             func.coalesce(func.sum(SalesOfficerMonthlyCommission.individual_commission_amount), 0)
-        ).filter(SalesOfficerMonthlyCommission.status == "approved").first()
+        ).filter(SalesOfficerMonthlyCommission.status == "approved", *scope).first()
 
         paid_comms = self.db.query(
             func.count(SalesOfficerMonthlyCommission.id),
             func.coalesce(func.sum(SalesOfficerMonthlyCommission.individual_commission_amount), 0)
-        ).filter(SalesOfficerMonthlyCommission.status == "paid").first()
+        ).filter(SalesOfficerMonthlyCommission.status == "paid", *scope).first()
 
         return schemas.CommissionDashboardStats(
             total_summaries_pending=pending_summaries,

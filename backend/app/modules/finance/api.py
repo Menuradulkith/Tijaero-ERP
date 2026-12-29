@@ -52,6 +52,9 @@ def _invoice_branch_guard(db: Session, user: User, fk: str, payment_id: int, lab
     from app.modules.sales.models import Invoice
 
     branch = db.query(Invoice.branch_code).filter(getattr(Invoice, fk) == payment_id).limit(1).scalar()
+    if branch is None and fk == "card_payment_id":   # entered by hand: it names its invoice instead
+        branch = db.query(Invoice.branch_code).join(models.CardPayments, models.CardPayments.invoice_no == Invoice.invoice_no).filter(
+            models.CardPayments.id == payment_id).limit(1).scalar()
     if branch and not validate_branch_access(user, branch):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{label} with id {payment_id} not found")
 
@@ -83,6 +86,32 @@ def create_bank_deposit(
         exclude_user_id=current_user.id,
     )
     return created
+
+# Before /{id}: FastAPI matches in order and would read "export-csv" as an id.
+@router.get("/bank-deposits/export-csv", summary="Export Bank Deposits to CSV", dependencies=[Depends(require_permission(*Permissions.BANK_DEPOSIT_VIEW))])
+def export_bank_deposits_csv(
+    branch_code: Optional[str] = None,
+    db: Session = Depends(get_db),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
+):
+    """Export bank deposits to CSV."""
+    scoped_branch = _enforce_branch_scope(branch_code, user_branches)
+    scoped_codes = _scoped_branch_codes(user_branches)
+    query = db.query(models.BankDeposits)
+    if scoped_branch:
+        query = query.filter(models.BankDeposits.branch_code == scoped_branch)
+    elif scoped_codes:
+        query = query.filter(models.BankDeposits.branch_code.in_(scoped_codes))
+    query = query.order_by(models.BankDeposits.created_date.desc())
+    rows = query.limit(100000).all()
+    return build_csv_response(
+        filename="bank_deposits",
+        headers=["Deposit No", "Date", "Amount", "Bank", "Reference", "Verified", "Branch"],
+        rows=[
+            [r.id, r.created_date, r.deposits_amount, r.bank_name, r.invoice_no, r.verified, r.branch_code]
+            for r in rows
+        ],
+    )
 
 @router.get("/bank-deposits/{deposit_id}", response_model=schemas.BankDeposit, dependencies=[Depends(require_permission(*Permissions.BANK_DEPOSIT_VIEW))])
 def get_bank_deposit(
@@ -159,6 +188,13 @@ def create_card_payment(
     # Card payments carry no branch_code (not on the schema or the model), so
     # there is no branch to validate here — attempting to read payment.branch_code
     # previously raised AttributeError on every create.
+    if payment.invoice_no:
+        from app.modules.sales.models import Invoice
+        invoice = db.query(Invoice.branch_code).filter(Invoice.invoice_no == payment.invoice_no).first()
+        if invoice is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Invoice {payment.invoice_no} not found")
+        if not validate_branch_access(current_user, invoice.branch_code):
+            raise HTTPException(status_code=403, detail=f"Access denied to branch: {invoice.branch_code}")
     payment_service = service.CardPaymentService(db)
     created = payment_service.create_payment(payment, created_by=current_user.id)
     if payment.invoice_no:
@@ -360,6 +396,38 @@ def create_expense(
         raise HTTPException(status_code=403, detail=f"Access denied to branch: {expense.branch_code}")
     return service.ExpenseService(db).create_expense(expense, submitted_by=current_user.id)
 
+# Before /{id}: FastAPI matches in order and would read "export-csv" as an id.
+@router.get("/expenses/export-csv", summary="Export Expenses to CSV", dependencies=[Depends(require_permission(*Permissions.EXPENSE_VIEW))])
+def export_expenses_csv(
+    branch_code: Optional[str] = None,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+    db: Session = Depends(get_db),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
+):
+    """Export expenses to CSV."""
+    scoped_branch = _enforce_branch_scope(branch_code, user_branches)
+    scoped_codes = _scoped_branch_codes(user_branches)
+    query = db.query(models.Expenses)
+    if scoped_branch:
+        query = query.filter(models.Expenses.branch_code == scoped_branch)
+    elif scoped_codes:
+        query = query.filter(models.Expenses.branch_code.in_(scoped_codes))
+    if date_from:
+        query = query.filter(models.Expenses.created_date >= date_from)
+    if date_to:
+        query = query.filter(models.Expenses.created_date <= date_to)
+    query = query.order_by(models.Expenses.created_date.desc())
+    rows = query.limit(100000).all()
+    return build_csv_response(
+        filename="expenses",
+        headers=["Expense No", "Category", "Amount", "Method", "Status", "Date", "Remarks", "Branch"],
+        rows=[
+            [r.expenses_no, r.expense_category, r.expense_amount, r.expenses_method, r.status, r.created_date, r.remarks, r.branch_code]
+            for r in rows
+        ],
+    )
+
 @router.put("/expenses/{expense_id}", response_model=schemas.Expense, dependencies=[Depends(require_permission(*Permissions.EXPENSE_UPDATE))])
 def update_expense(
     expense_id: int,
@@ -371,7 +439,7 @@ def update_expense(
     expense = expense_service.get_expense(expense_id)
     if expense.branch_code and not validate_branch_access(current_user, expense.branch_code):
         raise HTTPException(status_code=403, detail=f"Access denied to branch: {expense.branch_code}")
-    return expense_service.update_expense(expense_id, data)
+    return expense_service.update_expense(expense_id, data, updated_by=current_user.id)
 
 @router.get("/expenses/{expense_id}", response_model=schemas.Expense, dependencies=[Depends(require_permission(*Permissions.EXPENSE_VIEW))])
 def get_expense(
@@ -421,7 +489,7 @@ def delete_expense(
     _expense = svc.get_expense(expense_id)
     if _expense.branch_code and not validate_branch_access(current_user, _expense.branch_code):
         raise HTTPException(status_code=403, detail=f"Access denied to branch: {_expense.branch_code}")
-    svc.delete_expense(expense_id)
+    svc.delete_expense(expense_id, deleted_by=current_user.id)
     return {"message": "Expense deleted successfully"}
 
 @router.post("/expenses/{expense_id}/submit", response_model=schemas.Expense, dependencies=[Depends(require_permission(*Permissions.EXPENSE_UPDATE))])
@@ -598,10 +666,10 @@ def get_advance_payment(
 def get_customer_advances(
     customer_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
     advance_service = service.CustomerAdvancePaymentService(db)
-    return advance_service.get_customer_advances(customer_id)
+    return advance_service.get_customer_advances(customer_id, branch_codes=user_branches)
 
 @router.get("/advance-payments", response_model=List[schemas.CustomerAdvancePayment], dependencies=[Depends(require_permission(*Permissions.CUSTOMER_ADVANCE_VIEW))])
 def list_all_advance_payments(
@@ -658,27 +726,31 @@ def get_credit_note(
     current_user: User = Depends(get_current_active_user),
 ):
     credit_note_service = service.CustomerCreditNoteService(db)
-    return credit_note_service.get_credit_note(credit_note_id)
+    note = credit_note_service.get_credit_note(credit_note_id)
+    branch = credit_note_service.branch_of(note)
+    if branch and not validate_branch_access(current_user, branch):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Credit note with id {credit_note_id} not found")
+    return note
 
 @router.get("/customers/{customer_id}/credit-notes", response_model=List[schemas.CustomerCreditNote], dependencies=[Depends(require_permission(*Permissions.CREDIT_NOTE_VIEW))])
 def get_customer_credit_notes(
     customer_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
     """Get all credit notes for a customer"""
     credit_note_service = service.CustomerCreditNoteService(db)
-    return credit_note_service.get_customer_credit_notes(customer_id)
+    return credit_note_service.get_customer_credit_notes(customer_id, branch_codes=user_branches)
 
 @router.get("/credit-notes", response_model=List[schemas.CustomerCreditNote], dependencies=[Depends(require_permission(*Permissions.CREDIT_NOTE_VIEW))])
 def list_all_credit_notes(
     customer_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
     """List all credit notes with optional customer filter"""
     credit_note_service = service.CustomerCreditNoteService(db)
-    return credit_note_service.list_all_credit_notes(customer_id=customer_id)
+    return credit_note_service.list_all_credit_notes(customer_id=customer_id, branch_codes=user_branches)
 
 @router.get("/customers/{customer_id}/credit-balance", dependencies=[Depends(require_permission(*Permissions.CREDIT_NOTE_VIEW))])
 def get_customer_credit_balance(
@@ -932,64 +1004,6 @@ def export_cashbook_csv(
         rows=[
             [e.transaction_date, e.entry_type, e.reference_no, e.description, e.party_name, e.payment_method, e.money_in, e.money_out, e.running_balance, e.branch_code]
             for e in report.entries
-        ],
-    )
-
-
-@router.get("/expenses/export-csv", summary="Export Expenses to CSV", dependencies=[Depends(require_permission(*Permissions.EXPENSE_VIEW))])
-def export_expenses_csv(
-    branch_code: Optional[str] = None,
-    date_from: Optional[date] = None,
-    date_to: Optional[date] = None,
-    db: Session = Depends(get_db),
-    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
-):
-    """Export expenses to CSV."""
-    scoped_branch = _enforce_branch_scope(branch_code, user_branches)
-    scoped_codes = _scoped_branch_codes(user_branches)
-    query = db.query(models.Expenses)
-    if scoped_branch:
-        query = query.filter(models.Expenses.branch_code == scoped_branch)
-    elif scoped_codes:
-        query = query.filter(models.Expenses.branch_code.in_(scoped_codes))
-    if date_from:
-        query = query.filter(models.Expenses.created_date >= date_from)
-    if date_to:
-        query = query.filter(models.Expenses.created_date <= date_to)
-    query = query.order_by(models.Expenses.created_date.desc())
-    rows = query.limit(100000).all()
-    return build_csv_response(
-        filename="expenses",
-        headers=["Expense No", "Category", "Amount", "Method", "Status", "Date", "Remarks", "Branch"],
-        rows=[
-            [r.expenses_no, r.expense_category, r.expense_amount, r.expenses_method, r.status, r.created_date, r.remarks, r.branch_code]
-            for r in rows
-        ],
-    )
-
-
-@router.get("/bank-deposits/export-csv", summary="Export Bank Deposits to CSV", dependencies=[Depends(require_permission(*Permissions.BANK_DEPOSIT_VIEW))])
-def export_bank_deposits_csv(
-    branch_code: Optional[str] = None,
-    db: Session = Depends(get_db),
-    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
-):
-    """Export bank deposits to CSV."""
-    scoped_branch = _enforce_branch_scope(branch_code, user_branches)
-    scoped_codes = _scoped_branch_codes(user_branches)
-    query = db.query(models.BankDeposits)
-    if scoped_branch:
-        query = query.filter(models.BankDeposits.branch_code == scoped_branch)
-    elif scoped_codes:
-        query = query.filter(models.BankDeposits.branch_code.in_(scoped_codes))
-    query = query.order_by(models.BankDeposits.created_date.desc())
-    rows = query.limit(100000).all()
-    return build_csv_response(
-        filename="bank_deposits",
-        headers=["Deposit No", "Date", "Amount", "Bank", "Reference", "Verified", "Branch"],
-        rows=[
-            [r.id, r.created_date, r.deposits_amount, r.bank_name, r.invoice_no, r.verified, r.branch_code]
-            for r in rows
         ],
     )
 

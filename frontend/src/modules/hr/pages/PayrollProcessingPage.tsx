@@ -582,7 +582,7 @@ export default function PayrollProcessingPage() {
       <DetailPanelHeader
         breadcrumbs={[
           { label: "HR" },
-          { label: "Payroll Processing" },
+          { label: "Run Payroll", href: "/hr/payroll-processing" },
           ...(selectedBatch ? [{ label: selectedBatch.batch_no }] : []),
         ]}
         title={selectedBatch?.batch_no ?? ""}
@@ -841,7 +841,7 @@ export default function PayrollProcessingPage() {
   return (
     <>
       <MasterDetailLayout
-        title="Payroll Processing"
+        title="Run Payroll"
         titleSlot={
           isDetailMode ? (
             <Button

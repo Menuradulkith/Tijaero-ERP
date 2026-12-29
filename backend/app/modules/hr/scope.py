@@ -40,9 +40,21 @@ def employee_names(db: Session, codes) -> Dict[str, str]:
     return {code: (f"{first or ''} {last or ''}".strip() or code) if (first or last) else code for code, first, last in rows}
 
 
-def need_employee(db: Session, user: Optional[User], *, code: Optional[str] = None, pk: Optional[int] = None) -> None:
-    """403 when the employee's branch is outside the user's scope. An unknown employee is left to the
-    service (which answers 404)."""
+def not_self(db: Session, user: Optional[User], what: str, *, code: Optional[str] = None, pk: Optional[int] = None) -> None:
+    """Nobody changes their own pay, loans, leave days or working hours: a colleague does it (superusers are exempt)."""
+    if user is None or user.is_superuser:
+        return
+    q = db.query(Employee.id).filter(Employee.user_id == user.id)
+    if q.filter(Employee.employee_id == code if code is not None else Employee.id == pk).first():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"You cannot {what} for yourself. Ask another HR user.")
+
+
+def need_employee(db: Session, user: Optional[User], *, code: Optional[str] = None, pk: Optional[int] = None,
+                  own: Optional[str] = None) -> None:
+    """403 when the employee's branch is outside the user's scope, or (with ``own``) when it is the user's own
+    record. An unknown employee is left to the service (which answers 404)."""
+    if own:
+        not_self(db, user, own, code=code, pk=pk)
     branches = branches_of(user)
     if branches is None or (code is None and pk is None):
         return
@@ -53,10 +65,10 @@ def need_employee(db: Session, user: Optional[User], *, code: Optional[str] = No
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Access denied to branch: {row[0]}")
 
 
-def need_row(db: Session, user: Optional[User], model, row_id: int, column, by: str = "code") -> None:
+def need_row(db: Session, user: Optional[User], model, row_id: int, column, by: str = "code", own: Optional[str] = None) -> None:
     """need_employee for an existing row, looked up by its id (a missing row is left to the service)."""
-    if branches_of(user) is None:
+    if branches_of(user) is None:   # superuser: no branch limit, no own-record rule
         return
     ref = db.query(column).filter(model.id == row_id).scalar()
     if ref is not None:
-        need_employee(db, user, **({"code": ref} if by == "code" else {"pk": ref}))
+        need_employee(db, user, **({"code": ref} if by == "code" else {"pk": ref}), own=own)

@@ -25,6 +25,7 @@ from app.core import timezone as tz
 
 from . import accounting_schemas as schemas
 from .accounting_models import ChartOfAccounts, JournalEntry, RecurringJournal, RecurringJournalLine
+from .guards import refuse_repeat
 from .posting_rules import PostingRuleResolver
 
 CENT = Decimal("0.01")
@@ -87,6 +88,9 @@ class RecurringJournalService:
 
     def create(self, data: schemas.RecurringJournalCreate, user_id: int) -> RecurringJournal:
         self._validate(data)
+        refuse_repeat(self.db, RecurringJournal, "recurring journal", {
+            "name": data.name.strip(), "description": data.description.strip(), "branch_code": data.branch_code,
+            "frequency": data.frequency, "next_date": data.next_date}, lines=data.lines)
         t = RecurringJournal(
             name=data.name.strip(), description=data.description.strip(), branch_code=data.branch_code,
             frequency=data.frequency, next_date=data.next_date, end_date=data.end_date,
@@ -103,7 +107,7 @@ class RecurringJournalService:
         return t
 
     def update(self, template_id: int, data: schemas.RecurringJournalUpdate, user_id: int) -> RecurringJournal:
-        t = self.db.query(RecurringJournal).filter(RecurringJournal.id == template_id).first()
+        t = self.db.query(RecurringJournal).filter(RecurringJournal.id == template_id).with_for_update().first()
         if t is None:
             raise _bad("Recurring journal not found", status.HTTP_404_NOT_FOUND)
         fields = data.model_dump(exclude_unset=True)
@@ -222,6 +226,9 @@ class OpeningBalanceService:
             ))
         if len(lines) < 2:
             raise _bad("Enter at least two balances (or one, balanced against opening balance equity).")
+        refuse_repeat(self.db, JournalEntry, "opening balance entry", {
+            "entry_date": data.entry_date, "entry_type": "Opening", "branch_code": data.branch_code,
+            "total_debit": sum((l.debit_amount for l in lines), Decimal("0"))}, lines=lines)
         je = JournalEntryService(self.db).create_journal_entry(
             schemas.JournalEntryCreate(
                 entry_date=data.entry_date, entry_type="Opening", branch_code=data.branch_code,

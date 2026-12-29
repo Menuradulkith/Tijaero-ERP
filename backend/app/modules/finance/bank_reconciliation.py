@@ -21,12 +21,14 @@ from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.common.audit import diff_changes, log_audit
 from app.core import timezone as tz
 
 from . import accounting_schemas as schemas
+from .guards import COA_LOCK, serialize
 from .accounting_models import (
     BankAccount,
     BankReconciliationMatch,
@@ -81,8 +83,12 @@ class BankReconciliationService:
             book_balance=self._gl_balance(ba.account_id), last_reconciled_to=last, open_statements=int(open_count or 0),
         )
 
-    def list_accounts(self) -> List[schemas.BankAccountResponse]:
-        rows = self.db.query(BankAccount).order_by(BankAccount.is_active.desc(), BankAccount.name).all()
+    def list_accounts(self, branch_codes: Optional[List[str]] = None) -> List[schemas.BankAccountResponse]:
+        """``branch_codes`` (a branch-limited user): their branches' accounts plus the company-wide ones."""
+        q = self.db.query(BankAccount)
+        if branch_codes is not None:
+            q = q.filter(or_(BankAccount.branch_code.is_(None), BankAccount.branch_code.in_(branch_codes)))
+        rows = q.order_by(BankAccount.is_active.desc(), BankAccount.name).all()
         return [self._account_response(b) for b in rows]
 
     def _next_bank_code(self) -> Tuple[str, Optional[int]]:
@@ -94,6 +100,7 @@ class BankReconciliationService:
         raise _bad("No free account code between 1021 and 1099 for a new bank account.")
 
     def create_account(self, data: schemas.BankAccountCreate, user_id: int) -> schemas.BankAccountResponse:
+        serialize(self.db, COA_LOCK)   # the next free account code is taken by one request at a time
         if data.account_id:
             acc = self.db.query(ChartOfAccounts).filter(ChartOfAccounts.id == data.account_id).first()
             if acc is None or not acc.is_active:
@@ -127,6 +134,9 @@ class BankReconciliationService:
             is_active=True, created_by=user_id,
         )
         self.db.add(ba)
+        self.db.flush()
+        log_audit(self.db, user_id=user_id or 0, action="create", entity_type="bank_account", entity_id=ba.id,
+                  changes={"name": ba.name, "account_code": acc.account_code, "account_number": ba.account_number})
         self.db.commit()
         self.db.refresh(ba)
         return self._account_response(ba)
@@ -139,8 +149,11 @@ class BankReconciliationService:
                 BankStatement.bank_account_id == ba.id, BankStatement.status == "reconciled"
             ).first():
                 raise _bad("This account already has reconciled statements; its start date can't move.")
+        changes = diff_changes({k: getattr(ba, k) for k in fields}, fields)
         for k, v in fields.items():
             setattr(ba, k, v)
+        if changes:
+            log_audit(self.db, user_id=user_id or 0, action="update", entity_type="bank_account", entity_id=ba.id, changes=changes)
         ba.updated_by = user_id
         self.db.commit()
         self.db.refresh(ba)
@@ -176,6 +189,8 @@ class BankReconciliationService:
 
     def create_statement(self, data: schemas.BankStatementCreate, user_id: int) -> schemas.BankStatementDetail:
         ba = self._get_account(data.bank_account_id)
+        # One statement of an account at a time: the number and overlap checks below must see the other one.
+        self.db.query(BankAccount.id).filter(BankAccount.id == ba.id).with_for_update().first()
         if data.date_from > data.date_to:
             raise _bad("The statement's start date is after its end date.")
         for ln in data.lines:

@@ -164,6 +164,8 @@ export interface EmployeeListItem {
   reports_to_id: number | null;
   reports_to_name: string | null;
   profile_picture_path: string | null;
+  /** false = HR record only, the person cannot sign in */
+  has_login: boolean;
 }
 
 export interface EmployeeProfile {
@@ -211,6 +213,8 @@ export interface EmployeeProfile {
 }
 
 export interface EmployeeDetail extends EmployeeListItem, EmployeeProfile {
+  first_name: string | null;
+  last_name: string | null;
   version?: string | null;
   shift_name: string | null;
   service_years: number | null;
@@ -222,8 +226,12 @@ export interface EmployeeDetail extends EmployeeListItem, EmployeeProfile {
   counts: Record<string, number>;
 }
 
-export type EmployeeCreateInput = Partial<EmployeeProfile> & { user_id: number; employee_id: string };
-export type EmployeeUpdateInput = Partial<EmployeeProfile> & { expected_version?: string | null };
+/** Link an existing login (user_id + employee_id), or give a name; then a blank employee_id is generated. */
+export type EmployeeCreateInput = Partial<EmployeeProfile> & { user_id?: number; first_name?: string; last_name?: string; employee_id?: string };
+export type EmployeeUpdateInput = Partial<EmployeeProfile> & { first_name?: string; last_name?: string; expected_version?: string | null };
+
+/** What an employee record can still lack (the "to do" links on the HR home page) */
+export type EmployeeGap = "department" | "designation" | "salary" | "bank";
 
 export interface SeparationInput {
   exit_type: "resignation" | "termination" | "retirement" | "end_of_contract" | "death" | "other";
@@ -273,6 +281,17 @@ export interface Attrition {
   leaver_list: { employee_pk: number; employee_id: string; name: string | null; exit_type: string | null; last_working_date: string; reason: string | null }[];
 }
 
+export interface OverviewBatch { id: number; batch_no: string; status: string; month: number; year: number }
+export interface HROverview {
+  today: { date: string; employees: number; present: number; on_leave: number; not_marked: number };
+  setup: {
+    departments: number; designations: number; employment_types: number; shifts: number; leave_types: number;
+    holidays_this_year: number; holidays_next_year: number;
+  };
+  missing: Record<EmployeeGap, number>;
+  payroll: { month: number; year: number; current: OverviewBatch | null; unfinished: OverviewBatch | null };
+}
+
 const clean = <T extends object>(p?: T) =>
   p ? (Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== null && v !== "")) as T) : undefined;
 
@@ -314,7 +333,7 @@ export const leaveAllocationApi = {
 
 export const employeeCoreApi = {
   paged: async (params: {
-    q?: string; department_id?: number; designation_id?: number; employment_type_id?: number; branch_code?: string; status?: string;
+    q?: string; department_id?: number; designation_id?: number; employment_type_id?: number; branch_code?: string; status?: string; missing?: EmployeeGap;
     sort_by?: string; order?: "asc" | "desc"; page?: number; size?: number;
   }) => (await apiClient.get<Page<EmployeeListItem>>("/employees/paged", { params: clean(params) })).data,
   get: async (id: number) => (await apiClient.get<EmployeeDetail>(`/employees/${id}`)).data,
@@ -355,4 +374,8 @@ export const hrReportsApi = {
   expiring: async (days = 60) => (await apiClient.get<Expiring>("/hr/reports/expiring", { params: { days } })).data,
   leaveSummary: async (year?: number) => (await apiClient.get<LeaveSummary>("/hr/reports/leave-summary", { params: clean({ year }) })).data,
   attrition: async (year?: number) => (await apiClient.get<Attrition>("/hr/reports/attrition", { params: clean({ year }) })).data,
+};
+
+export const hrOverviewApi = {
+  get: async () => (await apiClient.get<HROverview>("/hr/overview")).data,
 };

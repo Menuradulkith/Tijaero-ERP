@@ -196,6 +196,7 @@ def leave_days(
     emp = db.query(Employee).filter(Employee.employee_id == employee_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
+    LeavePolicyService._need_branch(user, emp)
     if to_date < from_date:
         raise HTTPException(status_code=400, detail="To date must be on or after the from date")
     if (to_date - from_date).days > 366:
@@ -255,6 +256,12 @@ def report_attrition(year: int = Query(default_factory=lambda: tz.today().year, 
 EMP_VIEW = Depends(require_permission(*Permissions.EMPLOYEE_VIEW))
 
 
+@router.get("/overview")
+def hr_overview(db: Session = Depends(get_db), branches: Optional[List[str]] = Depends(get_user_branch_filter)):
+    """Counts for the HR home page: setup progress, today, and where this month's payroll stands."""
+    return reports.overview(db, branches)
+
+
 def _sens_view(user: User) -> bool:
     return user_has_permission(user, *Permissions.EMPLOYEE_SENSITIVE_VIEW)
 
@@ -271,13 +278,14 @@ def list_employees_paged(
     employment_type_id: Optional[int] = Query(None, ge=1, le=2_147_483_647),
     branch_code: Optional[str] = Query(None, max_length=20),
     status_filter: Optional[Literal["live", "active", "probation", "notice_period", "resigned", "terminated", "retired", "inactive"]] = Query(None, alias="status"),
+    missing: Optional[Literal["department", "designation", "salary", "bank"]] = None,
     sort_by: Optional[Literal["employee_id", "name", "status", "date_of_joining", "department"]] = None,
     order: Literal["asc", "desc"] = "asc",
     page: int = Query(1, ge=1, le=1_000_000), size: int = Query(25, ge=1, le=200),
     db: Session = Depends(get_db), branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
     return EmployeeService(db).list_paged(branches, page, size, sort_by, order, q=q, department_id=department_id, designation_id=designation_id,
-                                          branch_code=branch_code, status_=status_filter, employment_type_id=employment_type_id)
+                                          branch_code=branch_code, status_=status_filter, employment_type_id=employment_type_id, missing=missing)
 
 
 @employee_router.get("/", response_model=List[s.EmployeeListItem], dependencies=[EMP_VIEW])

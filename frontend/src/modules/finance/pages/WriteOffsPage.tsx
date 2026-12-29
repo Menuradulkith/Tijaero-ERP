@@ -256,7 +256,7 @@ export default function WriteOffsPage() {
                 : limit === null
                   ? "You have no write-off limit."
                   : limit !== undefined
-                    ? `Your limit: ${fmt(limit)}`
+                    ? `Your limit per invoice: ${fmt(limit)}`
                     : " "
           }
         />

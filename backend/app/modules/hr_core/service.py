@@ -1,4 +1,6 @@
 """Core HR business logic: masters, leave allocation / balances, employee master."""
+import re
+import secrets
 import uuid
 from datetime import date, datetime, timedelta
 from math import ceil
@@ -6,17 +8,22 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.models import Branch, User
+from app.auth.rbac import Permissions, user_has_permission
 from app.common.audit import log_audit
 from app.common.concurrency import ensure_not_stale
 from app.core import timezone as tz
 from app.core.config import settings
+from app.core.security import get_password_hash
+from app.auth import user_access
 from app.modules.attendance.models import Leaves
-from app.modules.employees.models import Employee
+from app.modules.employees.models import Employee, EmployeeSalaryProfile
+from app.modules.hr.locks import lock_approval, lock_key, payroll_inputs
+from app.modules.hr.scope import not_self
 from app.modules.hr_core import models as m
 from app.modules.hr_core import schemas as s
 
@@ -66,6 +73,9 @@ _UNIQUE_MESSAGES = {
     "uq_employees_etf_ci": "Another employee already has this ETF number",
     "employees_employee_id_key": "This employee ID is already in use",
     "employees_user_id_key": "This user already has an employee record",
+    # the account of someone without a login takes its username and employee ID from the employee code
+    "uq_accounts_user_employee_id_ci": "This employee ID is already in use",
+    "uq_accounts_user_username_ci": "This employee ID is already in use",
 }
 
 
@@ -76,11 +86,11 @@ def _flush(db: Session) -> None:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        text = str(getattr(exc, "orig", exc))
+        reason = str(getattr(exc, "orig", exc))
         for name, message in _UNIQUE_MESSAGES.items():
-            if name in text:
+            if name in reason:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
-        if "foreign key" in text.lower():
+        if "foreign key" in reason.lower():
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A referenced record does not exist")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The record conflicts with existing data")
 
@@ -202,6 +212,8 @@ class OrgService:
     def update_department(self, dept_id: int, data: s.DepartmentUpdate, user_id: int) -> dict:
         row = _get(self.db, m.HRDepartment, dept_id, "Department", lock=True)
         _stale(row, data.expected_version, "Department")
+        if data.parent_id:
+            lock_key(self.db, "hr-department-tree")   # two moves at once could close a loop
         self._check_dept_refs(data, own_id=row.id)
         self._dept_dups(data, row.id)
         if row.active and not data.active:
@@ -598,6 +610,8 @@ class LeavePolicyService:
     def upsert_allocation(self, data: s.LeaveAllocationIn, user_id: int, actor: Optional[User] = None) -> dict:
         emp = _get(self.db, Employee, data.employee_pk, "Employee")
         self._need_branch(actor, emp)
+        not_self(self.db, actor, "set leave days", pk=emp.id)
+        lock_key(self.db, f"leave-{emp.employee_id}")
         if not in_service(emp):
             raise HTTPException(status_code=400, detail="This employee is no longer in service")
         lt = _get(self.db, m.HRLeaveType, data.leave_type_id, "Leave type")
@@ -616,17 +630,25 @@ class LeavePolicyService:
         return self._alloc_out(row, emp, user, lt)
 
     def update_allocation(self, row_id: int, data: s.LeaveAllocationUpdate, user_id: int, actor: Optional[User] = None) -> dict:
-        row = _get(self.db, m.HRLeaveAllocation, row_id, "Leave allocation", lock=True)
-        emp = _get(self.db, Employee, row.employee_pk, "Employee")
+        owner = self.db.query(m.HRLeaveAllocation.employee_pk).filter(m.HRLeaveAllocation.id == row_id).scalar()
+        if owner is None:
+            raise HTTPException(status_code=404, detail="Leave allocation not found")
+        emp = _get(self.db, Employee, owner, "Employee")
         self._need_branch(actor, emp)
+        not_self(self.db, actor, "change leave days", pk=emp.id)
+        lock_key(self.db, f"leave-{emp.employee_id}")   # leave applied for right now counts as used below
+        row = _get(self.db, m.HRLeaveAllocation, row_id, "Leave allocation", lock=True)
         _stale(row, data.expected_version, "Leave allocation")
         lt = _get(self.db, m.HRLeaveType, row.leave_type_id, "Leave type")
         new_total = data.allocated + data.carried_forward + data.adjustment
         used, pending = self._usage(emp, lt, row.year)
         if new_total + 1e-9 < used and not lt.allow_negative_balance:
             raise HTTPException(status_code=400, detail=f"{used:g} day(s) are already used; the total cannot go below that")
+        # the "[lieu <date>]" lines are the record of which days were already given back; an edit keeps them
+        kept = [x for x in (row.remarks or "").split("\n") if x.startswith("[lieu ") and x not in (data.remarks or "")]
         for k, v in _fields(data).items():
             setattr(row, k, v)
+        row.remarks = "\n".join([*kept, *([data.remarks] if data.remarks else [])]) or None
         row.updated_by = user_id
         _flush(self.db)
         log_audit(self.db, user_id=user_id, action="update", entity_type="hr_leave_allocation", entity_id=row.id,
@@ -795,6 +817,10 @@ class LieuLeaveService:
         if not emp:
             raise HTTPException(status_code=404, detail="Employee not found")
         LeavePolicyService._need_branch(actor, emp)
+        not_self(self.db, actor, "grant lieu leave", pk=emp.id)
+        payroll_inputs(self.db)   # the day's overtime is taken away: not while a run is paying it
+        lock_key(self.db, f"att-{emp.employee_id}-{data.worked_date}")
+        lock_key(self.db, f"leave-{emp.employee_id}")
         if not in_service(emp):
             raise HTTPException(status_code=400, detail="This employee is no longer in service")
         lt = self.policy.get_type_by_code("lieu")
@@ -853,6 +879,9 @@ def _add_months(d: date, months: int) -> date:
 # ═══════════════════════════ employee master ═══════════════════════════
 SENSITIVE_FIELDS = ("bank_name", "bank_branch", "bank_account_no", "bank_account_name", "epf_no", "etf_no", "tin_no", "nic", "passport_no")
 USER_FIELDS = ("date_of_birth", "gender")  # live on the user account
+# what a salary, overtime or leave entitlement depends on: not changed by the employee concerned
+PAY_FIELDS = ("designation_id", "department_id", "employment_type_id", "branch_code", "reports_to_id", "grade", "shift_id", "holiday_list_id",
+              "overtime_eligible", "date_of_joining", "probation_end_date", "confirmation_date", "contract_end_date", "retirement_date")
 
 ONBOARDING_TEMPLATE = [
     ("Collect signed appointment letter and contract", "HR"), ("Collect NIC, birth certificate and education certificates", "HR"),
@@ -898,6 +927,17 @@ def _doc_signature_ok(content_type: str, data: bytes) -> bool:
 _DOC_EXT = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
 
 
+def missing_clause(what: str):
+    """Employees whose record still lacks something the monthly routine needs (the HR home "to do" links)."""
+    if what == "department":
+        return Employee.department_id.is_(None)
+    if what == "designation":
+        return Employee.designation_id.is_(None)
+    if what == "bank":
+        return func.coalesce(func.btrim(Employee.bank_account_no), "") == ""
+    return ~select(EmployeeSalaryProfile.id).where(EmployeeSalaryProfile.employee_id == Employee.employee_id).exists()
+
+
 class EmployeeService:
     def __init__(self, db: Session):
         self.db = db
@@ -919,7 +959,7 @@ class EmployeeService:
 
     # ---- reading ----
     def _list_query(self, actor_branches: Optional[List[str]], q=None, department_id=None, designation_id=None, branch_code=None,
-                    status_=None, employment_type_id=None):
+                    status_=None, employment_type_id=None, missing=None):
         query = (self.db.query(Employee, User).join(User, User.id == Employee.user_id))
         if actor_branches is not None:
             query = query.filter(or_(Employee.branch_code.in_(actor_branches), Employee.branch_code.is_(None)))
@@ -935,6 +975,8 @@ class EmployeeService:
             query = query.filter(Employee.status.in_(LIVE_STATUSES))
         elif status_:
             query = query.filter(Employee.status == status_)
+        if missing:
+            query = query.filter(missing_clause(missing))
         pat = _like(q)
         if pat:
             query = query.filter(or_(
@@ -966,7 +1008,7 @@ class EmployeeService:
             "employment_type_id": emp.employment_type_id, "employment_type_name": t.get(emp.employment_type_id),
             "branch_code": emp.branch_code, "date_of_joining": emp.date_of_joining,
             "reports_to_id": emp.reports_to_id, "reports_to_name": managers.get(emp.reports_to_id),
-            "profile_picture_path": getattr(user, "profile_picture_path", None),
+            "profile_picture_path": getattr(user, "profile_picture_path", None), "has_login": bool(user.is_active),
             "created_at": emp.created_at, "updated_at": emp.updated_at,
         }
 
@@ -1002,7 +1044,7 @@ class EmployeeService:
         if emp.date_of_joining:
             end = emp.last_working_date or tz.today()
             years = round(max((end - emp.date_of_joining).days, 0) / 365.25, 1)
-        out = {**item, "shift_id": emp.shift_id, "shift_name": shift, "service_years": years,
+        out = {**item, "first_name": user.first_name, "last_name": user.last_name, "shift_id": emp.shift_id, "shift_name": shift, "service_years": years,
                "date_of_birth": user.birthdate, "gender": user.gender, "sensitive_hidden": not can_see_sensitive,
                "version": emp.updated_at.isoformat() if emp.updated_at else None}
         for f in ("name_with_initials", "marital_status", "nationality", "religion", "blood_group", "personal_email", "mobile_phone",
@@ -1090,18 +1132,50 @@ class EmployeeService:
         return "active"
 
     # ---- writes ----
+    def _next_code(self) -> str:
+        """Next free EMP-0001 style number. The lock holds until commit, so two HR users never get the same one."""
+        self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext('employee-code'))"))
+        used = [c for (c,) in self.db.query(Employee.employee_id).filter(Employee.employee_id.ilike("EMP-%"))]
+        used += [c for (c,) in self.db.query(User.employee_id).filter(User.employee_id.ilike("EMP-%"))]
+        numbers = [int(hit.group(1)) for hit in (re.fullmatch(r"EMP-(\d{1,9})", c.strip().upper()) for c in used) if hit]
+        return f"EMP-{max(numbers, default=0) + 1:04d}"
+
+    def _person(self, data: s.EmployeeCreate, code: str) -> User:
+        """The account row that carries the name of someone who does not sign in: inactive, without a role and
+        with a random password nobody knows. The Users page can turn it into a real login later."""
+        base = re.sub(r"[^A-Za-z0-9._@-]", "-", code).lower()[:40]
+        username = base
+        while self.db.query(User.id).filter(func.lower(func.btrim(User.username)) == username).first():
+            username = f"{base}-{secrets.token_hex(3)}"
+        branch = self.db.query(Branch).filter(Branch.branch_code == data.branch_code).first()
+        return User(
+            username=username, hashed_password=get_password_hash(secrets.token_urlsafe(32)), first_name=data.first_name, middle_name="",
+            last_name=data.last_name, occupation="", employee_id=code, is_active=False, is_staff=False, is_superuser=False, verify=False,
+            blocked=False, must_change_password=True, date_joined=data.date_of_joining or tz.today(), primary_branch_id=branch.id, branches=[branch],
+        )
+
     def create(self, data: s.EmployeeCreate, actor: User, can_edit_sensitive: bool) -> dict:
-        user = self.db.query(User).filter(User.id == data.user_id).first()
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
-        if self.db.query(Employee.id).filter(Employee.user_id == user.id).first():
-            raise HTTPException(status_code=400, detail="This user already has an employee record")
-        if self.db.query(Employee.id).filter(func.lower(func.btrim(Employee.employee_id)) == data.employee_id.lower()).first():
+        user = None
+        if data.user_id:
+            user = self.db.query(User).filter(User.id == data.user_id).first()
+            if not user or not user_access.can_see_user(actor, user):   # same accounts as on the Users page
+                raise HTTPException(status_code=404, detail="User not found")
+            if self.db.query(Employee.id).filter(Employee.user_id == user.id).first():
+                raise HTTPException(status_code=400, detail="This user already has an employee record")
+        code = data.employee_id or self._next_code()
+        taken = self.db.query(Employee.id).filter(func.lower(func.btrim(Employee.employee_id)) == code.lower()).first()
+        if not taken and user is None:
+            taken = self.db.query(User.id).filter(func.lower(func.btrim(User.employee_id)) == code.lower()).first()
+        if taken:
             raise HTTPException(status_code=400, detail="This employee ID is already in use")
         self._check_refs(data, actor)
         self._employee_dups(data)
         self._guard_sensitive(data, None, can_edit_sensitive)
-        emp = Employee(user_id=user.id, employee_id=data.employee_id, created_by=actor.id, updated_by=actor.id)
+        if user is None:
+            user = self._person(data, code)
+            self.db.add(user)
+            _flush(self.db)
+        emp = Employee(user_id=user.id, employee_id=code, created_by=actor.id, updated_by=actor.id)
         self._assign(emp, data, user)
         emp.date_of_joining = emp.date_of_joining or tz.today()
         self._derive(emp, user, creating=True)
@@ -1119,7 +1193,7 @@ class EmployeeService:
         live on the user account: a new employee record only sets them when given, never wipes them."""
         values = data.model_dump(exclude_unset=True) if only_set else data.model_dump()
         for k, v in values.items():
-            if k in ("expected_version",):
+            if k in ("expected_version", "user_id", "employee_id", "first_name", "last_name"):   # set by create() / update()
                 continue
             if k in USER_FIELDS and not only_set and v is None:
                 continue
@@ -1152,10 +1226,21 @@ class EmployeeService:
         user = self.db.query(User).filter(User.id == emp.user_id).first()
         if emp.status in ("resigned", "terminated", "retired"):
             raise HTTPException(status_code=400, detail="This employee has left; reinstate them before editing")
+        if any(getattr(data, k) != getattr(emp, k) for k in data.model_fields_set & set(PAY_FIELDS)):
+            not_self(self.db, actor, "change job details", pk=emp.id)
+        if data.reports_to_id:
+            lock_key(self.db, "hr-reporting-tree")   # two changes at once could close a loop
         self._check_refs(data, actor, own=emp)
         self._employee_dups(data, emp.id)
         self._guard_sensitive(data, emp, can_edit_sensitive)
         before = {k: getattr(emp, k) for k in ("department_id", "designation_id", "branch_code", "employment_type_id", "reports_to_id")}
+        renamed = {}
+        for k in ("first_name", "last_name"):
+            if k in data.model_fields_set and getattr(data, k) != getattr(user, k):
+                if user.is_superuser and not actor.is_superuser:
+                    raise HTTPException(status_code=403, detail="Only an administrator can rename this account")
+                renamed[k] = [getattr(user, k), getattr(data, k)]
+                setattr(user, k, getattr(data, k))
         self._assign(emp, data, user, only_set=True)
         emp.date_of_joining = emp.date_of_joining or tz.today()
         self._derive(emp, user, creating=False)
@@ -1163,12 +1248,13 @@ class EmployeeService:
         _flush(self.db)
         after = {k: getattr(emp, k) for k in before}
         log_audit(self.db, user_id=actor.id, action="update", entity_type="employee", entity_id=emp.id,
-                  changes={k: [before[k], after[k]] for k in before if before[k] != after[k]} or {"profile": "updated"})
+                  changes={**{k: [before[k], after[k]] for k in before if before[k] != after[k]}, **renamed} or {"profile": "updated"})
         self.db.commit()
         return self.detail(emp.id, actor, can_edit_sensitive)
 
     def confirm(self, emp_id: int, actor: User, confirmation_date: Optional[date], can_sensitive: bool) -> dict:
         emp = self._get_employee(emp_id, actor, lock=True)
+        not_self(self.db, actor, "confirm employment", pk=emp.id)
         if emp.status != "probation":
             raise HTTPException(status_code=400, detail="Only an employee on probation can be confirmed")
         emp.confirmation_date = confirmation_date or tz.today()
@@ -1181,6 +1267,14 @@ class EmployeeService:
         return self.detail(emp.id, actor, can_sensitive)
 
     def separate(self, emp_id: int, data: s.EmployeeSeparation, actor: User, can_sensitive: bool) -> dict:
+        self._get_employee(emp_id, actor)   # scope first; then the locks in their fixed order
+        not_self(self.db, actor, "record a separation", pk=emp_id)
+        code = self.db.query(Employee.employee_id).filter(Employee.id == emp_id).scalar()
+        later = (Leaves.employee_id == code, Leaves.status.in_(("pending", "approved")), Leaves.from_date > data.last_working_date)
+        for (approval_id,) in self.db.query(Leaves.approval_id).filter(*later, Leaves.approval_id.isnot(None)).order_by(Leaves.approval_id):
+            lock_approval(self.db, approval_id)
+        payroll_inputs(self.db)
+        lock_key(self.db, f"leave-{code}")
         emp = self._get_employee(emp_id, actor, lock=True)
         _stale(emp, data.expected_version, "Employee")
         if emp.status in ("resigned", "terminated", "retired", "inactive"):
@@ -1198,13 +1292,22 @@ class EmployeeService:
         emp.updated_by = actor.id
         if data.deactivate_user and data.last_working_date <= today:
             user = self.db.query(User).filter(User.id == emp.user_id).first()
-            if user and not user.is_superuser:
+            if user and user.is_active and not user.is_superuser:
+                # switching a login off follows the rules of the Users page
+                if not user_has_permission(actor, *Permissions.USER_UPDATE):
+                    raise HTTPException(status_code=403, detail="You are not allowed to deactivate logins. Record the separation without it "
+                                                                "and ask an administrator.")
+                user_access.assert_can_manage_user(actor, user)
+                user_access.assert_can_set_active(self.db, actor, user, False)
                 user.is_active = False
         self._seed_tasks(emp, "offboarding", actor.id)
         # Leave after the last working day can no longer be taken
-        dropped = self.db.query(Leaves).filter(
-            Leaves.employee_id == emp.employee_id, Leaves.status.in_(("pending", "approved")),
-            Leaves.from_date > data.last_working_date).all()
+        dropped = self.db.query(Leaves).filter(*later).populate_existing().with_for_update().all()
+        waiting = [lv.approval_id for lv in dropped if lv.status == "pending" and lv.approval_id]
+        if waiting:   # nothing left to decide
+            from app.modules.common.models import Approvals
+            self.db.query(Approvals).filter(Approvals.id.in_(waiting), Approvals.status == "pending").update(
+                {"status": "cancelled", "status_changed_by": actor.id, "remark": "Employee left"}, synchronize_session=False)
         for lv in dropped:
             lv.status, lv.rejection_reason = "cancelled", f"Cancelled: employee leaves on {data.last_working_date}"
         log_audit(self.db, user_id=actor.id, action="separate", entity_type="employee", entity_id=emp.id,
@@ -1215,6 +1318,7 @@ class EmployeeService:
 
     def reinstate(self, emp_id: int, actor: User, can_sensitive: bool) -> dict:
         emp = self._get_employee(emp_id, actor, lock=True)
+        not_self(self.db, actor, "reinstate", pk=emp.id)
         if emp.status not in ("resigned", "terminated", "retired", "inactive", "notice_period"):
             raise HTTPException(status_code=400, detail="This employee is already in service")
         emp.status = "active"
@@ -1299,6 +1403,8 @@ class EmployeeService:
         return row
 
     def sub_update(self, emp_id: int, kind: str, row_id: int, data, actor: User):
+        if kind == "emergency-contacts":
+            self._get_employee(emp_id, actor, lock=True)   # one primary contact: edits take turns, like sub_create
         row = self._sub_row(emp_id, kind, row_id, actor)
         if kind == "emergency-contacts" and data.is_primary:
             self.db.query(m.HREmergencyContact).filter(m.HREmergencyContact.employee_pk == emp_id, m.HREmergencyContact.id != row.id).update({"is_primary": False})

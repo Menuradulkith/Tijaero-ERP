@@ -1,7 +1,8 @@
 /**
  * SalaryProfilesPage — Browse table + single-record detail toggle for employee salary profiles.
  */
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box, Button, IconButton, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
 import PersonIcon from "@mui/icons-material/Person";
@@ -30,6 +31,9 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
+import { useEmployeeOptions } from "@/modules/hr/hooks";
+import type { EmployeeListItem } from "@/modules/hr/core-api";
 import { salaryProfilesApi } from "@/modules/hr/api";
 import { formatDate, formatDateTimeReadable } from "@/utils/formatters";
 import type { EmployeeSalaryProfile, EmployeeSalaryProfileCreate, SalaryRevisionReason } from "@/modules/hr/types";
@@ -66,7 +70,7 @@ export default function SalaryProfilesPage() {
     selectedItem, setSelectedItem, isEditing, isCreating,
     setIsCreating, setIsEditing,
     formData, setFormData,
-    handleSelectItem, handleNew, handleCancel: baseCancel, handleStartEdit,
+    handleSelectItem, handleNew, handleCancel: baseCancel, handleStartEdit, openItem,
   } = useMasterDetailState<EmployeeSalaryProfile, EmployeeSalaryProfileCreate>({
     initialFormData: INITIAL_FORM,
     resetFormFromItem: (p) => ({
@@ -88,10 +92,30 @@ export default function SalaryProfilesPage() {
     queryFn: () => salaryProfilesApi.getAll(),
   });
 
+  // the employee's own designation and department are the starting point
+  const pickEmployee = useCallback((code: string, emp: EmployeeListItem | null) => {
+    setFormData((f) => ({
+      ...f, employee_id: code, designation: emp?.designation_name || "", department: emp?.department_name || "",
+      effective_from_date: f.effective_from_date || emp?.date_of_joining || "",
+    }));
+  }, [setFormData]);
+
+  // /hr/salary-profiles?employee=CODE (from the employee record): open that salary, or start one
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("employee");
+  const { data: employees, isError: noEmployeeList } = useEmployeeOptions();
+  useEffect(() => {
+    if (!wanted || !profiles || (!employees && !noEmployeeList)) return;
+    setParams({}, { replace: true });
+    const existing = profiles.find((p) => p.employee_id === wanted);
+    if (existing) openItem(existing);
+    else if (canCreate) handleNew().then((ok) => { if (ok) pickEmployee(wanted, employees?.find((e) => e.employee_id === wanted) ?? null); });
+  }, [wanted, profiles, employees, noEmployeeList, canCreate, setParams, openItem, handleNew, pickEmployee]);
+
   const filtered = useMemo(() => {
     const q = searchQuery.toLowerCase();
     const list = (profiles || []).filter(
-      (p) => !q || p.employee_id.toLowerCase().includes(q) || (p.designation || "").toLowerCase().includes(q) || (p.department || "").toLowerCase().includes(q)
+      (p) => !q || p.employee_id.toLowerCase().includes(q) || (p.employee_name || "").toLowerCase().includes(q) || (p.designation || "").toLowerCase().includes(q) || (p.department || "").toLowerCase().includes(q)
     );
     // Fixed default order (newest first) — the browse table's own
     // column-header sort takes over from here.
@@ -284,8 +308,8 @@ export default function SalaryProfilesPage() {
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <DetailPanelHeader
         breadcrumbs={[{ label: "HR", href: "/hr" }, { label: "Salary Profiles", href: "/hr/salary-profiles" },
-          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Profile" : selectedItem?.employee_id || "" }] : [])]}
-        title={selectedItem ? `${selectedItem.employee_id}${selectedItem.designation ? " • " + selectedItem.designation : ""}` : ""}
+          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Profile" : selectedItem?.employee_name || selectedItem?.employee_id || "" }] : [])]}
+        title={selectedItem ? `${selectedItem.employee_name || selectedItem.employee_id}${selectedItem.designation ? " • " + selectedItem.designation : ""}` : ""}
         titleIcon={<PersonIcon color="primary" />}
         isCreating={isCreating} createTitle="New Salary Profile" noSelectionTitle="Select a Salary Profile"
       />
@@ -301,7 +325,7 @@ export default function SalaryProfilesPage() {
         ) : (
           <>
             <FormSection title="Basic Information" columns={3}>
-              <TextField label="Employee ID" size="small" value={formData.employee_id} onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })} disabled={isDisabled} required />
+              <EmployeeSelect by="code" value={formData.employee_id} onChange={pickEmployee} disabled={isDisabled || !isCreating} required />
               <TextField label="Designation" size="small" value={formData.designation || ""} onChange={(e) => setFormData({ ...formData, designation: e.target.value })} disabled={isDisabled} />
               <TextField label="Department" size="small" value={formData.department || ""} onChange={(e) => setFormData({ ...formData, department: e.target.value })} disabled={isDisabled} />
               <TextField label="Effective From" size="small" type="date" value={formData.effective_from_date || ""} onChange={(e) => setFormData({ ...formData, effective_from_date: e.target.value })} disabled={isDisabled} InputLabelProps={{ shrink: true }} />

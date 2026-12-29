@@ -38,6 +38,8 @@ SEE_PAYROLL = Depends(require_any_permission(P.PAYROLL_VIEW, P.PAYROLL_PROCESSIN
 SEE_SALARY = Depends(require_any_permission(P.SALARY_PROFILE_VIEW, P.PAYROLL_PROCESSING_VIEW))
 SEE_PROMOTIONS = Depends(require_permission(*P.PROMOTION_VIEW))
 SEE_ASSETS = Depends(require_permission(*P.HR_ASSET_VIEW))
+# NIC, EPF and bank account numbers of everyone: for the people who run or approve payroll, not every payslip viewer
+SEE_RETURNS = Depends(require_any_permission(P.PAYROLL_PROCESSING_VIEW, P.PAYROLL_APPROVAL_VIEW))
 
 
 def _need(perm):
@@ -53,7 +55,7 @@ def get_hr_statistics(db: Session = Depends(get_db), current_user: User = Depend
 # ───────────────────────────── deductions ─────────────────────────────
 @router.post("/deductions", response_model=schemas.SalaryDeduction, status_code=status.HTTP_201_CREATED, dependencies=[_need(P.DEDUCTION_CREATE)])
 def create_salary_deduction(deduction: schemas.SalaryDeductionCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_employee(db, current_user, pk=deduction.employee_id)
+    need_employee(db, current_user, pk=deduction.employee_id, own="add deductions")
     return service.SalaryDeductionService(db).create_deduction(deduction, current_user.id)
 
 
@@ -74,14 +76,14 @@ def list_salary_deductions(
 
 @router.put("/deductions/{deduction_id}", response_model=schemas.SalaryDeduction, dependencies=[_need(P.DEDUCTION_UPDATE)])
 def update_salary_deduction(deduction_id: RowId, deduction: schemas.SalaryDeductionCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, SalaryDeductions, deduction_id, SalaryDeductions.employee_id, by="pk")
+    need_row(db, current_user, SalaryDeductions, deduction_id, SalaryDeductions.employee_id, by="pk", own="change deductions")
     need_employee(db, current_user, pk=deduction.employee_id)
     return service.SalaryDeductionService(db).update_deduction(deduction_id, deduction, current_user.id)
 
 
 @router.delete("/deductions/{deduction_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_need(P.DEDUCTION_DELETE)])
 def delete_salary_deduction(deduction_id: RowId, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, SalaryDeductions, deduction_id, SalaryDeductions.employee_id, by="pk")
+    need_row(db, current_user, SalaryDeductions, deduction_id, SalaryDeductions.employee_id, by="pk", own="remove deductions")
     service.SalaryDeductionService(db).delete_deduction(deduction_id, current_user.id)
 
 
@@ -151,7 +153,7 @@ def delete_reimbursement(reimbursement_id: RowId, db: Session = Depends(get_db),
 @router.post("/payroll", response_model=schemas.EmployeePayrollResponse, status_code=status.HTTP_201_CREATED, dependencies=[_need(P.PAYROLL_CREATE)])
 def create_payroll(payroll: schemas.EmployeePayrollCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """A manual payroll record (outside a payroll run). Gross / deductions / net are computed by the server."""
-    need_employee(db, current_user, code=payroll.employee_id)
+    need_employee(db, current_user, code=payroll.employee_id, own="enter pay")
     return service.PayrollService(db).create_payroll(payroll, current_user.id)
 
 
@@ -188,14 +190,14 @@ def list_payrolls(employee_id: EmpCode = None, skip: Skip = 0, limit: Limit = 10
 
 @router.put("/payroll/{payroll_id}", response_model=schemas.EmployeePayrollResponse, dependencies=[_need(P.PAYROLL_UPDATE)])
 def update_payroll(payroll_id: RowId, payroll: schemas.EmployeePayrollCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, EmployeePayroll, payroll_id, EmployeePayroll.employee_id)
+    need_row(db, current_user, EmployeePayroll, payroll_id, EmployeePayroll.employee_id, own="change pay")
     need_employee(db, current_user, code=payroll.employee_id)
     return service.PayrollService(db).update_payroll(payroll_id, payroll, current_user.id)
 
 
 @router.delete("/payroll/{payroll_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_need(P.PAYROLL_DELETE)])
 def delete_payroll(payroll_id: RowId, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, EmployeePayroll, payroll_id, EmployeePayroll.employee_id)
+    need_row(db, current_user, EmployeePayroll, payroll_id, EmployeePayroll.employee_id, own="remove pay")
     service.PayrollService(db).delete_payroll(payroll_id, current_user.id)
 
 
@@ -273,7 +275,7 @@ def cancel_payroll_batch(batch_id: RowId, db: Session = Depends(get_db), current
 # ───────────────────────────── salary profiles ─────────────────────────────
 @router.post("/salary-profiles", response_model=schemas.EmployeeSalaryProfile, status_code=status.HTTP_201_CREATED, dependencies=[_need(P.SALARY_PROFILE_CREATE)])
 def create_salary_profile(profile: schemas.EmployeeSalaryProfileCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_employee(db, current_user, code=profile.employee_id)
+    need_employee(db, current_user, code=profile.employee_id, own="set the salary")
     return service.SalaryProfileService(db).create_profile(profile, current_user.id)
 
 
@@ -296,21 +298,21 @@ def get_employee_salary_profile(employee_id: Annotated[str, Path(min_length=1, m
 
 @router.put("/salary-profiles/{profile_id}", response_model=schemas.EmployeeSalaryProfile, dependencies=[_need(P.SALARY_PROFILE_UPDATE)])
 def update_salary_profile(profile_id: RowId, profile: schemas.EmployeeSalaryProfileCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, EmployeeSalaryProfile, profile_id, EmployeeSalaryProfile.employee_id)
+    need_row(db, current_user, EmployeeSalaryProfile, profile_id, EmployeeSalaryProfile.employee_id, own="change the salary")
     need_employee(db, current_user, code=profile.employee_id)
     return service.SalaryProfileService(db).update_profile(profile_id, profile, current_user.id)
 
 
 @router.delete("/salary-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_need(P.SALARY_PROFILE_DELETE)])
 def delete_salary_profile(profile_id: RowId, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, EmployeeSalaryProfile, profile_id, EmployeeSalaryProfile.employee_id)
+    need_row(db, current_user, EmployeeSalaryProfile, profile_id, EmployeeSalaryProfile.employee_id, own="remove the salary")
     service.SalaryProfileService(db).delete_profile(profile_id, current_user.id)
 
 
 # ───────────────────────────── promotions ─────────────────────────────
 @router.post("/promotions", response_model=schemas.EmployeePromotion, status_code=status.HTTP_201_CREATED, dependencies=[_need(P.PROMOTION_CREATE)])
 def create_promotion(promotion: schemas.EmployeePromotionCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_employee(db, current_user, code=promotion.employee_id)
+    need_employee(db, current_user, code=promotion.employee_id, own="record a promotion")
     result = service.PromotionService(db).create_promotion(promotion, current_user.id)
     _notify_employee(db, result.employee_id, "Promotion recorded", f"You were appointed {result.designation}.", "success", "/hr/promotions", current_user.id)
     return result
@@ -330,21 +332,28 @@ def list_promotions(employee_id: EmpCode = None, date_from: Optional[date] = Non
 
 @router.put("/promotions/{promotion_id}", response_model=schemas.EmployeePromotion, dependencies=[_need(P.PROMOTION_UPDATE)])
 def update_promotion(promotion_id: RowId, promotion: schemas.EmployeePromotionCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, EmployeePromotions, promotion_id, EmployeePromotions.employee_id)
+    need_row(db, current_user, EmployeePromotions, promotion_id, EmployeePromotions.employee_id, own="change a promotion")
     need_employee(db, current_user, code=promotion.employee_id)
     return service.PromotionService(db).update_promotion(promotion_id, promotion, current_user.id)
 
 
 @router.delete("/promotions/{promotion_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_need(P.PROMOTION_DELETE)])
 def delete_promotion(promotion_id: RowId, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, EmployeePromotions, promotion_id, EmployeePromotions.employee_id)
+    need_row(db, current_user, EmployeePromotions, promotion_id, EmployeePromotions.employee_id, own="remove a promotion")
     service.PromotionService(db).delete_promotion(promotion_id, current_user.id)
 
 
 # ───────────────────────────── employee assets ─────────────────────────────
+def _need_asset_branch(db: Session, user: User, asset_id: int) -> None:
+    from app.modules.inventory.models import CompanyAssets
+
+    service._branch_access(user, db.query(CompanyAssets.branch_code).filter(CompanyAssets.id == asset_id).scalar())
+
+
 @router.post("/employee-assets", response_model=schemas.EmployeeAsset, status_code=status.HTTP_201_CREATED, dependencies=[_need(P.HR_ASSET_CREATE)])
 def create_asset_assignment(asset: schemas.EmployeeAssetCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     need_employee(db, current_user, code=asset.employee_id)
+    _need_asset_branch(db, current_user, asset.asset_id)
     result = service.EmployeeAssetService(db).create_asset_assignment(asset, current_user.id)
     _notify_employee(db, result.employee_id, "Asset assigned", "A company asset was assigned to you.", "info", "/hr/assets", current_user.id)
     return result
@@ -385,7 +394,7 @@ def list_salary_revisions(employee_id: Annotated[str, Path(min_length=1, max_len
 
 @router.delete("/salary-revisions/{revision_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_need(P.SALARY_PROFILE_UPDATE)])
 def delete_salary_revision(revision_id: RowId, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, SalaryRevision, revision_id, SalaryRevision.employee_id)
+    need_row(db, current_user, SalaryRevision, revision_id, SalaryRevision.employee_id, own="change the salary history")
     service.SalaryProfileService(db).delete_revision(revision_id, current_user.id)
 
 
@@ -405,7 +414,7 @@ def update_payroll_settings(data: schemas.PayrollSettingsIn, db: Session = Depen
 
 
 # ───────────────────────────── statutory returns ─────────────────────────────
-@router.get("/payroll/batches/{batch_id}/returns/{kind}", dependencies=[SEE_PAYROLL])
+@router.get("/payroll/batches/{batch_id}/returns/{kind}", dependencies=[SEE_RETURNS])
 def get_statutory_return(batch_id: RowId, kind: Literal["epf", "etf", "apit", "bank"], db: Session = Depends(get_db),
                          current_user: User = Depends(get_current_user)):
     """EPF Form C, ETF R4, APIT schedule or the bank salary-transfer list of a payroll batch
@@ -414,7 +423,7 @@ def get_statutory_return(batch_id: RowId, kind: Literal["epf", "etf", "apit", "b
     return statutory_return(db, batch_id, kind, branches_of(current_user))
 
 
-@router.get("/payroll/batches/{batch_id}/returns/{kind}/csv", dependencies=[SEE_PAYROLL])
+@router.get("/payroll/batches/{batch_id}/returns/{kind}/csv", dependencies=[SEE_RETURNS])
 def download_statutory_return(batch_id: RowId, kind: Literal["epf", "etf", "apit", "bank"], db: Session = Depends(get_db),
                               current_user: User = Depends(get_current_user)):
     from fastapi.responses import Response
@@ -457,7 +466,7 @@ def get_loan(loan_id: RowId, db: Session = Depends(get_db), current_user: User =
 
 @router.post("/loans", status_code=status.HTTP_201_CREATED, dependencies=[_need(P.DEDUCTION_CREATE)])
 def create_loan(data: schemas.LoanIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_employee(db, current_user, pk=data.employee_pk)
+    need_employee(db, current_user, pk=data.employee_pk, own="issue a loan")
     from app.modules.employees.models import Employee
     from app.modules.hr.loans import LoanService
     from app.modules.notifications import events
@@ -465,27 +474,26 @@ def create_loan(data: schemas.LoanIn, db: Session = Depends(get_db), current_use
     emp = db.query(Employee).filter(Employee.id == created["employee_pk"]).first()
     if emp:
         events.tell_user(emp.user_id, title="Loan recorded", message=f"{created['loan_no']} for Rs. {created['amount']} was recorded.", category="hr", notification_type="info", action_url="/hr/loans", exclude_user_id=current_user.id)
-        events.tell_branch(emp.branch_code, title="Employee loan recorded", message=f"{created['loan_no']} for {emp.employee_id} was recorded.", category="hr", action_url="/hr/loans", exclude_user_id=current_user.id)
     return created
 
 
 @router.put("/loans/{loan_id}", dependencies=[_need(P.DEDUCTION_UPDATE)])
 def update_loan(loan_id: RowId, data: schemas.LoanUpdate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, HREmployeeLoan, loan_id, HREmployeeLoan.employee_pk, by="pk")
+    need_row(db, current_user, HREmployeeLoan, loan_id, HREmployeeLoan.employee_pk, by="pk", own="change a loan")
     from app.modules.hr.loans import LoanService
     return LoanService(db).update(loan_id, data, current_user)
 
 
 @router.post("/loans/{loan_id}/repay", dependencies=[_need(P.DEDUCTION_UPDATE)])
 def repay_loan(loan_id: RowId, data: schemas.LoanRepaymentIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, HREmployeeLoan, loan_id, HREmployeeLoan.employee_pk, by="pk")
+    need_row(db, current_user, HREmployeeLoan, loan_id, HREmployeeLoan.employee_pk, by="pk", own="record a loan repayment")
     from app.modules.hr.loans import LoanService
     return LoanService(db).repay(loan_id, data, current_user)
 
 
 @router.post("/loans/{loan_id}/cancel", dependencies=[_need(P.DEDUCTION_DELETE)])
 def cancel_loan(loan_id: RowId, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    need_row(db, current_user, HREmployeeLoan, loan_id, HREmployeeLoan.employee_pk, by="pk")
+    need_row(db, current_user, HREmployeeLoan, loan_id, HREmployeeLoan.employee_pk, by="pk", own="cancel a loan")
     from app.modules.hr.loans import LoanService
     return LoanService(db).cancel(loan_id, current_user)
 

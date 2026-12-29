@@ -41,8 +41,9 @@ class CommissionRepository:
         search: Optional[str] = None,
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> Tuple[List[dict], int]:
-        """Get commissions with agent/customer/invoice details"""
+        """Get commissions with agent/customer/invoice details (``branch_codes``: only those branches' invoices)"""
         agent_customer = db.query(Customer).subquery()
 
         query = db.query(
@@ -55,6 +56,8 @@ class CommissionRepository:
             Customer, CustomerAgentCommission.represented_customer_id == Customer.id
         )
 
+        if branch_codes is not None:
+            query = query.filter(Invoice.branch_code.in_(branch_codes))
         if agent_id:
             query = query.filter(CustomerAgentCommission.customer_agent_id == agent_id)
 
@@ -111,7 +114,14 @@ class CommissionRepository:
             CustomerAgentCommission.invoice_id == invoice_id
         ).all()
 
-    def get_pending_commissions_by_agent(self, db: Session, agent_id: int) -> List[CustomerAgentCommission]:
+    @staticmethod
+    def _in_branches(db: Session, branch_codes: Optional[List[str]]) -> list:
+        """Filter: commissions of these branches' invoices (None = all)."""
+        if branch_codes is None:
+            return []
+        return [CustomerAgentCommission.invoice_id.in_(db.query(Invoice.id).filter(Invoice.branch_code.in_(branch_codes)))]
+
+    def get_pending_commissions_by_agent(self, db: Session, agent_id: int, branch_codes: Optional[List[str]] = None) -> List[CustomerAgentCommission]:
         """Get approved but unpaid commissions for an agent (payable via a payment).
 
         Only approved commissions are payable in the standard maker-checker flow,
@@ -120,6 +130,7 @@ class CommissionRepository:
         return db.query(CustomerAgentCommission).filter(
             CustomerAgentCommission.customer_agent_id == agent_id,
             CustomerAgentCommission.status == "approved",
+            *self._in_branches(db, branch_codes),
         ).order_by(CustomerAgentCommission.created_at.asc()).all()
 
     def create_commission(self, db: Session, commission_data: dict) -> CustomerAgentCommission:
@@ -167,6 +178,7 @@ class CommissionRepository:
         agent_id: Optional[int] = None,
         status: Optional[str] = None,
         search: Optional[str] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> Tuple[List[dict], int]:
         """Get payments with agent details"""
         query = db.query(
@@ -176,6 +188,8 @@ class CommissionRepository:
             Customer, CustomerAgentCommissionPayment.customer_agent_id == Customer.id
         )
 
+        if branch_codes is not None:
+            query = query.filter(CustomerAgentCommissionPayment.branch_code.in_(branch_codes))
         if agent_id:
             query = query.filter(CustomerAgentCommissionPayment.customer_agent_id == agent_id)
 
@@ -316,14 +330,14 @@ class CommissionRepository:
     # Summaries
     # =========================================================================
 
-    def get_agent_commission_summary(self, db: Session, agent_id: int) -> dict:
+    def get_agent_commission_summary(self, db: Session, agent_id: int, branch_codes: Optional[List[str]] = None) -> dict:
         """Get commission summary for an agent"""
         agent = db.query(Customer).filter(Customer.id == agent_id).first()
         if not agent:
             return {}
 
         commissions = db.query(CustomerAgentCommission).filter(
-            CustomerAgentCommission.customer_agent_id == agent_id
+            CustomerAgentCommission.customer_agent_id == agent_id, *self._in_branches(db, branch_codes)
         ).all()
 
         total_commissions = Decimal("0")
@@ -359,7 +373,7 @@ class CommissionRepository:
             "paid_count": paid_count,
         }
 
-    def get_all_agents_with_commissions(self, db: Session) -> List[dict]:
+    def get_all_agents_with_commissions(self, db: Session, branch_codes: Optional[List[str]] = None) -> List[dict]:
         """Get list of all agents with their commission summaries"""
         agents = db.query(Customer).filter(
             Customer.is_customer_agent == True,
@@ -368,7 +382,7 @@ class CommissionRepository:
 
         result = []
         for agent in agents:
-            summary = self.get_agent_commission_summary(db, agent.id)
+            summary = self.get_agent_commission_summary(db, agent.id, branch_codes)
             if summary:
                 result.append(summary)
 
@@ -384,6 +398,7 @@ class CommissionRepository:
         agent_id: Optional[int] = None,
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> List[dict]:
         """Scenario 19.1: Get approved commissions not yet fully paid"""
         # Subquery: commission IDs that have been fully paid via payment items
@@ -413,7 +428,8 @@ class CommissionRepository:
             Customer, CustomerAgentCommission.represented_customer_id == Customer.id
         ).filter(
             CustomerAgentCommission.status.in_(["approved", "pending"]),
-            ~CustomerAgentCommission.id.in_(db.query(paid_subq))
+            ~CustomerAgentCommission.id.in_(db.query(paid_subq)),
+            *self._in_branches(db, branch_codes),
         )
 
         if agent_id:
@@ -450,6 +466,7 @@ class CommissionRepository:
         agent_id: Optional[int] = None,
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> List[dict]:
         """Scenario 19.2: Agent commission summary with date range"""
         query = db.query(Customer).filter(
@@ -464,7 +481,7 @@ class CommissionRepository:
 
         for agent in agents:
             comm_query = db.query(CustomerAgentCommission).filter(
-                CustomerAgentCommission.customer_agent_id == agent.id
+                CustomerAgentCommission.customer_agent_id == agent.id, *self._in_branches(db, branch_codes)
             )
             if date_from:
                 comm_query = comm_query.filter(
@@ -520,6 +537,7 @@ class CommissionRepository:
         date_to: Optional[date] = None,
         skip: int = 0,
         limit: int = 100,
+        branch_codes: Optional[List[str]] = None,
     ) -> Tuple[List[dict], int]:
         """Scenario 19.3: Payment history with date range filtering"""
         query = db.query(
@@ -529,6 +547,8 @@ class CommissionRepository:
             Customer, CustomerAgentCommissionPayment.customer_agent_id == Customer.id
         )
 
+        if branch_codes is not None:
+            query = query.filter(CustomerAgentCommissionPayment.branch_code.in_(branch_codes))
         if agent_id:
             query = query.filter(CustomerAgentCommissionPayment.customer_agent_id == agent_id)
         if date_from:

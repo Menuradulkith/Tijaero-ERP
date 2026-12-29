@@ -2,7 +2,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, text
 from fastapi import HTTPException, status
 from typing import List, Optional, Dict, Any
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from app.core import timezone as tz
 from . import schemas
@@ -16,6 +16,7 @@ from app.modules.finance.gl_posting_service import record_gl_commit_failure
 from app.common.audit import log_audit
 from app.auth.models import Branch, User
 from app.modules.hr_core.service import LIVE_STATUSES, in_service
+from .locks import lock_approval, lock_key, payroll_exclusive, payroll_inputs
 from .scope import employee_names, scope
 
 LEFT_STATUSES = ("resigned", "terminated", "retired", "inactive")
@@ -70,8 +71,17 @@ class SalaryDeductionService:
                                     detail=f"Payroll {batch.batch_no} already exists for {period}; cancel it before changing deductions for that month")
 
     def create_deduction(self, deduction: schemas.SalaryDeductionCreate, user_id: int = 0) -> SalaryDeductions:
+        payroll_inputs(self.db)
+        lock_key(self.db, f"deduction-{deduction.employee_id}")
         self._employee(deduction.employee_id)
         self._check_open(deduction.deduction_period)
+        # A double submit: the same line within a minute. Later it can be a real second one (a daily fine, say)
+        if self.db.query(SalaryDeductions.id).filter(
+                SalaryDeductions.employee_id == deduction.employee_id, SalaryDeductions.amount == deduction.amount,
+                func.lower(SalaryDeductions.reason) == deduction.reason.lower(),
+                func.coalesce(SalaryDeductions.deduction_period, "") == (deduction.deduction_period or ""),
+                SalaryDeductions.created_date >= tz.now() - timedelta(minutes=1)).first():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This deduction was just recorded; check the list before adding it again")
         db_deduction = SalaryDeductions(**deduction.model_dump(), created_by=user_id)
         db_deduction.created_date = tz.now()
         self.db.add(db_deduction)
@@ -98,6 +108,7 @@ class SalaryDeductionService:
         return query.order_by(SalaryDeductions.id.desc()).offset(filters.skip).limit(filters.limit).all()
 
     def _locked(self, deduction_id: int) -> SalaryDeductions:
+        payroll_inputs(self.db)
         row = self.db.query(SalaryDeductions).filter(SalaryDeductions.id == deduction_id).with_for_update().first()
         if not row:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deduction not found")
@@ -198,7 +209,8 @@ class ReimbursementService:
         )
 
     def _locked(self, reimbursement_id: int, actor: User) -> Reimbursements:
-        r = self.db.query(Reimbursements).filter(Reimbursements.id == reimbursement_id).with_for_update().first()
+        lock_approval(self.db, self.db.query(Reimbursements.approval_id).filter(Reimbursements.id == reimbursement_id).scalar())
+        r = self.db.query(Reimbursements).filter(Reimbursements.id == reimbursement_id).populate_existing().with_for_update().first()
         if not r:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reimbursement not found")
         _branch_access(actor, r.branch_code)
@@ -207,6 +219,28 @@ class ReimbursementService:
     def _claimant_user_id(self, r: Reimbursements) -> Optional[int]:
         emp = self.db.query(Employee).filter(Employee.employee_id == r.employee_id).first()
         return emp.user_id if emp else None
+
+    def _check_repeat(self, data: schemas.ReimbursementCreate, total: Decimal) -> None:
+        """A receipt is paid once, whoever claims it; a claim without receipts may not be sent twice in a row."""
+        lock_key(self.db, "reimbursement-create")
+        live = self.db.query(Reimbursements).filter(Reimbursements.status.notin_(("rejected", "cancelled")))
+        for item in data.items:
+            if not item.receipt_number:
+                continue
+            same = live.join(ReimbursementItem, ReimbursementItem.reimbursement_id == Reimbursements.id).filter(
+                func.lower(func.btrim(ReimbursementItem.receipt_number)) == item.receipt_number.lower(), ReimbursementItem.amount == item.amount)
+            # another employee's receipt can carry the same number from another shop: there the date must match too
+            other = (ReimbursementItem.receipt_date == item.receipt_date) if item.receipt_date else ReimbursementItem.receipt_date.is_(None)
+            hit = same.filter((Reimbursements.employee_id == data.employee_id) | other).first()
+            if hit:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Receipt {item.receipt_number} is already claimed on {hit.reimbursement_no}")
+        if any(item.receipt_number for item in data.items):
+            return   # different receipts are different claims, even for the same amount
+        if live.filter(Reimbursements.employee_id == data.employee_id, Reimbursements.branch_code == data.branch_code,
+                       Reimbursements.claim_date == data.claim_date, Reimbursements.total_amount == total,
+                       Reimbursements.reimbursement_type == data.reimbursement_type, func.coalesce(Reimbursements.description, "") == (data.description or ""),
+                       Reimbursements.created_at >= tz.now() - timedelta(minutes=1)).first():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This claim was just recorded; check the list before adding it again")
 
     def create_reimbursement(self, data: schemas.ReimbursementCreate, actor: User) -> schemas.Reimbursement:
         """Create a reimbursement with line items and auto-create the approval request."""
@@ -222,6 +256,7 @@ class ReimbursementService:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The claim date is before the employee joined")
 
         total_amount = sum((item.amount for item in data.items), Decimal("0"))
+        self._check_repeat(data, total_amount)
         reimbursement_no = self._generate_reimbursement_no()
 
         db_reimbursement = Reimbursements(
@@ -342,6 +377,8 @@ class ReimbursementService:
             approver = self.db.query(Approvals.status_changed_by).filter(Approvals.id == r.approval_id).scalar()
             if approver == actor.id:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The approver cannot also verify the claim")
+        if not actor.is_superuser and self._claimant_user_id(r) == actor.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You cannot verify your own reimbursement claim")
         r.status = "verified"
         r.verified_by = actor.id
         r.verified_date = tz.now()
@@ -700,10 +737,11 @@ class PayrollService:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{employee_id} already has a payroll record for {year}-{month:02d}")
 
     def create_payroll(self, payroll: schemas.EmployeePayrollCreate, user_id: int = 0) -> schemas.EmployeePayrollResponse:
+        payroll_inputs(self.db)
         _live_employee(self.db, payroll.employee_id)
         # The run lock too, so a manual record and a payroll run for the same month cannot both slip in
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"payroll-run-{payroll.payroll_year}-{payroll.payroll_month:02d}"})
-        self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"payroll-{payroll.employee_id}-{payroll.payroll_year}-{payroll.payroll_month}"})
+        self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"payroll-{payroll.employee_id}"})
         self._check_manual_period(payroll.employee_id, payroll.payroll_month, payroll.payroll_year)
         batch = self.db.query(PayrollBatch).filter(
             PayrollBatch.payroll_month == payroll.payroll_month, PayrollBatch.payroll_year == payroll.payroll_year,
@@ -750,6 +788,7 @@ class PayrollService:
         return [self._payroll_to_response(p) for p in results]
     
     def _editable_record(self, payroll_id: int) -> EmployeePayroll:
+        payroll_inputs(self.db)   # a run could be taking this record into its batch
         row = self.db.query(EmployeePayroll).filter(EmployeePayroll.id == payroll_id).with_for_update().first()
         if not row:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payroll not found")
@@ -763,6 +802,12 @@ class PayrollService:
         db_payroll = self._editable_record(payroll_id)
         if payroll.employee_id != db_payroll.employee_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A payroll record cannot be moved to another employee")
+        lock_key(self.db, f"payroll-{payroll.employee_id}")
+        if (payroll.payroll_year, payroll.payroll_month) != (db_payroll.payroll_year, db_payroll.payroll_month):
+            batch = _batch_for_period(self.db, f"{payroll.payroll_year}-{payroll.payroll_month:02d}")
+            if batch:   # it would sit outside that batch and never be paid
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail=f"Payroll {batch.batch_no} already exists for that month; delete this record and add it there")
         self._check_manual_period(payroll.employee_id, payroll.payroll_month, payroll.payroll_year, exclude_id=payroll_id)
         for key, value in self._manual_values(payroll).items():
             setattr(db_payroll, key, value)
@@ -788,8 +833,10 @@ class PayrollService:
         if (today.year - year) * 12 + (today.month - month) > 24:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Payroll can only be run for the last 24 months")
 
-        # Serialise concurrent runs for the same period (lock is released at
-        # transaction end) so the duplicate-batch check below is race-free.
+        # Alone: runs of two months would both take the same open deductions, commissions and loan balances, and
+        # anything entered while this one reads would be lost.
+        payroll_exclusive(self.db)
+        # A manual record for the same month waits too (create_payroll)
         self.db.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
             {"key": f"payroll-run-{year}-{month:02d}"},
@@ -1094,6 +1141,10 @@ class PayrollService:
             )
         if batch.created_by == actor.id and not actor.is_superuser:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You cannot approve a payroll batch you generated")
+        if not actor.is_superuser and self.db.query(EmployeePayroll.id).filter(
+                EmployeePayroll.payroll_batch_no == batch.batch_no, EmployeePayroll.created_by == actor.id,
+                func.coalesce(EmployeePayroll.status, "draft") != "cancelled").first():
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You added a payroll record to this batch, so someone else has to approve it")
         batch.status = DocumentStatus.APPROVED
         batch.approved_by = user_id
         _audit(self.db, user_id, "approve", "payroll_batch", batch.id, batch=batch.batch_no)
@@ -1266,6 +1317,7 @@ class PayrollService:
             )
         batch.status = DocumentStatus.COMPLETED
         batch.completed_date = tz.now()
+        _audit(self.db, user_id, "complete", "payroll_batch", batch.id, batch=batch.batch_no)
         self.db.query(EmployeePayroll).filter(
             EmployeePayroll.payroll_batch_no == batch.batch_no
         ).update({"status": "completed"})
@@ -1275,6 +1327,7 @@ class PayrollService:
 
     def cancel_batch(self, batch_id: int, user_id: int) -> schemas.PayrollBatchResponse:
         """Cancel a payroll batch (only if not yet paid)."""
+        payroll_exclusive(self.db)   # loans, commissions and attendance days are given back
         # Lock the batch row to prevent concurrent state transitions
         batch = self.db.query(PayrollBatch).filter(PayrollBatch.id == batch_id).with_for_update().first()
         if not batch:
@@ -1361,6 +1414,7 @@ class SalaryProfileService:
                         profile.revision_remarks, user_id)
 
     def create_profile(self, profile: schemas.EmployeeSalaryProfileCreate, user_id: int = 0) -> schemas.EmployeeSalaryProfile:
+        payroll_inputs(self.db)
         _live_employee(self.db, profile.employee_id)
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"salary-profile-{profile.employee_id}"})
         if self.db.query(EmployeeSalaryProfile.id).filter(EmployeeSalaryProfile.employee_id == profile.employee_id).first():
@@ -1396,6 +1450,8 @@ class SalaryProfileService:
         return [self._to_response(p, names.get(p.employee_id, p.employee_id)) for p in profiles]
     
     def update_profile(self, profile_id: int, profile: schemas.EmployeeSalaryProfileCreate, user_id: int = 0) -> schemas.EmployeeSalaryProfile:
+        payroll_inputs(self.db)   # the "already used by payroll" check below must not miss a run in progress
+        lock_key(self.db, f"salary-profile-{profile.employee_id}")
         db_profile = self.db.query(EmployeeSalaryProfile).filter(EmployeeSalaryProfile.id == profile_id).with_for_update().first()
         if not db_profile:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Salary profile not found")
@@ -1434,6 +1490,9 @@ class SalaryProfileService:
     def delete_revision(self, revision_id: int, user_id: int = 0) -> None:
         """Remove a salary revision entered by mistake (not the only one, and not one a payroll run used)."""
         from app.modules.employees.models import SalaryRevision
+        payroll_inputs(self.db)
+        code = self.db.query(SalaryRevision.employee_id).filter(SalaryRevision.id == revision_id).scalar()
+        lock_key(self.db, f"salary-profile-{code}")   # two at once would each see the other one left
         row = self.db.query(SalaryRevision).filter(SalaryRevision.id == revision_id).with_for_update().first()
         if not row:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Salary revision not found")
@@ -1451,6 +1510,7 @@ class SalaryProfileService:
         self.db.commit()
 
     def delete_profile(self, profile_id: int, user_id: int = 0):
+        payroll_inputs(self.db)
         db_profile = self.db.query(EmployeeSalaryProfile).filter(EmployeeSalaryProfile.id == profile_id).with_for_update().first()
         if not db_profile:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Salary profile not found")
@@ -1486,14 +1546,17 @@ class PromotionService:
         if match:
             emp.designation_id = match.id
 
-    def create_promotion(self, promotion: schemas.EmployeePromotionCreate, user_id: int = 0) -> EmployeePromotions:
-        emp = self._check(promotion)
-        self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"promotion-{promotion.employee_id}"})
+    def _no_repeat(self, promotion: schemas.EmployeePromotionCreate, own_id: int = 0) -> None:
+        lock_key(self.db, f"promotion-{promotion.employee_id}")
         if self.db.query(EmployeePromotions.id).filter(
             EmployeePromotions.employee_id == promotion.employee_id, EmployeePromotions.appointed_date == promotion.appointed_date,
-            func.lower(EmployeePromotions.designation) == promotion.designation.lower(),
+            func.lower(EmployeePromotions.designation) == promotion.designation.lower(), EmployeePromotions.id != own_id,
         ).first():
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This promotion is already recorded")
+
+    def create_promotion(self, promotion: schemas.EmployeePromotionCreate, user_id: int = 0) -> EmployeePromotions:
+        emp = self._check(promotion)
+        self._no_repeat(promotion)
         db_promotion = EmployeePromotions(**promotion.model_dump(), created_by=user_id)
         self.db.add(db_promotion)
         self.db.flush()
@@ -1526,6 +1589,7 @@ class PromotionService:
         if promotion.employee_id != db_promotion.employee_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A promotion cannot be moved to another employee")
         emp = self._check(promotion)
+        self._no_repeat(promotion, db_promotion.id)
         for key, value in promotion.model_dump().items():
             setattr(db_promotion, key, value)
         db_promotion.updated_by = user_id

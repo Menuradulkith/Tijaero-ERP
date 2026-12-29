@@ -1,10 +1,12 @@
 /**
  * EmployeesPage — the employee master.
  * List: server-paged, searchable, filter by department / branch / status / type.
- * Record: Personal, Job, Bank & Statutory, Family, Qualifications, Documents, Checklist, Leave.
+ * Record: Personal, Job, Pay, Bank & Statutory, Family, Qualifications, Documents, Checklist, Leave.
+ * Links: ?new=1 starts a new employee, ?id=7 opens one, ?missing=salary lists records that still lack something.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import {
   Alert, Avatar, Box, Button, Chip, FormControlLabel, IconButton,
   LinearProgress, MenuItem, Paper, Switch, TextField, Tooltip, Typography,
@@ -32,9 +34,11 @@ import { branchApi } from "@/modules/branches/api";
 import { usersApi } from "@/modules/users/api";
 import MasterTab, { type FieldDef } from "@/modules/hr/components/MasterTab";
 import FinalSettlementDialog from "@/modules/hr/components/FinalSettlementDialog";
+import EmployeePayTab from "@/modules/hr/components/EmployeePayTab";
+import { useEmployeeOptions } from "@/modules/hr/hooks";
 import {
   employeeCoreApi, hrOrgApi, leaveAllocationApi, type Dependent, type Education, type EmergencyContact, type EmployeeDetail, type EmployeeDocument,
-  type EmployeeListItem, type EmployeeProfile, type EmployeeStatus, type Experience, type OnboardingTask, type SeparationInput,
+  type EmployeeGap, type EmployeeListItem, type EmployeeProfile, type EmployeeStatus, type Experience, type OnboardingTask, type SeparationInput,
 } from "@/modules/hr/core-api";
 
 const STATUS_META: Record<EmployeeStatus, { label: string; color: "success" | "info" | "warning" | "error" | "default" }> = {
@@ -48,14 +52,21 @@ const STATUS_META: Record<EmployeeStatus, { label: string; color: "success" | "i
 };
 const StatusChip = ({ status }: { status: string }) => <TStatusChip status={status} statusMap="employeeLifecycle" size="small" />;
 
-const SECTIONS = ["personal", "job", "bank", "family", "qualifications", "documents", "checklist", "leave"] as const;
+const SECTIONS = ["personal", "job", "pay", "bank", "family", "qualifications", "documents", "checklist", "leave"] as const;
 type Section = (typeof SECTIONS)[number];
 const SECTION_LABEL: Record<Section, string> = {
-  personal: "Personal", job: "Job", bank: "Bank & Statutory", family: "Family", qualifications: "Qualifications",
+  personal: "Personal", job: "Job", pay: "Pay", bank: "Bank & Statutory", family: "Family", qualifications: "Qualifications",
   documents: "Documents", checklist: "Checklist", leave: "Leave",
 };
 
+const GAP_LABEL: Record<EmployeeGap, string> = {
+  department: "No department", designation: "No designation", salary: "No salary set", bank: "No bank account",
+};
+/** Tab where the gap is filled in */
+const GAP_SECTION: Record<EmployeeGap, Section> = { department: "job", designation: "job", salary: "pay", bank: "bank" };
+
 const BLANK: Partial<EmployeeProfile> = {};
+const NO_NAMES = { first_name: "", last_name: "" };
 type FormState = Record<string, string | number | null>;
 
 const PROFILE_KEYS: (keyof EmployeeProfile)[] = [
@@ -96,9 +107,13 @@ export default function EmployeesPage() {
   const [department, setDepartment] = useState<number | "">("");
   const [branch, setBranch] = useState("");
   const [status, setStatus] = useState("live");
+  const [params, setParams] = useSearchParams();
+  const gapParam = params.get("missing") as EmployeeGap | null;
+  const missing = gapParam && gapParam in GAP_LABEL ? gapParam : null;
+  const setMissing = (v: string | null) => setParams(v ? { missing: v } : {}, { replace: true });
   const [paging, setPaging] = useState<GridPaginationModel>({ page: 0, pageSize: 25 });
   const [sort, setSort] = useState<{ field: string; sort: "asc" | "desc" } | null>(null);
-  useEffect(() => { setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 })); }, [debounced, department, branch, status, sort]);
+  useEffect(() => { setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 })); }, [debounced, department, branch, status, missing, sort]);
 
   // ── record state ──
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -106,6 +121,8 @@ export default function EmployeesPage() {
   const [editing, setEditing] = useState(false);
   const [section, setSection] = useState<Section>("personal");
   const [form, setForm] = useState<FormState>(toForm(BLANK));
+  const [names, setNames] = useState(NO_NAMES);
+  const [linkLogin, setLinkLogin] = useState(false);
   const [newUserId, setNewUserId] = useState<number | "">("");
   const [newEmployeeId, setNewEmployeeId] = useState("");
   const [separateOpen, setSeparateOpen] = useState(false);
@@ -125,12 +142,12 @@ export default function EmployeesPage() {
   const { data: managers } = useQuery({ queryKey: ["hr", "employee-options"], queryFn: () => employeeCoreApi.paged({ size: 200, status: "live", sort_by: "name" }) });
 
   const pageParams = (page: number, size: number) => ({
-    q: debounced.trim() || undefined, department_id: department || undefined, branch_code: branch || undefined, status: status || undefined,
+    q: debounced.trim() || undefined, department_id: department || undefined, branch_code: branch || undefined, status: status || undefined, missing: missing ?? undefined,
     sort_by: sort ? ({ full_name: "name", employee_id: "employee_id", status: "status", date_of_joining: "date_of_joining", department_name: "department" } as Record<string, string>)[sort.field] : undefined,
     order: sort?.sort, page: page + 1, size,
   });
   const { data: list, isFetching, refetch } = useQuery({
-    queryKey: ["hr", "employees", "paged", paging.page, paging.pageSize, debounced.trim(), department, branch, status, sort?.field, sort?.sort],
+    queryKey: ["hr", "employees", "paged", paging.page, paging.pageSize, debounced.trim(), department, branch, status, missing, sort?.field, sort?.sort],
     queryFn: () => employeeCoreApi.paged(pageParams(paging.page, paging.pageSize)),
     placeholderData: keepPreviousData,
   });
@@ -140,11 +157,15 @@ export default function EmployeesPage() {
     queryFn: () => employeeCoreApi.get(selectedId!),
     enabled: selectedId !== null,
   });
-  useEffect(() => { if (detail && !editing) setForm(toForm(detail)); }, [detail, editing]);
+  useEffect(() => {
+    if (!detail || editing) return;
+    setForm(toForm(detail));
+    setNames({ first_name: detail.first_name ?? "", last_name: detail.last_name ?? "" });
+  }, [detail, editing]);
 
   // users that can still be linked (the users page creates an employee record automatically, so this is rare)
-  const { data: allUsers = [] } = useQuery({ queryKey: ["hr", "users-light"], queryFn: () => usersApi.getUsers(1, 5000), enabled: creating });
-  const { data: linked } = useQuery({ queryKey: ["hr", "employees", "linked"], queryFn: () => fetchAllPages((p) => employeeCoreApi.paged({ page: p + 1, size: 200 })), enabled: creating });
+  const { data: allUsers = [] } = useQuery({ queryKey: ["hr", "users-light"], queryFn: () => usersApi.getUsers(1, 5000), enabled: creating && linkLogin });
+  const { data: linked } = useEmployeeOptions();
   const linkedUserIds = useMemo(() => new Set((linked ?? []).map((e) => e.user_id)), [linked]);
   const availableUsers = useMemo(() => allUsers.filter((u) => !linkedUserIds.has(u.id)), [allUsers, linkedUserIds]);
 
@@ -158,7 +179,10 @@ export default function EmployeesPage() {
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (creating) {
-        const body: Record<string, unknown> = { user_id: Number(newUserId), employee_id: newEmployeeId.trim() };
+        const code = newEmployeeId.trim() || undefined;
+        const body: Record<string, unknown> = linkLogin
+          ? { user_id: Number(newUserId), employee_id: code }
+          : { first_name: names.first_name.trim(), last_name: names.last_name.trim(), employee_id: code };
         PROFILE_KEYS.forEach((k) => { const v = normalise(k, form[k]); if (v !== null) body[k] = v; });
         return employeeCoreApi.create(body as never);
       }
@@ -168,10 +192,12 @@ export default function EmployeesPage() {
         const after = normalise(k, form[k]);
         if ((before ?? null) !== after && !(detail?.sensitive_hidden && ["nic", "passport_no", "bank_name", "bank_branch", "bank_account_no", "bank_account_name", "epf_no", "etf_no", "tin_no"].includes(k))) body[k] = after;
       });
+      (["first_name", "last_name"] as const).forEach((k) => { if (names[k].trim() !== (detail?.[k] ?? "")) body[k] = names[k].trim(); });
       return employeeCoreApi.update(selectedId!, body);
     },
     onSuccess: (saved) => {
-      showSuccessToast(creating ? "Employee created successfully" : "Employee updated successfully");
+      showSuccessToast(creating ? `${saved.full_name} added as ${saved.employee_id}. Set the salary next.` : "Employee updated successfully");
+      if (creating) setSection("pay");
       setCreating(false);
       setEditing(false);
       setSelectedId(saved.id);
@@ -191,13 +217,27 @@ export default function EmployeesPage() {
     onError: (e) => showErrorToast(handleApiError(e, "Failed to reinstate the employee")),
   });
 
-  const openRecord = useCallback((row: EmployeeListItem) => { setSelectedId(row.id); setCreating(false); setEditing(false); setSection("personal"); }, []);
-  const startCreate = () => { setCreating(true); setEditing(true); setSelectedId(null); setForm(toForm(BLANK)); setNewUserId(""); setNewEmployeeId(""); setSection("personal"); };
+  const openRecord = useCallback((row: EmployeeListItem) => { setSelectedId(row.id); setCreating(false); setEditing(false); setSection(missing ? GAP_SECTION[missing] : "personal"); }, [missing]);
+  const onlyBranch = branchList.length === 1 ? branchList[0].branch_code : null;
+  const startCreate = () => {
+    setCreating(true); setEditing(true); setSelectedId(null);
+    setForm({ ...toForm(BLANK), date_of_joining: formatDate(new Date()), branch_code: onlyBranch ?? "" });
+    setNames(NO_NAMES); setLinkLogin(false); setNewUserId(""); setNewEmployeeId(""); setSection("personal");
+  };
+  const linkNew = params.get("new");
+  const linkId = Number(params.get("id")) || null;
+  useEffect(() => {
+    if (!linkNew && !linkId) return;
+    setParams({}, { replace: true });
+    if (linkId) { setSelectedId(linkId); setCreating(false); setEditing(false); setSection("job"); }
+    else if (canCreate) startCreate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkNew, linkId]);
   const backToList = async () => {
     if ((creating || editing) && !(await confirm({ title: "Discard changes", message: "Discard your changes?", confirmText: "Discard", danger: true }))) return;
     setSelectedId(null); setCreating(false); setEditing(false);
   };
-  const cancelEdit = () => { if (creating) { backToList(); return; } setEditing(false); setForm(toForm(detail)); };
+  const cancelEdit = () => { if (creating) { backToList(); return; } setEditing(false); setForm(toForm(detail)); setNames({ first_name: detail?.first_name ?? "", last_name: detail?.last_name ?? "" }); };
 
   const set = (k: string, v: string | number | null) => setForm((f) => ({ ...f, [k]: v }));
   const readOnly = !(editing || creating);
@@ -238,7 +278,7 @@ export default function EmployeesPage() {
       renderCell: (p) => (
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Avatar sx={{ width: 26, height: 26, fontSize: 12 }}>{(p.row.full_name ?? "?").slice(0, 1)}</Avatar>
-          <Box sx={{ lineHeight: 1.1 }}><Typography variant="body2">{p.row.full_name}</Typography><Typography variant="caption" color="text.secondary">{p.row.email ?? p.row.username}</Typography></Box>
+          <Box sx={{ lineHeight: 1.1 }}><Typography variant="body2">{p.row.full_name}</Typography><Typography variant="caption" color="text.secondary">{p.row.email ?? (p.row.has_login ? p.row.username : "No system login")}</Typography></Box>
         </Box>
       ),
     },
@@ -282,22 +322,48 @@ export default function EmployeesPage() {
     </Box>
   ) : undefined;
 
+  const nameField = (k: "first_name" | "last_name", label: string) => (
+    <TextField size="small" fullWidth required label={label} value={names[k]} disabled={readOnly || (left && !creating)} inputProps={{ maxLength: 30 }}
+      onChange={(ev) => setNames((n) => ({ ...n, [k]: ev.target.value }))} />
+  );
+  const branchField = () => text("branch_code", "Branch", { required: creating && !linkLogin, select: branchList.map((b) => ({ value: b.branch_code, label: `${b.branch_code} — ${b.branch_name}` })) });
+  const departmentField = () => text("department_id", "Department", { select: departments.filter((d) => d.active || d.id === detail?.department_id).map((d) => ({ value: d.id, label: d.name })) });
+  const designationField = () => text("designation_id", "Designation", { select: deptDesignations.map((d) => ({ value: d.id, label: d.name })) });
+  const typeField = () => text("employment_type_id", "Employment type", { select: types.filter((t) => t.active || t.id === detail?.employment_type_id).map((t) => ({ value: t.id, label: t.name })) });
+  const needsContractEnd = Boolean(types.find((t) => t.id === Number(form.employment_type_id))?.has_end_date);
+  // an old account without a last name can still be saved as it is; a new or changed name must be complete
+  const namesValid = (["first_name", "last_name"] as const).every((k) => !!names[k].trim() || (!creating && !detail?.[k]));
+  const contractEndField = () => text("contract_end_date", "Contract ends", { type: "date", required: needsContractEnd });
+
   const identity = creating && (
-    <FormSection title="Link a user" columns={2}>
-      <TextField size="small" select required label="System user" value={newUserId} onChange={(e) => {
-        const id = Number(e.target.value); setNewUserId(id);
-        const u = allUsers.find((x) => x.id === id); if (u && !newEmployeeId) setNewEmployeeId(u.employee_id ?? "");
-      }} helperText={availableUsers.length === 0 ? "Every user already has an HR record" : undefined}>
-        {availableUsers.map((u) => <MenuItem key={u.id} value={u.id}>{u.first_name} {u.last_name} ({u.username})</MenuItem>)}
-      </TextField>
-      <TextField size="small" required label="Employee ID" value={newEmployeeId} inputProps={{ maxLength: 50 }} onChange={(e) => setNewEmployeeId(e.target.value)} helperText="Letters, numbers, - _ / ." />
+    <FormSection title="New employee" columns={3}>
+      {linkLogin ? (
+        <TextField size="small" select required label="System user" value={newUserId} onChange={(ev) => {
+          const id = Number(ev.target.value); setNewUserId(id);
+          const u = allUsers.find((x) => x.id === id); if (u && !newEmployeeId) setNewEmployeeId(u.employee_id ?? "");
+        }} helperText={availableUsers.length === 0 ? "Every user already has an employee record" : undefined}>
+          {availableUsers.map((u) => <MenuItem key={u.id} value={u.id}>{u.first_name} {u.last_name} ({u.username})</MenuItem>)}
+        </TextField>
+      ) : (<>{nameField("first_name", "First name")}{nameField("last_name", "Last name")}</>)}
+      <TextField size="small" required={linkLogin} label="Employee ID" value={newEmployeeId} inputProps={{ maxLength: 50 }} onChange={(ev) => setNewEmployeeId(ev.target.value)}
+        helperText={linkLogin ? "Letters, numbers, - _ / ." : "Leave empty to get the next number"} />
+      {branchField()}
+      {text("date_of_joining", "Date of joining", { type: "date", required: true })}
+      {typeField()}
+      {departmentField()}
+      {designationField()}
+      {needsContractEnd && contractEndField()}
+      <FormControlLabel sx={{ gridColumn: { sm: "1 / -1" } }} control={<Switch checked={linkLogin} onChange={(ev) => setLinkLogin(ev.target.checked)} />}
+        label="This person already has a system login (created on the Users page)" />
     </FormSection>
   );
 
   const personal = (
     <>
       {identity}
-      <FormSection title="Personal details" columns={3}>
+      <FormSection title={creating ? "Personal details (can be added later)" : "Personal details"} columns={3}>
+        {!creating && nameField("first_name", "First name")}
+        {!creating && nameField("last_name", "Last name")}
         {text("name_with_initials", "Name with initials", { max: 200 })}
         {text("date_of_birth", "Date of birth", { type: "date" })}
         {text("gender", "Gender", { select: [{ value: "male", label: "Male" }, { value: "female", label: "Female" }, { value: "other", label: "Other" }] })}
@@ -321,7 +387,7 @@ export default function EmployeesPage() {
       </FormSection>
       {detail && !creating && (
         <FormSection title="Account" columns={3} isLast>
-          <Typography variant="body2"><b>Username:</b> {detail.username}</Typography>
+          <Typography variant="body2"><b>System login:</b> {detail.has_login ? detail.username : "None. To give one, activate this person on the Users page."}</Typography>
           <Typography variant="body2"><b>Login email:</b> {detail.email ?? "—"}</Typography>
           <Typography variant="body2"><b>Phone:</b> {detail.phone ?? "—"}</Typography>
         </FormSection>
@@ -332,10 +398,10 @@ export default function EmployeesPage() {
   const job = (
     <>
       <FormSection title="Position" columns={3}>
-        {text("department_id", "Department", { select: departments.filter((d) => d.active || d.id === detail?.department_id).map((d) => ({ value: d.id, label: d.name })) })}
-        {text("designation_id", "Designation", { select: deptDesignations.map((d) => ({ value: d.id, label: d.name })) })}
-        {text("employment_type_id", "Employment type", { select: types.filter((t) => t.active || t.id === detail?.employment_type_id).map((t) => ({ value: t.id, label: t.name })) })}
-        {text("branch_code", "Branch", { select: branchList.map((b) => ({ value: b.branch_code, label: `${b.branch_code} — ${b.branch_name}` })) })}
+        {!creating && departmentField()}
+        {!creating && designationField()}
+        {!creating && typeField()}
+        {!creating && branchField()}
         {text("reports_to_id", "Reports to", { select: (managers?.items ?? []).filter((m) => m.id !== detail?.id).map((m) => ({ value: m.id, label: `${m.full_name ?? m.employee_id} (${m.employee_id})` })) })}
         {text("grade", "Grade", { max: 30 })}
         {text("work_location", "Work location", { max: 150 })}
@@ -344,10 +410,10 @@ export default function EmployeesPage() {
         {text("overtime_eligible", "Overtime", { select: [{ value: "true", label: "Paid overtime" }, { value: "false", label: "No overtime (executive / staff)" }], helper: "Overtime minutes from attendance are paid in payroll" })}
       </FormSection>
       <FormSection title="Employment dates" columns={3}>
-        {text("date_of_joining", "Date of joining", { type: "date" })}
+        {!creating && text("date_of_joining", "Date of joining", { type: "date" })}
         {text("probation_end_date", "Probation ends", { type: "date" })}
         {text("confirmation_date", "Confirmation date", { type: "date" })}
-        {text("contract_end_date", "Contract ends", { type: "date" })}
+        {!(creating && needsContractEnd) && contractEndField()}
         {text("notice_period_days", "Notice period (days)", { type: "number" })}
         {text("retirement_date", "Retirement date", { type: "date", helper: "Defaults to age 60" })}
       </FormSection>
@@ -575,6 +641,7 @@ export default function EmployeesPage() {
     if (section === "job") return job;
     if (section === "bank") return bank;
     if (needsRecord) return <Alert severity="info">Save the employee first, then add {SECTION_LABEL[section].toLowerCase()} records.</Alert>;
+    if (section === "pay") return detail ? <EmployeePayTab employee={detail} /> : null;
     if (section === "family") return familyTab;
     if (section === "qualifications") return qualificationsTab;
     if (section === "documents") return documentsTab;
@@ -583,7 +650,8 @@ export default function EmployeesPage() {
   })();
 
   const statusChip = detail && !creating ? getStatusProps(detail.status, "employeeLifecycle") : null;
-  const sectionTabs = SECTIONS.map((sec) => ({
+  // a new employee has only the tabs that belong to the first save
+  const sectionTabs = SECTIONS.filter((sec) => !creating || ["personal", "job", "bank"].includes(sec)).map((sec) => ({
     id: sec,
     label: sec === "checklist" && detail?.counts?.tasks_open ? `${SECTION_LABEL[sec]} (${detail.counts.tasks_open})` : SECTION_LABEL[sec],
   }));
@@ -594,7 +662,7 @@ export default function EmployeesPage() {
         breadcrumbs={[
           { label: "HR" },
           { label: "Employees", href: "/hr/employees" },
-          { label: creating ? "New Employee" : detail?.employee_id ?? "…" },
+          { label: creating ? "New Employee" : detail ? `${detail.full_name} (${detail.employee_id})` : "…" },
         ]}
         title={detail && !creating ? detail.full_name ?? detail.employee_id : ""}
         subtitle={detail && !creating ? `${detail.designation_name ?? "No designation"} · ${detail.department_name ?? "No department"}` : undefined}
@@ -624,7 +692,8 @@ export default function EmployeesPage() {
         isCreating={creating}
         isEditing={editing && !creating}
         isSaving={saveMutation.isPending}
-        isFormValid={!hasFieldErrors && (!creating || (!!newUserId && !!newEmployeeId.trim()))}
+        isFormValid={!hasFieldErrors && (creating && linkLogin ? !!newUserId && !!newEmployeeId.trim() : namesValid && (!creating || !!form.branch_code))
+          && !(needsContractEnd && !form.contract_end_date)}
         canDelete={false}
         canDuplicate={false}
         onNew={canCreate ? startCreate : undefined}
@@ -650,7 +719,7 @@ export default function EmployeesPage() {
         titleSlot={inRecord ? (
           <Button size="small" startIcon={<ArrowBackIcon fontSize="small" />} onClick={backToList} sx={{ textTransform: "none" }}>Back to Employees</Button>
         ) : (
-          <TSearchBar canClear={!!(search || department || branch || status !== "live")} onClear={() => { setSearch(""); setDepartment(""); setBranch(""); setStatus("live"); }}>
+          <TSearchBar canClear={!!(search || department || branch || missing || status !== "live")} onClear={() => { setMissing(null); setSearch(""); setDepartment(""); setBranch(""); setStatus("live"); }}>
             <TSearchField label="Search name, ID, email" value={search} onChange={setSearch} />
             <TStatusFilter
               label="Department"
@@ -664,6 +733,12 @@ export default function EmployeesPage() {
               options={[{ value: null, label: "All Statuses" }, { value: "live", label: "In service" }, ...Object.entries(STATUS_META).map(([k, m]) => ({ value: k, label: m.label }))]}
               value={status === "" ? null : status}
               onChange={(v) => setStatus(v ?? "")}
+            />
+            <TStatusFilter
+              label="Incomplete"
+              options={[{ value: null, label: "All Records" }, ...Object.entries(GAP_LABEL).map(([k, label]) => ({ value: k, label }))]}
+              value={missing}
+              onChange={setMissing}
             />
           </TSearchBar>
         )}
@@ -685,6 +760,7 @@ export default function EmployeesPage() {
 
 function SeparationDialog({ open, onClose, detail, onDone }: { open: boolean; onClose: () => void; detail?: EmployeeDetail; onDone: () => void }) {
   const today = formatDate(new Date());   // local date, not UTC
+  const canDeactivateLogin = usePermission("users", "update");
   const [form, setForm] = useState<SeparationInput>({ exit_type: "resignation", last_working_date: today, resignation_date: today, exit_reason: "", deactivate_user: false });
   useEffect(() => { if (open) setForm({ exit_type: "resignation", last_working_date: today, resignation_date: today, exit_reason: "", deactivate_user: false }); }, [open, today]);
   const mutation = useMutation({
@@ -713,8 +789,10 @@ function SeparationDialog({ open, onClose, detail, onDone }: { open: boolean; on
           <TextField size="small" type="date" label="Resignation date" InputLabelProps={{ shrink: true }} value={form.resignation_date ?? ""} onChange={(e) => setForm({ ...form, resignation_date: e.target.value })} />
         )}
         <TextField size="small" multiline minRows={2} label="Remarks" value={form.exit_reason ?? ""} inputProps={{ maxLength: 2000 }} sx={{ gridColumn: { sm: "1 / -1" } }} onChange={(e) => setForm({ ...form, exit_reason: e.target.value })} />
-        <FormControlLabel sx={{ gridColumn: { sm: "1 / -1" } }} control={<Switch checked={Boolean(form.deactivate_user)} onChange={(e) => setForm({ ...form, deactivate_user: e.target.checked })} />}
-          label="Also deactivate the system login (takes effect once the last working day has passed)" />
+        {canDeactivateLogin && (
+          <FormControlLabel sx={{ gridColumn: { sm: "1 / -1" } }} control={<Switch checked={Boolean(form.deactivate_user)} onChange={(e) => setForm({ ...form, deactivate_user: e.target.checked })} />}
+            label="Also deactivate the system login (takes effect once the last working day has passed)" />
+        )}
       </Box>
     </TSidePanel>
   );

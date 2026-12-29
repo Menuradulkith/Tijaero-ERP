@@ -45,7 +45,7 @@ def mark_deposit_cheques_deposited(db: Session, deposit) -> None:
 
     for chq in db.query(ChequePayments).filter(
         ChequePayments.bank_deposit_id == deposit.id, ChequePayments.status == "received"
-    ).all():
+    ).with_for_update().all():
         chq.status = "deposited"
         chq.status_date = tz.today()
 

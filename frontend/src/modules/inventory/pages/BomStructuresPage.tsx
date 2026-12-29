@@ -4,10 +4,11 @@
  * List: server-paged table, newest change first, with search (product code / name), a status filter
  * that shows the count per status, sortable columns and CSV export of all matching rows.
  * Detail (/product-catalogs/boms/:productId): the same BOM Structure editor as the product page's
- * tab (Edit / Save / Cancel, Send for Approval, Approve / Reject), a Routing view (each BOM as an operation at a work
+ * tab (Edit / Save / Cancel; saving sends it for approval), a Routing view (each BOM as an operation at a work
  * center: times, lead time and cost per unit for a batch quantity), plus a Material Summary that totals each item over
  * all BOMs (with scrap), like a summarized BOM. /product-catalogs/bom-approvals is the same list with
- * only the BOMs waiting for approval. BOMs are created only on the product page's
+ * only the BOMs waiting for approval; a BOM opened from it is read-only and is approved or rejected there,
+ * the only place that can be done. BOMs are created only on the product page's
  * BOM Structure tab; a product without one shows a link there instead of an editor.
  */
 import { useEffect, useMemo, useState } from "react";
@@ -58,6 +59,7 @@ import type { BomStructure, BomStructureListRow, BomStructureStatus } from "../t
 
 const LIST_KEY = "product-bom-structures";
 const BASE = "/product-catalogs/boms";
+const APPROVALS_BASE = "/product-catalogs/bom-approvals";
 
 const STATUS: Record<BomStructureStatus, { label: string; color: "warning" | "info" | "success" | "error" }> = {
   draft: { label: "Draft", color: "warning" },
@@ -79,7 +81,11 @@ const minutesLabel = (n?: number | null) => (n == null ? "-" : `${fmtNum(n)} min
 export default function BomStructuresPage({ approvals = false }: { approvals?: boolean }) {
   const { productId: idParam } = useParams();
   const productId = idParam && /^\d+$/.test(idParam) ? Number(idParam) : null;
-  return productId ? <BomDetail productId={productId} /> : <BomList key={String(approvals)} approvals={approvals} />;
+  return productId ? (
+    <BomDetail key={String(approvals)} productId={productId} approvals={approvals} />
+  ) : (
+    <BomList key={String(approvals)} approvals={approvals} />
+  );
 }
 
 // ─── List ─────────────────────────────────────────────────────────────────────
@@ -227,10 +233,13 @@ function BomList({ approvals }: { approvals: boolean }) {
       <MasterDetailLayout
         title={approvals ? "BOM Approvals" : "BOM"}
         titleSlot={
-          <TSearchBar canClear={!!(search || status !== defaultStatus)} onClear={() => {
-            setSearch("");
-            setStatus(defaultStatus);
-          }}>
+          <TSearchBar
+            canClear={!!(search || status !== defaultStatus)}
+            onClear={() => {
+              setSearch("");
+              setStatus(defaultStatus);
+            }}
+          >
             <TSearchField label="Search product code or name" value={search} onChange={setSearch} />
             <TStatusFilter
               options={FILTERS.map((f) => {
@@ -258,7 +267,7 @@ function BomList({ approvals }: { approvals: boolean }) {
               onServerSortChange={setSort}
               exportAllRows={exportAll}
               exportFileName="bom-structures"
-              onRowClick={(row) => navigate(`${BASE}/${row.product_id}`)}
+              onRowClick={(row) => navigate(`${approvals ? APPROVALS_BASE : BASE}/${row.product_id}`)}
               pageSizeOptions={[10, 25, 50, 100]}
               pageSize={25}
               emptyMessage={
@@ -284,7 +293,9 @@ function BomList({ approvals }: { approvals: boolean }) {
 
 type Section = "structure" | "routing" | "summary";
 
-function BomDetail({ productId }: { productId: number }) {
+function BomDetail({ productId, approvals }: { productId: number; approvals: boolean }) {
+  const base = approvals ? APPROVALS_BASE : BASE;
+  const title = approvals ? "BOM Approvals" : "BOM";
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const canUpdate = usePermission("products", "update");
@@ -307,14 +318,16 @@ function BomDetail({ productId }: { productId: number }) {
   // This page never creates a BOM: only an existing one can be edited here.
   const bom = useProductBomStructure(
     product ? productId : null,
-    canUpdate && !!structure,
-    () => {
-      // Completing the last design tab makes the product active.
-      queryClient.invalidateQueries({ queryKey: ["product", productId] });
-      queryClient.invalidateQueries({ queryKey: ["products"] });
-      queryClient.invalidateQueries({ queryKey: ["referenceData"] });
-    },
+    canUpdate && !!structure && !approvals,
     product?.name,
+    approvals
+      ? () => {
+          // Completing the last design tab makes the product active.
+          queryClient.invalidateQueries({ queryKey: ["product", productId] });
+          queryClient.invalidateQueries({ queryKey: ["products"] });
+          queryClient.invalidateQueries({ queryKey: ["referenceData"] });
+        }
+      : undefined,
   );
   const noBom = !!product && !structureLoading && structure === null;
 
@@ -322,7 +335,7 @@ function BomDetail({ productId }: { productId: number }) {
     if (bom.editing) setSection("structure");
   }, [bom.editing]);
 
-  const back = () => navigate(BASE);
+  const back = () => navigate(base);
 
   const backButton = (
     <Tooltip title={bom.editing ? "Save or cancel your changes first" : ""}>
@@ -334,7 +347,7 @@ function BomDetail({ productId }: { productId: number }) {
           disabled={bom.editing}
           sx={{ textTransform: "none" }}
         >
-          Back to BOM
+          Back to {title}
         </Button>
       </span>
     </Tooltip>
@@ -342,7 +355,7 @@ function BomDetail({ productId }: { productId: number }) {
 
   if (productLoading) {
     return (
-      <MasterDetailLayout title="BOM" titleSlot={backButton}>
+      <MasterDetailLayout title={title} titleSlot={backButton}>
         <Box sx={{ display: "flex", justifyContent: "center", py: 8 }}>
           <CircularProgress size={28} />
         </Box>
@@ -351,7 +364,7 @@ function BomDetail({ productId }: { productId: number }) {
   }
   if (productError || !product) {
     return (
-      <MasterDetailLayout title="BOM" titleSlot={backButton}>
+      <MasterDetailLayout title={title} titleSlot={backButton}>
         <Box sx={{ p: 2 }}>
           <Alert severity="error" action={<Button onClick={back}>Back</Button>}>
             This product could not be found.
@@ -361,21 +374,9 @@ function BomDetail({ productId }: { productId: number }) {
     );
   }
 
-  const openProduct = (
-    <Button
-      size="small"
-      variant="outlined"
-      startIcon={<OpenInNewIcon fontSize="small" />}
-      onClick={() => navigate(`/product-catalogs?focus=${productId}&section=bomStructure`)}
-      disabled={bom.editing}
-    >
-      Open Product
-    </Button>
-  );
-
   return (
     <MasterDetailLayout
-      title="BOM"
+      title={title}
       titleSlot={backButton}
       onRefresh={() =>
         bom.editing
@@ -391,7 +392,7 @@ function BomDetail({ productId }: { productId: number }) {
           icon={<AccountTreeOutlinedIcon color="primary" />}
           breadcrumbs={[
             { label: "Product Catalogs", href: "/product-catalogs" },
-            { label: "BOM", href: BASE },
+            { label: title, href: base },
             { label: product.item_code },
           ]}
           title={`${product.item_code} - ${product.name}`}
@@ -424,7 +425,6 @@ function BomDetail({ productId }: { productId: number }) {
           onSave={bom.save}
           onCancel={bom.cancelEdit}
           isSaving={bom.isSaving}
-          startActions={openProduct}
           endActions={bom.decisionActions}
         />
         <Box {...savingInert(bom.isSaving)} sx={{ flex: 1, overflow: "auto", p: 1.5 }}>

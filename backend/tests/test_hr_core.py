@@ -293,7 +293,7 @@ class TestEmployeeMaster:
         assert c.put(f"{EMP}/{b['id']}", json={"city": "x"}).status_code == 403
         ids = {e["id"] for e in c.get(f"{EMP}/paged", params={"size": 200}).json()["items"]}
         assert a["id"] in ids and b["id"] not in ids
-        u, _ = make_user()
+        u, _ = make_user(branches=[mine])
         assert c.post(f"{EMP}/", json={"user_id": u.id, "employee_id": f"E{_uid()}", "branch_code": other.branch_code}).status_code == 403
 
     def test_paged_list_filters_sort_and_search(self, superclient, make_user, org):

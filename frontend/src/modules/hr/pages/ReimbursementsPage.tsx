@@ -68,6 +68,7 @@ import {
 
 import { useReferenceData } from "@/hooks";
 import { reimbursementsApi } from "@/modules/hr/api";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
 import { usePermission } from "@/auth/permissions";
 import type {
     Reimbursement,
@@ -165,12 +166,10 @@ export default function ReimbursementsPage() {
 
   // Reference data
   const {
-    data: refData,
     filteredBranches,
     defaultBranchCode,
-  } = useReferenceData(["branches", "employees"]);
+  } = useReferenceData(["branches"]);
   const branches = filteredBranches || [];
-  const employees = refData?.employees || [];
 
   // Auto-default branch filter for non-superuser users
   useEffect(() => {
@@ -864,23 +863,14 @@ export default function ReimbursementsPage() {
   const renderCreateBody = () => (
     <>
       <FormSection title="Claim Information">
-        <TextField
-          select
-          label="Employee"
+        <EmployeeSelect
+          by="code"
           value={formData.employee_id}
-          onChange={(e) =>
-            setFormData((prev) => ({ ...prev, employee_id: e.target.value }))
+          onChange={(code, emp) =>
+            setFormData((prev) => ({ ...prev, employee_id: code, branch_code: emp?.branch_code || prev.branch_code }))
           }
           required
-          size="small"
-          fullWidth
-        >
-          {employees.map((emp) => (
-            <MenuItem key={emp.employee_id} value={emp.employee_id}>
-              {emp.first_name} {emp.last_name} ({emp.employee_id})
-            </MenuItem>
-          ))}
-        </TextField>
+        />
 
         <TextField
           select
@@ -1239,7 +1229,7 @@ export default function ReimbursementsPage() {
   return (
     <>
       <MasterDetailLayout
-        title="Employee Reimbursements"
+        title="Reimbursements"
         icon={<ReceiptIcon />}
         titleSlot={
           isReimbursementDetailMode ? (

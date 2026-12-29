@@ -79,7 +79,7 @@ class TestPerEmployeeRecords:
         # moving an own-branch record onto another branch's employee is refused too
         own = superclient.post(f"{HR}/deductions", json={"employee_id": a.id, "reason": "x", "amount": 1}).json()
         assert c.put(f"{HR}/deductions/{own['id']}", json={"employee_id": b.id, "reason": "x", "amount": 1}).status_code == 403
-        assert c.post(f"{HR}/deductions", json={"employee_id": a.id, "reason": "x", "amount": 1}).status_code == 201
+        assert c.post(f"{HR}/deductions", json={"employee_id": a.id, "reason": "x", "amount": 2}).status_code == 201
 
     def test_statistics_count_own_branch_only(self, superclient, two, limited):
         mine, other, a, b = two

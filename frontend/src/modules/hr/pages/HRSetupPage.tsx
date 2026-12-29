@@ -4,6 +4,7 @@
  * Each master follows the standard full-page browse / detail pattern (see MasterTab variant="page").
  */
 import React, { useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box, Button, Chip, IconButton, MenuItem, Paper, TextField, Tooltip, Typography } from "@mui/material";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
@@ -387,7 +388,7 @@ function HolidaysTab({ canCreate, canUpdate, tabsSlot }: TabProps) {
 
 function PayrollTab({ canUpdate, tabsSlot }: { canUpdate: boolean; tabsSlot: React.ReactNode }) {
   return (
-    <MasterDetailLayout title={PAGE_TITLE} isLoading={false}>
+    <MasterDetailLayout title={PAGE_TITLE} titleSlot={<span />} isLoading={false}>
       <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <Box sx={{ px: 1.5, pb: 1, flexShrink: 0 }}>{tabsSlot}</Box>
         <Box sx={{ flex: 1, overflow: "auto", p: 1.5, pt: 0 }}>
@@ -408,12 +409,13 @@ type TabId = (typeof TABS)[number]["id"];
 export default function HRSetupPage() {
   const canCreate = usePermission("hr_setup", "create");
   const canUpdate = usePermission("hr_setup", "update");
-  const [tab, setTab] = useState<TabId>("departments");
+  const [params, setParams] = useSearchParams();
+  const tab: TabId = TABS.find((t) => t.id === params.get("tab"))?.id ?? "departments";
   const tabsSlot = (
     <TTabs
       tabs={TABS.map((t) => ({ id: t.id, label: t.label }))}
       activeTab={tab}
-      onChange={(id) => setTab(id as TabId)}
+      onChange={(id) => setParams({ tab: String(id) }, { replace: true })}
       appearance="segmented"
       variant="scrollable"
       showDivider={false}

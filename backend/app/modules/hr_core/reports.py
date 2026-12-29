@@ -2,15 +2,15 @@
 from datetime import date, timedelta
 from typing import List, Optional
 
-from sqlalchemy import extract, func, or_
+from sqlalchemy import extract, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.models import User
 from app.core import timezone as tz
-from app.modules.attendance.models import Leaves
+from app.modules.attendance.models import Attendance, Leaves
 from app.modules.employees.models import Employee
 from app.modules.hr_core import models as m
-from app.modules.hr_core.service import LIVE_STATUSES, _full_name
+from app.modules.hr_core.service import LIVE_STATUSES, _full_name, missing_clause
 
 
 def _scope(query, allowed_branches: Optional[List[str]]):
@@ -144,3 +144,45 @@ def attrition(db: Session, allowed_branches, year: int) -> dict:
             "attrition_rate_percent": round(len(leavers) / avg * 100, 1), "by_exit_type": [{"key": k, "count": v} for k, v in sorted(by_type.items())],
             "leaver_list": [{"employee_pk": e.id, "employee_id": e.employee_id, "name": _full_name(u), "exit_type": e.exit_type,
                              "last_working_date": e.last_working_date.isoformat(), "reason": e.exit_reason} for e, u in leavers]}
+
+
+def overview(db: Session, allowed_branches: Optional[List[str]]) -> dict:
+    """Counts only: how far the setup is, who is in today, and the payroll batches still to be finished."""
+    from app.modules.hr.models import PayrollBatch
+
+    today = tz.today()
+
+    def people(*where) -> int:
+        return _scope(db.query(func.count(Employee.id)).filter(Employee.status.in_(LIVE_STATUSES), *where), allowed_branches).scalar() or 0
+
+    def masters(model) -> int:
+        return db.query(func.count(model.id)).filter(model.active.is_(True)).scalar() or 0
+
+    def holidays(year: int) -> int:
+        return (db.query(func.count(m.HRHoliday.id)).join(m.HRHolidayList, m.HRHolidayList.id == m.HRHoliday.holiday_list_id)
+                .filter(m.HRHolidayList.year == year, m.HRHolidayList.active.is_(True)).scalar() or 0)
+
+    marked = select(Attendance.id).where(Attendance.employee_id == Employee.employee_id, Attendance.date == today, Attendance.check_in.isnot(None)).exists()
+    on_leave = select(Leaves.id).where(Leaves.employee_id == Employee.employee_id, Leaves.status == "approved",
+                                       Leaves.from_date <= today, Leaves.to_date >= today).exists()
+    live = people()
+
+    def batch(row) -> dict:
+        return {"id": row.id, "batch_no": row.batch_no, "status": row.status, "month": row.payroll_month, "year": row.payroll_year}
+
+    open_batches = db.query(PayrollBatch).filter(PayrollBatch.status != "cancelled").order_by(
+        PayrollBatch.payroll_year.desc(), PayrollBatch.payroll_month.desc(), PayrollBatch.id.desc())
+    current = open_batches.filter(PayrollBatch.payroll_year == today.year, PayrollBatch.payroll_month == today.month).first()
+    earlier = open_batches.filter(PayrollBatch.status != "completed", or_(
+        PayrollBatch.payroll_year < today.year,
+        (PayrollBatch.payroll_year == today.year) & (PayrollBatch.payroll_month < today.month))).first()
+    return {
+        "today": {"date": today, "employees": live, "present": people(marked), "on_leave": people(on_leave, ~marked), "not_marked": people(~marked, ~on_leave)},
+        "setup": {
+            "departments": masters(m.HRDepartment), "designations": masters(m.HRDesignation), "employment_types": masters(m.HREmploymentType),
+            "shifts": masters(m.HRShift), "leave_types": masters(m.HRLeaveType),
+            "holidays_this_year": holidays(today.year), "holidays_next_year": holidays(today.year + 1),
+        },
+        "missing": {k: people(missing_clause(k)) for k in ("department", "designation", "salary", "bank")},
+        "payroll": {"month": today.month, "year": today.year, "current": batch(current) if current else None, "unfinished": batch(earlier) if earlier else None},
+    }

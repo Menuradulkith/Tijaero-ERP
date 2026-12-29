@@ -650,21 +650,21 @@ class TestCommissionRules:
         from app.modules.hr.service import PayrollService
         c, officer, _ = setup
         self._approve(db, c.id, make_user()[0].id)
-        def paid_batch():
-            batch = PayrollBatch(batch_no=f"T-{_uid()}", payroll_month=4, payroll_year=2025, status="approved")
-            rec = EmployeePayroll(employee_id=officer.employee_id, payroll_month=4, payroll_year=2025, basic_salary=1000,
+        def paid_batch(month):
+            batch = PayrollBatch(batch_no=f"T-{_uid()}", payroll_month=month, payroll_year=2025, status="approved")
+            rec = EmployeePayroll(employee_id=officer.employee_id, payroll_month=month, payroll_year=2025, basic_salary=1000,
                                   payroll_batch_no=batch.batch_no, status="approved")
             db.add_all([batch, rec])
             db.flush()
             return batch, rec
 
         # approved after the run: it was never in the pay, so paying the batch leaves it waiting
-        batch, rec = paid_batch()
+        batch, rec = paid_batch(4)
         PayrollService(db).process_salary_payment(batch.id, hs.PayrollBatchProcessPayment(payment_method="cash"), make_user()[0].id)
         db.refresh(c)
         assert c.status == "approved" and c.paid_in_payroll_id is None
         # the run ties a commission to the record that carries it; paying that batch marks it paid
-        batch, rec = paid_batch()
+        batch, rec = paid_batch(5)
         c.paid_in_payroll_id = rec.id
         db.flush()
         PayrollService(db).process_salary_payment(batch.id, hs.PayrollBatchProcessPayment(payment_method="cash"), make_user()[0].id)

@@ -3933,6 +3933,18 @@ class SalesService:
                 detail=detail_msg
             )
 
+    @staticmethod
+    def _refuse_repeated_settlement(db: Session, payments: List[schemas.CreditPaymentCreate]) -> None:
+        """A double click on a part payment would take the same amount off the invoice twice."""
+        from app.modules.customers.models import CustomerCreditsSettleTransaction
+        from app.modules.finance.guards import refuse_repeat
+
+        for p in payments:
+            refuse_repeat(db, CustomerCreditsSettleTransaction, "payment", {
+                "invoice_id": p.invoice_id, "payment_method": p.payment_method, "payment_amount": Decimal(str(p.payment_amount)),
+                "payment_method_number": p.cheque_number or p.card_ref_number or p.bank_transfer_ref,
+            }, CustomerCreditsSettleTransaction.status != "rejected")
+
     def settle_credit_payment(self, db: Session, payment_data: schemas.CreditPaymentCreate, user_id: int,
                               require_cheque_bank: bool = True):
         """
@@ -3940,6 +3952,7 @@ class SalesService:
         Creates settlement record and updates invoice payment status.
         Standard ERP credit payment settlement flow.
         """
+        self._refuse_repeated_settlement(db, [payment_data])
         applied = self._apply_credit_payment(db, payment_data, user_id, require_cheque_bank=require_cheque_bank)
         db.commit()
         self._after_credit_payments_commit(db, [applied], user_id)
@@ -3949,6 +3962,7 @@ class SalesService:
         """Settle several payment rows (any mix of invoices and methods) as one transaction: if any row is
         refused, nothing is posted. Rows on the same invoice are checked against the balance left by the rows
         before them."""
+        self._refuse_repeated_settlement(db, payments)
         savepoint = db.begin_nested()
         try:
             applied = [self._apply_credit_payment(db, p, user_id) for p in payments]

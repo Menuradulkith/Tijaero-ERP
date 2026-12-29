@@ -9,7 +9,9 @@ from app.modules.manufacturing import models as m
 from app.modules.manufacturing.planning import default_boms, default_product_boms
 from app.modules.manufacturing.structure_bom import sync_structure_bom
 from tests.conftest import mfg_item
-from tests.test_product_bom_structure_2026_11_21 import _approved, _decide, _detail, _mat, _save, _step, _submit
+from tests.test_product_bom_structure_2026_11_21 import (  # noqa: F401
+    _approved, _decide, _detail, _mat, _save, _step, default_center,
+)
 from tests.test_product_design_brief_2026_11_20 import make_item  # noqa: F401
 
 M = "/api/v1/manufacturing"
@@ -44,13 +46,12 @@ def test_order_is_built_from_the_approved_structure(
     _detail(db, p, box, cloth, tag)
     sew, dye = centers
     r = _save(superclient, p, [
-        _step("Packing", _mat(box)),  # no work center: not an operation
+        _step("Packing", _mat(box)),
         _step("Sewing", _mat(tag, 3), quantity=2, work_center_id=sew.id, minutes_per_unit=2, setup_minutes=5),
         _step("Dyeing", _mat(cloth, 0.5, scrap_pct=10), quantity=4, work_center_id=dye.id, outside_unit_cost=7),
     ])
     assert r.status_code == 200, r.text
     assert "no approved BOM Structure" in _order(superclient, branch, product_id=p.id).json()["detail"]
-    assert _submit(superclient, p).status_code == 200
     assert not _boms(db, p)  # pending is not approved
     assert _decide(superclient, p).status_code == 200
 
@@ -60,7 +61,7 @@ def test_order_is_built_from_the_approved_structure(
     # Per product: Sewing x2, Dyeing x2x4
     assert {i.material_id: (i.quantity, i.scrap_pct) for i in bom.items} == {
         box.id: (D(1), D(0)), tag.id: (D(6), D(0)), cloth.id: (D(4), D(10))}
-    assert [o.name for o in bom.operations] == ["Dyeing", "Sewing"]  # working order
+    assert [o.name for o in bom.operations] == ["Dyeing", "Sewing", "Packing"]  # working order
     # items cost 10 each: box 10 + tag 60 + cloth 44, labour 7 min x 60/h, dyeing 7; the product had no cost
     db.refresh(p)
     assert p.cost_price == D("128")
@@ -80,7 +81,6 @@ def test_rejected_makes_none_and_a_set_cost_is_kept(db, superclient, make_produc
     p, item = make_product(cost_price=33), make_item()
     _detail(db, p, item)
     _save(superclient, p, [_step("Root", _mat(item))])
-    _submit(superclient, p)
     assert _decide(superclient, p, False, "No").status_code == 200
     assert not _boms(db, p)
     version = superclient.get(f"/api/v1/inventory/products/{p.id}/bom-structure").json()["version"]

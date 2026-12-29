@@ -17,6 +17,7 @@ from app.core import timezone as tz
 from app.modules.employees.models import Employee, EmployeePayroll
 
 from . import inputs
+from .locks import payroll_inputs
 from .models import HREmployeeLoan, HRLoanRecovery
 
 logger = logging.getLogger(__name__)
@@ -162,6 +163,7 @@ class LoanService:
         return self._out(self._get(loan_id), with_recoveries=True)
 
     def create(self, data: inputs.LoanIn, actor: User) -> dict:
+        payroll_inputs(self.db)
         emp = self._employee(data.employee_pk)
         from app.modules.hr_core.service import in_service
         if not in_service(emp):
@@ -189,6 +191,7 @@ class LoanService:
 
     def update(self, loan_id: int, data: inputs.LoanUpdate, actor: User) -> dict:
         """Only the recovery plan changes once a loan is issued (instalment, start month, remarks)."""
+        payroll_inputs(self.db)   # a run may be recovering an instalment of it
         loan = self._get(loan_id, lock=True)
         if loan.status != "active":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"A {loan.status} loan cannot be changed")
@@ -207,6 +210,7 @@ class LoanService:
         return self.get(loan_id)
 
     def repay(self, loan_id: int, data: inputs.LoanRepaymentIn, actor: User) -> dict:
+        payroll_inputs(self.db)   # a run may be recovering an instalment of it
         loan = self._get(loan_id, lock=True)
         if loan.status != "active":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"A {loan.status} loan cannot take repayments")
@@ -230,6 +234,7 @@ class LoanService:
 
     def cancel(self, loan_id: int, actor: User) -> dict:
         """Cancel a loan entered by mistake: only before anything has been recovered."""
+        payroll_inputs(self.db)   # a run may be recovering an instalment of it
         loan = self._get(loan_id, lock=True)
         if loan.status != "active":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"This loan is already {loan.status}")

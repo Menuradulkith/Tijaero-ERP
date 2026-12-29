@@ -33,13 +33,15 @@ def q2(v) -> Decimal:
 def payroll_settings(db: Session) -> HRPayrollSettings:
     row = db.query(HRPayrollSettings).order_by(HRPayrollSettings.id).first()
     if not row:
-        row = HRPayrollSettings(id=1)
-        db.add(row)
-        db.flush()
+        from sqlalchemy.dialects.postgresql import insert
+        db.execute(insert(HRPayrollSettings).values(id=1).on_conflict_do_nothing())   # two first requests at once
+        row = db.query(HRPayrollSettings).order_by(HRPayrollSettings.id).first()
     return row
 
 
 def update_payroll_settings(db: Session, data: inputs.PayrollSettingsIn, user_id: int) -> HRPayrollSettings:
+    from .locks import payroll_inputs
+    payroll_inputs(db)   # one run, one set of rates
     row = payroll_settings(db)
     changes = {}
     for key, value in data.model_dump().items():
@@ -159,14 +161,21 @@ def attendance_cutoff(batch: PayrollBatch) -> date:
 
 def attendance_window(db: Session, year: int, month: int, today: date) -> tuple:
     """Attendance days a run for this month pays: from the day after last month's cut-off (so the days
-    worked after an early run are not lost) up to today or the month end."""
+    worked after an early run are not lost) up to today or the month end. When this month is run again after
+    next month's run took its last days, those days stay with next month: nobody is paid twice for them."""
     start = date(year, month, 1)
     py, pm = (year, month - 1) if month > 1 else (year - 1, 12)
     prev = (db.query(PayrollBatch).filter(PayrollBatch.payroll_year == py, PayrollBatch.payroll_month == pm,
                                           PayrollBatch.status != "cancelled").first())
     if prev is not None and prev.attendance_to and prev.attendance_to < month_end(py, pm):
         start = date.fromordinal(prev.attendance_to.toordinal() + 1)
-    return start, min(month_end(year, month), today)
+    end = min(month_end(year, month), today)
+    ny, nm = (year, month + 1) if month < 12 else (year + 1, 1)
+    later = (db.query(PayrollBatch).filter(PayrollBatch.payroll_year == ny, PayrollBatch.payroll_month == nm,
+                                           PayrollBatch.status != "cancelled").first())
+    if later is not None and later.attendance_from and later.attendance_from <= end:
+        end = date.fromordinal(later.attendance_from.toordinal() - 1)
+    return start, end
 
 
 def working_days(db: Session, emps: List[Employee], start: date, end: date) -> Dict[str, set]:

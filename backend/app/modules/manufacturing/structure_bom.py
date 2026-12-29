@@ -61,7 +61,7 @@ def _items(stages, user_id: int) -> List[m.MfgBOMItem]:
 
 
 def _operations(stages, user_id: int) -> List[m.MfgBOMOperation]:
-    """Stages with a work center. One without has nowhere to be scheduled or costed."""
+    """Stages with a work center. Only structures approved before it was required have one without."""
     routed = [step for step, _ in stages if step.work_center_id]
     return [m.MfgBOMOperation(
         sequence=n * 10, name=step.name, work_center_id=step.work_center_id, setup_minutes=step.setup_minutes or 0,

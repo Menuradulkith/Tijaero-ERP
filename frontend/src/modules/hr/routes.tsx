@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "@/auth/components/ProtectedRoute";
+import HRPageFrame from "./components/HRPageFrame";
 import HRDashboard from "./pages/HRDashboard";
 import EmployeesPage from "./pages/EmployeesPage";
 import AttendancePage from "./pages/AttendancePage";
@@ -24,6 +25,7 @@ import HRApprovalsPage from "./pages/HRApprovalsPage";
 export default function HRRoutes() {
   return (
     <Routes>
+      <Route element={<HRPageFrame />}>
       <Route index element={<ProtectedRoute resource="hr_dashboard" action="view"><HRDashboard /></ProtectedRoute>} />
       <Route path="employees" element={<ProtectedRoute resource="employees" action="view"><EmployeesPage /></ProtectedRoute>} />
       <Route path="setup" element={<ProtectedRoute resource="hr_setup" action="view"><HRSetupPage /></ProtectedRoute>} />
@@ -48,6 +50,7 @@ export default function HRRoutes() {
       <Route path="loans" element={<ProtectedRoute resource="deductions" action="view"><LoansPage /></ProtectedRoute>} />
       <Route path="assets" element={<ProtectedRoute resource="hr_assets" action="view"><EmployeeAssetsPage /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="." replace />} />
+      </Route>
     </Routes>
   );
 }

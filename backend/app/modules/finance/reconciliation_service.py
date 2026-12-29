@@ -40,8 +40,10 @@ class ReconciliationService:
         self.db = db
 
     def day_end(
-        self, reconciliation_date: date, branch_code: Optional[str] = None
+        self, reconciliation_date: date, branch_code: Optional[str] = None, branch_codes: Optional[List[str]] = None,
     ) -> schemas.DayEndReconciliationResponse:
+        """One branch, a branch-limited user's branches together (``branch_codes``), or the whole company."""
+        scope = [branch_code] if branch_code else branch_codes
         discrepancies: List[str] = []
         warnings: List[str] = []
 
@@ -50,8 +52,8 @@ class ReconciliationService:
             func.coalesce(func.sum(GeneralLedger.debit_amount), 0),
             func.coalesce(func.sum(GeneralLedger.credit_amount), 0),
         ).filter(GeneralLedger.posting_date == reconciliation_date)
-        if branch_code:
-            gl_q = gl_q.filter(GeneralLedger.branch_code == branch_code)
+        if scope is not None:
+            gl_q = gl_q.filter(GeneralLedger.branch_code.in_(scope))
         gl_debit, gl_credit = gl_q.first()
         gl_total_debit = Decimal(str(gl_debit or 0))
         gl_total_credit = Decimal(str(gl_credit or 0))
@@ -68,13 +70,13 @@ class ReconciliationService:
         by_method: dict = {}
         for code, method in PostingRuleResolver(self.db).cashbook_accounts().items():
             by_method.setdefault(method, []).append(code)
-        gl_cash_movement = self._gl_account_movement(by_method.get("Cash", [CASH_ACCOUNT_CODE]), reconciliation_date, branch_code)
-        gl_bank_movement = self._gl_account_movement(by_method.get("Bank Transfer", [BANK_ACCOUNT_CODE]), reconciliation_date, branch_code)
+        gl_cash_movement = self._gl_account_movement(by_method.get("Cash", [CASH_ACCOUNT_CODE]), reconciliation_date, scope)
+        gl_bank_movement = self._gl_account_movement(by_method.get("Bank Transfer", [BANK_ACCOUNT_CODE]), reconciliation_date, scope)
         # cheques taken on sales sit in 1040 until deposited; the cashbook counts them as money in on the day
-        gl_cheque_movement = self._gl_account_movement(by_method.get("Cheque", [CHEQUES_IN_HAND_ACCOUNT_CODE]), reconciliation_date, branch_code)
+        gl_cheque_movement = self._gl_account_movement(by_method.get("Cheque", [CHEQUES_IN_HAND_ACCOUNT_CODE]), reconciliation_date, scope)
         gl_cash_bank_net = gl_cash_movement + gl_bank_movement + gl_cheque_movement
 
-        cb_in, cb_out, cb_deposits = self._cashbook_movement(reconciliation_date, branch_code)
+        cb_in, cb_out, cb_deposits = self._cashbook_movement(reconciliation_date, scope)
         cashbook_net = cb_in - cb_out
 
         # Identity holds whether or not bank deposits are posted as 1010↔1020 transfers.
@@ -102,8 +104,8 @@ class ReconciliationService:
         pf_q = self.db.query(func.count(GLPostingFailure.id)).filter(
             GLPostingFailure.status == "pending"
         )
-        if branch_code:
-            pf_q = pf_q.filter(GLPostingFailure.branch_code == branch_code)
+        if scope is not None:
+            pf_q = pf_q.filter(GLPostingFailure.branch_code.in_(scope))
         posting_failures_pending = int(pf_q.scalar() or 0)
         if posting_failures_pending:
             discrepancies.append(
@@ -114,8 +116,8 @@ class ReconciliationService:
         je_base = self.db.query(func.count(JournalEntry.id)).filter(
             JournalEntry.entry_date == reconciliation_date
         )
-        if branch_code:
-            je_base = je_base.filter(JournalEntry.branch_code == branch_code)
+        if scope is not None:
+            je_base = je_base.filter(JournalEntry.branch_code.in_(scope))
         unposted_je_count = int(
             je_base.filter(
                 JournalEntry.status.notin_(["posted", "reversed"])
@@ -162,7 +164,7 @@ class ReconciliationService:
 
     # ─── Helpers ──────────────────────────────────────────────────────────
     def _gl_account_movement(
-        self, account_codes: List[str], on_date: date, branch_code: Optional[str]
+        self, account_codes: List[str], on_date: date, scope: Optional[List[str]]
     ) -> Decimal:
         """Net (debit - credit) movement on the given accounts for the day."""
         q = (
@@ -176,12 +178,12 @@ class ReconciliationService:
                 GeneralLedger.posting_date == on_date,
             )
         )
-        if branch_code:
-            q = q.filter(GeneralLedger.branch_code == branch_code)
+        if scope is not None:
+            q = q.filter(GeneralLedger.branch_code.in_(scope))
         return Decimal(str(q.scalar() or 0))
 
     def _cashbook_movement(
-        self, on_date: date, branch_code: Optional[str]
+        self, on_date: date, scope: Optional[List[str]]
     ) -> Tuple[Decimal, Decimal, Decimal]:
         """Return (money_in, money_out, bank_deposit_out) for the day."""
         start = datetime.combine(on_date, time.min)
@@ -194,8 +196,8 @@ class ReconciliationService:
             CashbookEntryRecord.transaction_date >= start,
             CashbookEntryRecord.transaction_date <= end,
         )
-        if branch_code:
-            q = q.filter(CashbookEntryRecord.branch_code == branch_code)
+        if scope is not None:
+            q = q.filter(CashbookEntryRecord.branch_code.in_(scope))
         money_in, money_out = q.first()
 
         dep_q = self.db.query(
@@ -205,8 +207,8 @@ class ReconciliationService:
             CashbookEntryRecord.transaction_date <= end,
             CashbookEntryRecord.entry_type == "bank_deposit",
         )
-        if branch_code:
-            dep_q = dep_q.filter(CashbookEntryRecord.branch_code == branch_code)
+        if scope is not None:
+            dep_q = dep_q.filter(CashbookEntryRecord.branch_code.in_(scope))
         deposits = dep_q.scalar() or 0
 
         return (
@@ -287,16 +289,25 @@ class GLPostingFailureService:
         failure = (
             self.db.query(GLPostingFailure)
             .filter(GLPostingFailure.id == failure_id)
+            .with_for_update()
             .first()
         )
+        from fastapi import HTTPException, status as http_status
+
         if failure is None:
-            from fastapi import HTTPException, status as http_status
 
             raise HTTPException(
                 status_code=http_status.HTTP_404_NOT_FOUND,
                 detail=f"Posting failure {failure_id} not found",
             )
+        if failure.status != "pending":
+            raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=f"This posting is already {failure.status}.")
         failure.status = "ignored"
+        from app.common.audit import log_audit
+
+        # The document stays out of the ledger for good: keep who decided that.
+        log_audit(self.db, user_id=user_id or 0, action="ignore", entity_type="gl_posting_failure", entity_id=failure.id,
+                  changes={"reference": f"{failure.reference_type} #{failure.reference_id}", "reference_no": failure.reference_no})
         failure.resolved_at = tz.now()
         failure.resolved_by = user_id
         self.db.commit()
