@@ -766,6 +766,8 @@ class VoucherService:
             except Exception:
                 pass
 
+        log_audit(db, user_id=user_id or 0, action="create", entity_type="gift_voucher", entity_id=voucher.id,
+                  changes={"barcode_no": voucher.barcode_no, "amount": str(voucher.amount), "branch_code": voucher.branch_code})
         db.commit()
         db.refresh(voucher)
         return voucher
@@ -963,9 +965,18 @@ class VoucherService:
         
         return result
     
-    def update_voucher(self, db: Session, voucher_id: int, voucher_data: schemas.GiftVoucherUpdate) -> CustomerGiftVoucher:
+    def _locked_voucher(self, db: Session, voucher_id: int, user=None) -> CustomerGiftVoucher:
+        """The voucher, held until commit (a sale redeeming it waits); 404 for a voucher of another branch."""
+        from app.auth.dependencies import validate_branch_access
+
+        voucher = db.query(CustomerGiftVoucher).filter(CustomerGiftVoucher.id == voucher_id).with_for_update().first()
+        if not voucher or (user is not None and voucher.branch_code and not validate_branch_access(user, voucher.branch_code)):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Voucher with id {voucher_id} not found")
+        return voucher
+
+    def update_voucher(self, db: Session, voucher_id: int, voucher_data: schemas.GiftVoucherUpdate, user=None) -> CustomerGiftVoucher:
         """Update an existing voucher"""
-        voucher = self.get_voucher(db, voucher_id)
+        voucher = self._locked_voucher(db, voucher_id, user)
         
         # Check if voucher has been used - only allow limited updates
         usage_count = db.query(func.count(VoucherUsage.id)).filter(
@@ -994,6 +1005,9 @@ class VoucherService:
 
         update_data = voucher_data.model_dump(exclude_unset=True)
         update_data.pop("amount", None)
+        changes = diff_changes({k: getattr(voucher, k, None) for k in update_data}, update_data)
+        if changes:
+            log_audit(db, user_id=getattr(user, "id", 0), action="update", entity_type="gift_voucher", entity_id=voucher_id, changes=changes)
         for key, value in update_data.items():
             if hasattr(voucher, key):
                 setattr(voucher, key, value)
@@ -1002,13 +1016,13 @@ class VoucherService:
         db.refresh(voucher)
         return voucher
     
-    def delete_voucher(self, db: Session, voucher_id: int) -> dict:
+    def delete_voucher(self, db: Session, voucher_id: int, user=None) -> dict:
         """Delete (refund) a voucher (only if not used).
 
         For an unredeemed voucher, deletion is treated as a refund:
         the outstanding-voucher liability (2510) is reversed against cash.
         """
-        voucher = self.get_voucher(db, voucher_id)
+        voucher = self._locked_voucher(db, voucher_id, user)
         
         # Check if voucher has been used
         usage_count = db.query(func.count(VoucherUsage.id)).filter(
@@ -1029,20 +1043,15 @@ class VoucherService:
             )
 
         # ── GL Hook: Post voucher refund (Dr 2510 Voucher Liability / Cr 1010 Cash) ──
-        try:
+        # In the same transaction as the deletion: the refund is booked once, or not at all.
+        user_id = getattr(user, "id", 0)
+        refund_amount = Decimal(str(voucher.amount or 0))
+        log_audit(db, user_id=user_id, action="refund", entity_type="gift_voucher", entity_id=voucher_id,
+                  changes={"barcode_no": voucher.barcode_no, "amount": str(refund_amount), "branch_code": voucher.branch_code})
+        if refund_amount > 0:
             from app.modules.sales.accounting_integration import SalesAccountingIntegration
-            from decimal import Decimal as _D
-            sa = SalesAccountingIntegration(db)
-            refund_amount = _D(str(getattr(voucher, "amount", 0) or 0))
-            if refund_amount > 0:
-                sa.post_gift_voucher_refund_to_gl(voucher, refund_amount, user_id=0)
-                db.commit()
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(
-                f"Voucher refund GL posting failed for voucher {voucher_id} (non-blocking): {e}"
-            )
-            db.rollback()
+            SalesAccountingIntegration(db).post_gift_voucher_refund_to_gl(voucher, refund_amount, user_id=user_id)
+            db.flush()
 
         db.delete(voucher)
         db.commit()

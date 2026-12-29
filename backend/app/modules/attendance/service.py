@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import List, Optional
 
 from fastapi import HTTPException, status
@@ -15,8 +15,10 @@ from app.modules.common.approval_service import (
     ApprovalType,
     approval_service,
 )
+from app.common.audit import log_audit
 from app.modules.employees.models import Employee
-from app.modules.hr.scope import employee_names
+from app.modules.hr.locks import lock_approval, payroll_inputs
+from app.modules.hr.scope import employee_names, not_self
 
 LIVE = ("active", "probation", "notice_period")
 
@@ -62,13 +64,13 @@ def _payroll_open(db: Session, day: date) -> None:
     from app.modules.hr.sl_payroll import attendance_cutoff
 
     batch = next(iter(_run_batches(db, day, day)), None)
-    if not batch:
-        return
-    if day > attendance_cutoff(batch):
+    if not batch or day > attendance_cutoff(batch):
+        # next month's run takes the days this month's run left open; it keeps them even if this month's is cancelled
         ny, nm = (day.year, day.month + 1) if day.month < 12 else (day.year + 1, 1)
-        batch = next(iter(_run_batches(db, date(ny, nm, 1), date(ny, nm, 1))), None)
-        if not batch:
+        later = next(iter(_run_batches(db, date(ny, nm, 1), date(ny, nm, 1))), None)
+        if not later or (not batch and not (later.attendance_from and later.attendance_from <= day)):
             return
+        batch = later
     raise HTTPException(status_code=400, detail=f"Payroll {batch.batch_no} has already paid attendance up to "
                                                 f"{attendance_cutoff(batch)}; that day can no longer change (cancel the batch first)")
 
@@ -189,6 +191,35 @@ class AttendanceService:
         if emp.last_working_date and day > emp.last_working_date:
             raise HTTPException(status_code=400, detail=f"The employee's last working day was {emp.last_working_date}")
 
+    def _locked(self, attendance_id: int, actor: Optional[User]) -> Attendance:
+        """The row, locked against a payroll run and against other edits of the same day, in the user's scope."""
+        ref = self.db.query(Attendance.employee_id, Attendance.date).filter(Attendance.id == attendance_id).first()
+        if ref:
+            payroll_inputs(self.db)
+            _lock(self.db, f"att-{ref.employee_id}-{ref.date}")
+        att = self.db.query(Attendance).filter(Attendance.id == attendance_id).populate_existing().with_for_update().first() if ref else None
+        if not att:
+            raise HTTPException(status_code=404, detail="Attendance not found")
+        _need_branch(actor, att.branch_code)
+        _need_branch(actor, _home_branches(self.db, [att.employee_id]).get(att.employee_id))
+        return att
+
+    def _clock_only(self, actor: Optional[User], employee_id: str, day: date, at: Optional[time]) -> None:
+        """People may clock themselves in and out now, not write their own hours (they are paid as overtime)."""
+        now = tz.now()
+        if day == now.date() and (at is None or abs(datetime.combine(day, at.replace(tzinfo=None)) - now.replace(tzinfo=None)) <= timedelta(minutes=5)):
+            return
+        not_self(self.db, actor, "enter other working hours", code=employee_id)
+
+    def _save(self, att: Attendance, action: str, user_id: int, **changes) -> schemas.Attendance:
+        self.db.add(att)
+        self.db.flush()
+        log_audit(self.db, user_id=user_id, action=action, entity_type="attendance", entity_id=att.id,
+                  changes={"employee": att.employee_id, "date": str(att.date), **changes})
+        self.db.commit()
+        self.db.refresh(att)
+        return _to_attendance_response(self.db, att)
+
     def _shift_params(self, employee: Optional[Employee]) -> dict:
         """Working hours of the employee's shift (default shift, then the built-in 9-5 as a last resort)."""
         from app.modules.hr_core.models import HRShift
@@ -243,54 +274,47 @@ class AttendanceService:
         return result
 
     def check_in(self, data: schemas.AttendanceCheckIn, user_id: int, actor: Optional[User] = None) -> schemas.Attendance:
+        day = data.date or tz.today()
         emp = self._ensure_employee(data.employee_id)
-        self._in_service(emp, data.date or tz.today())
+        self._in_service(emp, day)
+        if emp.date_of_joining and day < emp.date_of_joining:
+            raise HTTPException(status_code=400, detail="The date is before the employee joined")
         self._branch_ok(data.branch_code)
         _need_branch(actor, data.branch_code)
         _need_branch(actor, emp.branch_code)   # the employee's own branch too, not just the one on the record
-        _lock(self.db, f"att-{data.employee_id}-{data.date or tz.today()}")
-        _payroll_open(self.db, data.date or tz.today())
-        if data.check_in and (data.date or tz.today()) == tz.today():
-            import datetime as _dt
-            if _dt.datetime.combine(tz.today(), data.check_in) > tz.now() + _dt.timedelta(minutes=5):
-                raise HTTPException(status_code=400, detail="Check-in time is in the future")
-        day = data.date or tz.today()
+        self._clock_only(actor, emp.employee_id, day, data.check_in)
+        payroll_inputs(self.db)
+        _lock(self.db, f"att-{data.employee_id}-{day}")
+        _payroll_open(self.db, day)
+        if data.check_in and day == tz.today() and datetime.combine(day, data.check_in) > tz.now() + timedelta(minutes=5):
+            raise HTTPException(status_code=400, detail="Check-in time is in the future")
         check_in = data.check_in or tz.now().time()
-        existing = attendance_repo.get_by_employee_date(self.db, data.employee_id, day)
-        if existing:
-            if existing.check_in:
-                raise HTTPException(status_code=400, detail="Already checked in for today")
-            metrics = self._calc_minutes(check_in, existing.check_out, emp, day)
-            updated = attendance_repo.update(self.db, existing, check_in=check_in, **metrics)
-            return _to_attendance_response(self.db, updated)
-        weekday = calendar.day_name[day.weekday()]
-        att = attendance_repo.create(
-            self.db,
-            employee_id=data.employee_id,
-            branch_code=data.branch_code,
-            date=day,
-            weekday=weekday,
-            check_in=check_in,
-            **self._calc_minutes(check_in, None, emp, day),
-        )
-        return _to_attendance_response(self.db, att)
+        att = attendance_repo.get_by_employee_date(self.db, data.employee_id, day)
+        if att and att.check_in:
+            raise HTTPException(status_code=400, detail="Already checked in for today")
+        if not att:
+            att = Attendance(employee_id=data.employee_id, branch_code=data.branch_code, date=day, weekday=calendar.day_name[day.weekday()], created_by=user_id)
+        for k, v in {"check_in": check_in, **self._calc_minutes(check_in, att.check_out, emp, day)}.items():
+            setattr(att, k, v)
+        return self._save(att, "check_in", user_id, check_in=str(check_in)[:8])
 
     def check_out(self, data: schemas.AttendanceCheckOut, user_id: int, actor: Optional[User] = None) -> schemas.Attendance:
         emp = self._ensure_employee(data.employee_id)
         day = data.date or tz.today()
-        check_out = data.check_out or tz.now().time()
-        att = attendance_repo.get_by_employee_date(self.db, data.employee_id, day)
-        if not att:
+        self._clock_only(actor, emp.employee_id, day, data.check_out)
+        found = attendance_repo.get_by_employee_date(self.db, data.employee_id, day)
+        if not found:
             raise HTTPException(status_code=404, detail="No check-in found for today")
-        _need_branch(actor, att.branch_code)
+        att = self._locked(found.id, actor)
+        check_out = data.check_out or tz.now().time()
         _payroll_open(self.db, day)
-        if att.check_in and check_out <= att.check_in:
-            raise HTTPException(status_code=400, detail="Check-out must be after check-in")
         if not att.check_in:
             raise HTTPException(status_code=400, detail="Cannot check out without checking in")
-        metrics = self._calc_minutes(att.check_in, check_out, emp, day)
-        updated = attendance_repo.update(self.db, att, check_out=check_out, **metrics)
-        return _to_attendance_response(self.db, updated)
+        if check_out <= att.check_in:
+            raise HTTPException(status_code=400, detail="Check-out must be after check-in")
+        for k, v in {"check_out": check_out, **self._calc_minutes(att.check_in, check_out, emp, day)}.items():
+            setattr(att, k, v)
+        return self._save(att, "check_out", user_id, check_out=str(check_out)[:8])
 
     def _branch_ok(self, branch_code: str) -> None:
         from app.auth.models import Branch
@@ -309,6 +333,8 @@ class AttendanceService:
         self._branch_ok(data.branch_code)
         _need_branch(actor, data.branch_code)
         _need_branch(actor, emp.branch_code)
+        not_self(self.db, actor, "enter working hours", code=emp.employee_id)
+        payroll_inputs(self.db)
         _lock(self.db, f"att-{data.employee_id}-{data.date}")
         _payroll_open(self.db, data.date)
         existing = attendance_repo.get_by_employee_date(self.db, data.employee_id, data.date)
@@ -320,14 +346,12 @@ class AttendanceService:
             "leave_mins": data.leave_mins, "absent_mins": data.absent_mins,
             **self._calc_minutes(data.check_in, data.check_out, emp, data.date),
         }
-        att = attendance_repo.create(self.db, **payload)
-        return _to_attendance_response(self.db, att)
+        user_id = actor.id if actor else 0
+        return self._save(Attendance(**payload, created_by=user_id), "create", user_id, check_in=str(data.check_in), check_out=str(data.check_out))
 
     def update(self, attendance_id: int, data: schemas.AttendanceUpdate, actor: Optional[User] = None) -> schemas.Attendance:
-        att = attendance_repo.get(self.db, attendance_id)
-        if not att:
-            raise HTTPException(status_code=404, detail="Attendance not found")
-        _need_branch(actor, att.branch_code)
+        att = self._locked(attendance_id, actor)
+        not_self(self.db, actor, "change working hours", code=att.employee_id)
         _payroll_open(self.db, att.date)
         update_data = data.model_dump(exclude_unset=True)
         for k in ("leave_mins", "absent_mins"):
@@ -344,18 +368,18 @@ class AttendanceService:
             metrics = self._calc_minutes(ci, co, att.employee, att.date)
             update_data.update(metrics)
         # set directly: an explicit null clears the time (the repository's update skips None values)
+        before = {k: str(getattr(att, k)) for k in data.model_fields_set}
         for k, v in update_data.items():
             setattr(att, k, v)
-        self.db.commit()
-        self.db.refresh(att)
-        return _to_attendance_response(self.db, att)
+        changes = {k: [before[k], str(getattr(att, k))] for k in before if before[k] != str(getattr(att, k))}
+        return self._save(att, "update", actor.id if actor else 0, **changes)
 
     def delete(self, attendance_id: int, actor: Optional[User] = None) -> None:
-        att = attendance_repo.get(self.db, attendance_id)
-        if not att:
-            raise HTTPException(status_code=404, detail="Attendance not found")
-        _need_branch(actor, att.branch_code)
+        att = self._locked(attendance_id, actor)
+        not_self(self.db, actor, "remove working hours", code=att.employee_id)
         _payroll_open(self.db, att.date)
+        log_audit(self.db, user_id=actor.id if actor else 0, action="delete", entity_type="attendance", entity_id=att.id,
+                  changes={"employee": att.employee_id, "date": str(att.date), "check_in": str(att.check_in), "check_out": str(att.check_out)})
         attendance_repo.delete(self.db, att)
 
     def get(self, attendance_id: int, actor: Optional[User] = None) -> schemas.Attendance:
@@ -447,11 +471,29 @@ class LeaveService:
             raise HTTPException(status_code=404, detail=f"Employee {employee_id} not found")
         return emp
 
+    def _locked(self, leave_id: int, actor: Optional[User]) -> Leaves:
+        """The leave as it is now, locked against approval, other edits and a payroll run, in the user's scope."""
+        ref = self.db.query(Leaves.employee_id, Leaves.approval_id).filter(Leaves.id == leave_id).first()
+        if ref:
+            lock_approval(self.db, ref.approval_id)
+            payroll_inputs(self.db)
+            _lock(self.db, f"leave-{ref.employee_id}")
+        leave = self.db.query(Leaves).filter(Leaves.id == leave_id).populate_existing().with_for_update().first() if ref else None
+        if not leave:
+            raise HTTPException(status_code=404, detail="Leave not found")
+        self._scope_leave(leave, actor)
+        return leave
+
+    def _log(self, leave: Leaves, action: str, user_id: int, **changes) -> None:
+        log_audit(self.db, user_id=user_id, action=action, entity_type="leave", entity_id=leave.id,
+                  changes={"employee": leave.employee_id, "from": str(leave.from_date), "to": str(leave.to_date), **changes})
+
     def create(self, data: schemas.LeaveCreate, user_id: int, actor: Optional[User] = None) -> schemas.Leave:
         from app.modules.hr_core.service import LeavePolicyService
 
         emp = self._ensure_employee(data.employee_id)
         _need_branch(actor, emp.branch_code)
+        payroll_inputs(self.db)
         _lock(self.db, f"leave-{data.employee_id}")
         if data.to_date < data.from_date:
             raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
@@ -459,8 +501,7 @@ class LeaveService:
         lt = LeavePolicyService(self.db).validate_application(emp, data.leave_type, data.from_date, data.to_date, data.leave_duration, data.leave_time)
         self._nopay_open(lt.code, data.from_date, data.to_date)
 
-        leave = leave_repo.create(
-            self.db,
+        leave = Leaves(
             employee_id=data.employee_id,
             leave_type=lt.code,
             from_date=data.from_date,
@@ -472,6 +513,8 @@ class LeaveService:
             created_by=user_id,
             created_at=tz.now(),
         )
+        self.db.add(leave)
+        self.db.flush()   # saved together with its approval request
         # Open approval request
         approval = approval_service.create_approval_request(
             db=self.db,
@@ -488,10 +531,7 @@ class LeaveService:
         return _to_leave_response(self.db, leave)
 
     def update(self, leave_id: int, data: schemas.LeaveUpdate, actor: Optional[User] = None) -> schemas.Leave:
-        leave = leave_repo.get(self.db, leave_id)
-        if not leave:
-            raise HTTPException(status_code=404, detail="Leave not found")
-        self._scope_leave(leave, actor)
+        leave = self._locked(leave_id, actor)
         if leave.status not in ("pending", "draft", None):
             raise HTTPException(status_code=400, detail="Cannot edit a processed leave request")
         update_data = data.model_dump(exclude_unset=True)
@@ -505,11 +545,11 @@ class LeaveService:
         if merged["to_date"] < merged["from_date"]:
             raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
         emp = self._ensure_employee(leave.employee_id)
-        _lock(self.db, f"leave-{leave.employee_id}")
         lt = LeavePolicyService(self.db).validate_application(
             emp, merged["leave_type"], merged["from_date"], merged["to_date"], float(merged["leave_duration"]), merged["leave_time"], ignore_leave_id=leave.id)
         self._nopay_open(lt.code, merged["from_date"], merged["to_date"])
         update_data["leave_type"] = lt.code
+        self._log(leave, "update", actor.id if actor else 0, new={k: str(v) for k, v in update_data.items() if v is not None})
         leave_repo.update(self.db, leave, **update_data)
         return _to_leave_response(self.db, leave)
 
@@ -549,13 +589,7 @@ class LeaveService:
         return [_to_leave_response(self.db, lv, names.get(lv.employee_id, lv.employee_id)) for lv in leaves]
 
     def approve(self, leave_id: int, data: schemas.LeaveApprove, approver_id: int, actor: Optional[User] = None) -> schemas.Leave:
-        # Lock row to prevent concurrent approve/reject race
-        from app.modules.attendance.models import Leaves
-        self.db.query(Leaves).filter(Leaves.id == leave_id).with_for_update().first()
-        leave = leave_repo.get(self.db, leave_id)
-        if not leave:
-            raise HTTPException(status_code=404, detail="Leave not found")
-        self._scope_leave(leave, actor)
+        leave = self._locked(leave_id, actor)
         if leave.status != "pending":
             raise HTTPException(status_code=400, detail="Only pending leave can be approved")
         applicant = self.db.query(Employee).filter(Employee.employee_id == leave.employee_id).first()
@@ -573,18 +607,13 @@ class LeaveService:
         leave.status = "approved"
         leave.approved_by = approver_id
         leave.approved_date = tz.now()
+        self._log(leave, "approve", approver_id, days=leave.leave_duration)
         self.db.commit()
         self.db.refresh(leave)
         return _to_leave_response(self.db, leave)
 
     def reject(self, leave_id: int, data: schemas.LeaveReject, approver_id: int, actor: Optional[User] = None) -> schemas.Leave:
-        # Lock row to prevent concurrent approve/reject race
-        from app.modules.attendance.models import Leaves
-        self.db.query(Leaves).filter(Leaves.id == leave_id).with_for_update().first()
-        leave = leave_repo.get(self.db, leave_id)
-        if not leave:
-            raise HTTPException(status_code=404, detail="Leave not found")
-        self._scope_leave(leave, actor)
+        leave = self._locked(leave_id, actor)
         if leave.status != "pending":
             raise HTTPException(status_code=400, detail="Only pending leave can be rejected")
         if leave.approval_id:
@@ -598,6 +627,7 @@ class LeaveService:
         leave.approved_by = approver_id
         leave.approved_date = tz.now()
         leave.rejection_reason = data.rejection_reason
+        self._log(leave, "reject", approver_id, reason=data.rejection_reason)
         self.db.commit()
         self.db.refresh(leave)
         return _to_leave_response(self.db, leave)
@@ -605,11 +635,7 @@ class LeaveService:
     def cancel(self, leave_id: int, data: schemas.LeaveReject, actor: User) -> schemas.Leave:
         """Cancel approved leave (plans changed, or entered wrongly): the days go back to the balance.
         No-pay leave in a month whose payroll has been run cannot be cancelled any more."""
-        from app.modules.attendance.models import Leaves
-        leave = self.db.query(Leaves).filter(Leaves.id == leave_id).with_for_update().first()
-        if not leave:
-            raise HTTPException(status_code=404, detail="Leave not found")
-        self._scope_leave(leave, actor)
+        leave = self._locked(leave_id, actor)
         if leave.status != "approved":
             raise HTTPException(status_code=400, detail="Only approved leave can be cancelled; pending leave can be rejected or deleted")
         if _unpaid(self.db, leave.leave_type):
@@ -620,18 +646,13 @@ class LeaveService:
                                                             "already deducted this no-pay leave")
         leave.status = "cancelled"
         leave.rejection_reason = f"Cancelled: {data.rejection_reason}"
-        from app.common.audit import log_audit
-        log_audit(self.db, user_id=actor.id, action="cancel", entity_type="leave", entity_id=leave.id,
-                  changes={"reason": data.rejection_reason})
+        self._log(leave, "cancel", actor.id, reason=data.rejection_reason)
         self.db.commit()
         self.db.refresh(leave)
         return _to_leave_response(self.db, leave)
 
     def delete(self, leave_id: int, actor: Optional[User] = None) -> None:
-        leave = leave_repo.get(self.db, leave_id)
-        if not leave:
-            raise HTTPException(status_code=404, detail="Leave not found")
-        self._scope_leave(leave, actor)
+        leave = self._locked(leave_id, actor)
         if leave.status == "approved":
             raise HTTPException(status_code=400, detail="Cannot delete an approved leave")
         if leave.approval_id and leave.status == "pending":
@@ -643,6 +664,7 @@ class LeaveService:
                 approval.status = ApprovalStatus.CANCELLED
                 approval.status_changed_by = actor.id if actor else None
                 approval.remark = "Leave request deleted"
+        self._log(leave, "delete", actor.id if actor else 0, status=leave.status)
         leave_repo.delete(self.db, leave)
 
     def balance(self, employee_id: str, year: Optional[int] = None) -> schemas.LeaveBalance:

@@ -42,8 +42,9 @@ import {
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { attendanceApi, employeesApi } from "@/modules/hr/api";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
 import { branchApi } from "@/modules/branches/api";
-import { isLiveEmployee, type Attendance, type AttendanceCreate } from "@/modules/hr/types";
+import type { Attendance, AttendanceCreate } from "@/modules/hr/types";
 import { formatDate } from "@/utils/formatters";
 
 const STATUS_OPTIONS: TFilterStatusOption[] = [
@@ -480,21 +481,14 @@ export default function AttendancePage() {
         ) : (
           <>
             <FormSection title="Attendance Details" columns={3}>
-              <TextField
-                label="Employee"
-                size="small"
-                select
+              <EmployeeSelect
+                by="code"
                 value={formData.employee_id}
-                onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })}
+                // most people work at their home branch: fill it in, it can still be changed
+                onChange={(code, emp) => setFormData({ ...formData, employee_id: code, branch_code: emp?.branch_code || formData.branch_code })}
                 disabled={isDisabled || !isCreating}
                 required
-              >
-                {(employees || []).filter((emp) => isLiveEmployee(emp) || emp.employee_id === formData.employee_id).map((emp) => (
-                  <MenuItem key={emp.id} value={emp.employee_id}>
-                    {emp.employee_id}
-                  </MenuItem>
-                ))}
-              </TextField>
+              />
               <TextField
                 label="Branch"
                 size="small"

@@ -6,7 +6,7 @@ from decimal import Decimal
 from . import models, schemas, repository
 from fastapi import HTTPException, status
 from app.core import timezone as tz
-from app.common.audit import log_audit
+from app.common.audit import diff_changes, log_audit
 from app.common.enums import ExpenseStatus, PaymentStatus
 
 from app.modules.customers.models import (
@@ -14,6 +14,7 @@ from app.modules.customers.models import (
     CustomerCreditNotes,
 )
 from app.modules.sales.models import Invoice
+from app.modules.finance.guards import changed_by, refuse_repeat, serialize
 from app.modules.finance.posting_rules import posting_ref
 from app.modules.finance.gl_posting_service import (
     record_gl_commit_failure as _record_gl_commit_failure,
@@ -45,6 +46,24 @@ def branch_cash_on_hand(db: Session, branch_code: str) -> Optional[Decimal]:
         GeneralLedger.branch_code == branch_code,
     ).scalar()
     return Decimal(str(balance or 0))
+
+
+def lock_till(db: Session, branch_code: Optional[str]) -> None:
+    """Cash leaves a branch's till one movement at a time: each check sees the movement before it."""
+    serialize(db, "till", branch_code)
+
+
+def _in_savepoint(db: Session, post) -> Optional[Exception]:
+    """Run a ledger posting inside the caller's transaction. Its failure undoes only the posting (the
+    document stands, the posting is retried from Finance) and is returned."""
+    savepoint = db.begin_nested()
+    try:
+        post()
+        savepoint.commit()
+    except Exception as err:  # noqa: BLE001
+        savepoint.rollback()
+        return err
+    return None
 
 
 class BankDepositService:
@@ -82,9 +101,16 @@ class BankDepositService:
     def create_deposit(self, deposit: schemas.BankDepositCreate, created_by: int = None) -> models.BankDeposits:
         from app.common.branch_validation import validate_branch_is_active
 
-        validate_branch_is_active(self.repo.db, deposit.branch_code)
-        if deposit.payment_for not in _NON_CASH_DEPOSIT_SOURCES:
-            self._check_cash_available(deposit.branch_code, deposit.deposits_amount)
+        db = self.repo.db
+        validate_branch_is_active(db, deposit.branch_code)
+        if deposit.payment_for in _NON_CASH_DEPOSIT_SOURCES:
+            # Those deposits skip the till check, so only the sale / settlement itself may create one.
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Deposits of sales and customer payments are recorded by the sale or the payment itself.")
+        refuse_repeat(db, models.BankDeposits, "bank deposit", {
+            k: getattr(deposit, k) for k in ("branch_code", "deposits_amount", "bank_name", "remarks", "payment_for", "invoice_no")})
+        lock_till(db, deposit.branch_code)
+        self._check_cash_available(deposit.branch_code, deposit.deposits_amount)
         return self.repo.create(deposit, created_by=created_by)
     
     def get_deposit(self, deposit_id: int) -> models.BankDeposits:
@@ -102,6 +128,11 @@ class BankDepositService:
     def verify_deposit(self, deposit_id: int, user_id: int = 0, maker_checker: bool = True) -> models.BankDeposits:
         # Maker-checker: a deposit someone entered by hand is verified by someone else.
         existing = self.repo.get_by_id(deposit_id)
+        if existing is not None:
+            # Till first, then the cheques, then the deposit: the order a bounced cheque takes its rows in.
+            lock_till(self.repo.db, existing.branch_code)
+            self.repo.db.query(models.ChequePayments.id).filter(
+                models.ChequePayments.bank_deposit_id == deposit_id).order_by(models.ChequePayments.id).with_for_update().all()
         if (maker_checker and existing is not None and not existing.verified and user_id
                 and existing.created_by == user_id):
             raise HTTPException(
@@ -111,7 +142,7 @@ class BankDepositService:
         if (existing is not None and not existing.verified
                 and existing.payment_for not in _NON_CASH_DEPOSIT_SOURCES):
             self._check_cash_available(existing.branch_code, existing.deposits_amount, exclude_id=existing.id)
-        deposit, newly_verified = self.repo.verify(deposit_id, user_id=user_id)
+        deposit, newly_verified = self.repo.verify(deposit_id, user_id=user_id, commit=False)
         if not deposit:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -131,18 +162,17 @@ class BankDepositService:
         )
         from app.modules.finance.cheque_service import mark_deposit_cheques_deposited
         mark_deposit_cheques_deposited(self.repo.db, deposit)
-        self.repo.db.commit()
 
         # ── GL Hook: Post bank deposit to GL ──
-        try:
-            from app.modules.finance.purchase_expense_payroll_gl import PurchaseExpensePayrollGL
-            gl_svc = PurchaseExpensePayrollGL(self.repo.db)
-            gl_svc.post_bank_deposit_to_gl(deposit, user_id=user_id)
-            self.repo.db.commit()
-        except Exception as e:
+        # With the status, in one transaction: the till check reads the ledger, so the next
+        # cash movement of the branch must not see the deposit confirmed but not booked.
+        from app.modules.finance.purchase_expense_payroll_gl import PurchaseExpensePayrollGL
+        e = _in_savepoint(self.repo.db, lambda: PurchaseExpensePayrollGL(self.repo.db).post_bank_deposit_to_gl(deposit, user_id=user_id))
+        self.repo.db.commit()
+        self.repo.db.refresh(deposit)
+        if e is not None:
             import logging
             logging.getLogger(__name__).warning(f"Bank deposit GL posting failed: {e}")
-            self.repo.db.rollback()
             _record_gl_commit_failure(
                 self.repo.db,
                 reference_type="BankDeposit",
@@ -163,6 +193,8 @@ class CardPaymentService:
         self.repo = repository.CardPaymentRepository(db)
     
     def create_payment(self, payment: schemas.CardPaymentCreate, created_by: int = None) -> models.CardPayments:
+        refuse_repeat(self.repo.db, models.CardPayments, "card payment", {
+            k: getattr(payment, k) for k in ("card_type", "amount", "ref_number", "invoice_no", "remark")})
         return self.repo.create(payment, created_by=created_by)
     
     def get_payment(self, payment_id: int) -> models.CardPayments:
@@ -184,7 +216,24 @@ class ChequePaymentService:
     def create_payment(self, payment: schemas.ChequePaymentCreate, created_by: int = None) -> models.ChequePayments:
         from app.common.branch_validation import validate_branch_is_active
 
-        validate_branch_is_active(self.repo.db, payment.branch_code)
+        db = self.repo.db
+        validate_branch_is_active(db, payment.branch_code)
+        if (payment.payment_for or "").strip().lower() in ("sales invoice", "credit settlement"):
+            # Bouncing such a cheque charges the invoice again: only the sale / settlement may create one.
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Cheques for sales and customer payments are recorded by the sale or the payment itself.")
+        # One cheque is one piece of paper: same number, bank and person is the same cheque.
+        from sqlalchemy import func
+        serialize(db, "cheque", payment.cheque_number.lower())
+        same = db.query(models.ChequePayments).filter(
+            func.lower(func.btrim(models.ChequePayments.cheque_number)) == payment.cheque_number.lower(),
+            func.lower(func.btrim(models.ChequePayments.bank)) == payment.bank.lower(),
+            func.lower(func.btrim(models.ChequePayments.from_party)) == payment.from_party.lower(),
+            models.ChequePayments.status != "bounced",
+        ).first()
+        if same:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Cheque {payment.cheque_number} of {payment.bank} from {payment.from_party} is already recorded.")
         return self.repo.create(payment, created_by=created_by)
     
     def get_payment(self, payment_id: int) -> models.ChequePayments:
@@ -257,8 +306,36 @@ class ExpenseService:
         from app.modules.finance.posting_dates import check_posting_date
         check_posting_date(self.db, getattr(expense, "expense_date", None), "Expense date")
         self._check_expense_account(getattr(expense, "account_code", None))
+        refuse_repeat(self.db, models.Expenses, "expense", {
+            **{k: getattr(expense, k) for k in ("branch_code", "expense_category", "expense_amount", "vendor_name", "description",
+                                                "receipt_number", "bill_reference", "remarks")},
+            "expense_date": expense.expense_date or tz.today()})
+        self._check_same_bill(expense.vendor_name, expense.receipt_number, expense.expense_amount)
 
         return self.attach_user_names(self.repo.create(expense, submitted_by=submitted_by))
+
+    def _check_same_bill(self, vendor: Optional[str], receipt: Optional[str], amount, exclude_id: Optional[int] = None) -> None:
+        """A vendor's bill is paid once: same vendor, bill number and amount is the same bill."""
+        if not (vendor and receipt):
+            return
+        from sqlalchemy import func
+        serialize(self.db, "bill", receipt.strip().lower())
+        same = self.db.query(models.Expenses.expenses_no).filter(
+            func.lower(func.btrim(models.Expenses.vendor_name)) == vendor.strip().lower(),
+            func.lower(func.btrim(models.Expenses.receipt_number)) == receipt.strip().lower(),
+            models.Expenses.expense_amount == amount,
+            models.Expenses.status != ExpenseStatus.REJECTED,
+            models.Expenses.id != (exclude_id or 0),
+        ).first()
+        if same:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Bill {receipt} of {vendor} is already entered on {same[0]}.")
+
+    def _locked(self, expense_id: int) -> models.Expenses:
+        expense = self.db.query(models.Expenses).filter(models.Expenses.id == expense_id).with_for_update().first()
+        if not expense:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Expense with id {expense_id} not found")
+        return expense
 
     def _check_expense_account(self, code: Optional[str]) -> None:
         """Paying an expense posts Dr <account>: it must be an active Expense
@@ -275,13 +352,20 @@ class ExpenseService:
                 detail=f"Account {code} can't take an expense: choose an active expense account (not a heading).",
             )
 
-    def update_expense(self, expense_id: int, data: schemas.ExpenseUpdate) -> models.Expenses:
-        expense = self.get_expense(expense_id)
+    def update_expense(self, expense_id: int, data: schemas.ExpenseUpdate, updated_by: Optional[int] = None) -> models.Expenses:
+        expense = self._locked(expense_id)   # an approval that arrives meanwhile waits, then sees the new amount
         if expense.status not in ("pending", "rejected"):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot update expense in '{expense.status}' status")
         from app.modules.finance.posting_dates import check_posting_date
         check_posting_date(self.db, getattr(data, "expense_date", None), "Expense date")
         self._check_expense_account(getattr(data, "account_code", None))
+        fields = data.model_dump(exclude_none=True)
+        if {"vendor_name", "receipt_number", "expense_amount"} & fields.keys():
+            self._check_same_bill(fields.get("vendor_name", expense.vendor_name), fields.get("receipt_number", expense.receipt_number),
+                                  fields.get("expense_amount", expense.expense_amount), exclude_id=expense_id)
+        changes = diff_changes({k: getattr(expense, k) for k in fields}, fields)
+        if changes:
+            log_audit(self.db, user_id=updated_by or 0, action="update", entity_type="expense", entity_id=expense_id, changes=changes)
         return self.attach_user_names(self.repo.update(expense_id, data))
 
     def get_expense(self, expense_id: int) -> models.Expenses:
@@ -323,9 +407,12 @@ class ExpenseService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Expense with id {expense_id} not found")
         if expense.status != ExpenseStatus.SUBMITTED:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot approve expense in '{expense.status}' status")
-        # Maker-checker, as for journal entries: whoever raised the expense can't approve it.
-        if maker_checker and approved_by is not None and approved_by == expense.submitted_by:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You cannot approve an expense you submitted")
+        # Maker-checker, as for journal entries: whoever entered, changed or submitted the expense can't approve it.
+        if maker_checker and approved_by is not None:
+            if approved_by in (expense.submitted_by, expense.created_by):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You cannot approve an expense you submitted")
+            if changed_by(self.db, "expense", expense_id, approved_by):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You cannot approve an expense you changed")
         expense.status = ExpenseStatus.APPROVED
         expense.approved_by = approved_by
         expense.approved_date = tz.now()
@@ -369,6 +456,7 @@ class ExpenseService:
         amount = Decimal(str(expense.expense_amount or 0))
         if method == "cash":
             # Same rule as a cash bank deposit: you can't pay out cash the till doesn't hold.
+            lock_till(self.db, expense.branch_code)
             available = branch_cash_available(self.db, expense.branch_code)
             if available is not None and amount - available > Decimal("0.005"):
                 raise HTTPException(
@@ -407,20 +495,17 @@ class ExpenseService:
             changes["bank_account"] = bank_label
         log_audit(self.db, user_id=processed_by or 0, action="pay", entity_type="expense",
                   entity_id=expense_id, changes=changes)
+
+        # ── GL Auto-Posting: Scenario 32 – Expense Paid ───────────────
+        # With the status, in one transaction: the till check reads the ledger.
+        from app.modules.finance.purchase_expense_payroll_gl import PurchaseExpensePayrollGL
+        gl_err = _in_savepoint(self.db, lambda: PurchaseExpensePayrollGL(self.db).post_expense_to_gl(expense, user_id=processed_by))
         self.db.commit()
         self.db.refresh(expense)
-        self.attach_user_names(expense)  # plain attributes: survive the GL commit below
-        
-        # ── GL Auto-Posting: Scenario 32 – Expense Paid ───────────────
-        try:
-            from app.modules.finance.purchase_expense_payroll_gl import PurchaseExpensePayrollGL
-            gl_service = PurchaseExpensePayrollGL(self.db)
-            gl_service.post_expense_to_gl(expense, user_id=processed_by)
-            self.db.commit()
-        except Exception as gl_err:
+        self.attach_user_names(expense)
+        if gl_err is not None:
             import logging
             logging.getLogger(__name__).warning(f"GL posting for expense {expense.expenses_no} failed (non-blocking): {gl_err}")
-            self.db.rollback()
             _record_gl_commit_failure(
                 self.db,
                 reference_type="Expense",
@@ -440,7 +525,7 @@ class ExpenseService:
     def record_expense(
         self, expense_id: int, record_data: schemas.ExpenseRecord, user_id: Optional[int] = None
     ) -> models.Expenses:
-        expense = self.get_expense(expense_id)
+        expense = self._locked(expense_id)
         if expense.status != ExpenseStatus.PAID:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot record expense in '{expense.status}' status")
         new_account = (record_data.account_code or "").strip()
@@ -484,10 +569,12 @@ class ExpenseService:
         self.db.refresh(expense)
         return self.attach_user_names(expense)
 
-    def delete_expense(self, expense_id: int) -> bool:
-        expense = self.get_expense(expense_id)
+    def delete_expense(self, expense_id: int, deleted_by: Optional[int] = None) -> bool:
+        expense = self._locked(expense_id)
         if expense.status not in ("pending", "rejected"):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot delete expense in '{expense.status}' status")
+        log_audit(self.db, user_id=deleted_by or 0, action="delete", entity_type="expense", entity_id=expense_id,
+                  changes={"expenses_no": expense.expenses_no, "expense_amount": str(expense.expense_amount)})
         self.db.delete(expense)
         self.db.commit()
         return True
@@ -517,8 +604,17 @@ class CustomerAdvancePaymentService:
                 detail=f"Customer '{customer.customer_name}' is inactive. Please reactivate the customer before creating an advance payment."
             )
 
+        refuse_repeat(self.db, CustomerAdvancePayments, "advance", {
+            k: getattr(advance, k) for k in ("customer_id", "payment_method", "branch_code", "payment_amount", "cheque_date", "quote_id", "remarks")})
+
         # Enforce one advance per quotation
         if advance.quote_id:
+            from app.modules.sales.quotation_models import SalesQuote
+            quote = self.db.query(SalesQuote.customer_id, SalesQuote.quote_no).filter(SalesQuote.id == advance.quote_id).first()
+            if quote is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quotation not found")
+            if quote.customer_id and quote.customer_id != advance.customer_id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Quotation {quote.quote_no} belongs to another customer.")
             from app.modules.customers.models import CustomerAdvancePayments as CAP
             existing = self.db.query(CAP).filter(
                 CAP.quote_id == advance.quote_id,
@@ -569,8 +665,9 @@ class CustomerAdvancePaymentService:
             )
         return advance
     
-    def get_customer_advances(self, customer_id: int) -> List[CustomerAdvancePayments]:
-        return self.repo.get_by_customer(customer_id)
+    def get_customer_advances(self, customer_id: int, branch_codes: Optional[List[str]] = None) -> List[CustomerAdvancePayments]:
+        rows = self.repo.get_by_customer(customer_id)
+        return rows if branch_codes is None else [a for a in rows if a.branch_code in branch_codes]
     
     def list_all_advances(
         self, 
@@ -593,7 +690,34 @@ class CustomerCreditNoteService:
         self.repo = repository.CustomerCreditNoteRepository(db)
         self.db = db
     
+    def _check_credit_note(self, note: schemas.CustomerCreditNoteCreate) -> None:
+        """A credit note is money owed to the customer: it must belong to a real customer and, when it names
+        an invoice, to that customer's live invoice, never giving back more than the invoice was worth."""
+        from sqlalchemy import func
+        from app.modules.customers.models import Customer
+
+        if self.db.query(Customer.id).filter(Customer.id == note.customer_id).first() is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Customer with id {note.customer_id} not found")
+        if not note.invoice_no:
+            return
+        invoice = self.db.query(Invoice).filter(Invoice.invoice_no == note.invoice_no).with_for_update().first()
+        if invoice is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Invoice {note.invoice_no} not found")
+        if invoice.customer_id != note.customer_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invoice {note.invoice_no} belongs to another customer.")
+        if invoice.status is False or invoice.approval_status in ("cancelled", "rejected"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invoice {note.invoice_no} is cancelled.")
+        given = self.db.query(func.coalesce(func.sum(CustomerCreditNotes.amount), 0)).filter(
+            CustomerCreditNotes.invoice_no == note.invoice_no).scalar()
+        left = Decimal(str(invoice.grand_total or 0)) - Decimal(str(given or 0))
+        if note.amount > left:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Only Rs. {max(left, Decimal('0')):,.2f} of invoice {note.invoice_no} can still be credited.")
+
     def create_credit_note(self, credit_note: schemas.CustomerCreditNoteCreate, user_id: int = 0) -> CustomerCreditNotes:
+        refuse_repeat(self.db, CustomerCreditNotes, "credit note", {
+            k: getattr(credit_note, k) for k in ("customer_id", "amount", "remark", "invoice_no")})
+        self._check_credit_note(credit_note)
         db_note = self.repo.create(credit_note, created_by=user_id)
 
         # ── GL Auto-Posting: Customer Credit Note Issued ──
@@ -632,12 +756,22 @@ class CustomerCreditNoteService:
             )
         return credit_note
     
-    def get_customer_credit_notes(self, customer_id: int) -> List[CustomerCreditNotes]:
-        return self.repo.get_by_customer(customer_id)
+    def branch_of(self, note: CustomerCreditNotes) -> Optional[str]:
+        """The branch of the note's invoice; None for a note without one (company-wide)."""
+        if not note.invoice_no:
+            return None
+        return self.db.query(Invoice.branch_code).filter(Invoice.invoice_no == note.invoice_no).scalar()
+
+    def get_customer_credit_notes(self, customer_id: int, branch_codes: Optional[List[str]] = None) -> List[CustomerCreditNotes]:
+        return self.list_all_credit_notes(customer_id=customer_id, branch_codes=branch_codes)
     
-    def list_all_credit_notes(self, customer_id: Optional[int] = None) -> List[CustomerCreditNotes]:
-        """List all credit notes with optional customer filter"""
+    def list_all_credit_notes(self, customer_id: Optional[int] = None, branch_codes: Optional[List[str]] = None) -> List[CustomerCreditNotes]:
+        """List all credit notes with optional customer filter. ``branch_codes`` (a branch-limited user) hides
+        the notes of other branches' invoices."""
         query = self.db.query(CustomerCreditNotes)
+        if branch_codes is not None:
+            query = query.filter(~self.db.query(Invoice.id).filter(
+                Invoice.invoice_no == CustomerCreditNotes.invoice_no, Invoice.branch_code.notin_(branch_codes)).exists())
         if customer_id:
             query = query.filter(CustomerCreditNotes.customer_id == customer_id)
         return query.order_by(CustomerCreditNotes.date.desc()).all()
@@ -1092,6 +1226,7 @@ class PettyCashService:
             )
         from app.common.branch_validation import validate_branch_is_active
         validate_branch_is_active(self.db, data.branch_code)
+        serialize(self.db, "petty-cash", data.branch_code)
         if self.db.query(models.PettyCash.id).filter(
             models.PettyCash.branch_code == data.branch_code, models.PettyCash.status == "active"
         ).first():
@@ -1145,6 +1280,10 @@ class PettyCashService:
         check_posting_date(self.db, data.transaction_date, "Expense date")
         fund = self._get_active_fund(data.petty_cash_id, lock=True)
         amount = Decimal(str(data.amount))
+        refuse_repeat(self.db, models.PettyCashTransaction, "petty cash expense", {
+            "petty_cash_id": fund.id, "transaction_type": "expense", "amount": amount, "expense_type": data.expense_type,
+            "recipient_name": data.recipient_name, "purpose": data.purpose, "receipt_number": data.receipt_number,
+            "remarks": data.remarks, "transaction_date": data.transaction_date or tz.today()})
 
         if amount <= 0:
             raise HTTPException(
@@ -1220,6 +1359,9 @@ class PettyCashService:
         check_posting_date(self.db, data.transaction_date, "Top-up date")
         fund = self._get_active_fund(data.petty_cash_id, lock=True)
         amount = Decimal(str(data.amount))
+        refuse_repeat(self.db, models.PettyCashTransaction, "top-up", {
+            "petty_cash_id": fund.id, "transaction_type": "replenishment", "amount": amount, "remarks": data.remarks,
+            "description": data.description or "Fund replenishment", "transaction_date": data.transaction_date or tz.today()})
 
         if amount <= 0:
             raise HTTPException(

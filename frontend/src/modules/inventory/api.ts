@@ -587,16 +587,9 @@ export const bomStructureApi = {
     return response.data;
   },
 
+  /** Saves and sends it for approval. Approve / reject go through approvalsApi with its approval_id. */
   save: async (productId: number, data: BomStructureSave): Promise<BomStructure> => {
     const response = await apiClient.put<BomStructure>(`/inventory/products/${productId}/bom-structure`, data);
-    return response.data;
-  },
-
-  /** Send for approval. Approve / reject go through approvalsApi with the structure's approval_id. */
-  submit: async (productId: number, expectedVersion: string | null): Promise<BomStructure> => {
-    const response = await apiClient.post<BomStructure>(`/inventory/products/${productId}/bom-structure/submit`, {
-      expected_version: expectedVersion,
-    });
     return response.data;
   },
 };

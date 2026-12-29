@@ -157,11 +157,14 @@ export function DocStatusAlerts({
   noun,
   canEdit,
   editing,
+  afterSave = "send it back to Draft",
 }: {
   doc: DocLike | null | undefined;
   noun: string;
   canEdit: boolean;
   editing: boolean;
+  /** What saving a rejected one does. */
+  afterSave?: string;
 }) {
   if (!doc) return null;
   if (doc.status === "rejected") {
@@ -169,7 +172,7 @@ export function DocStatusAlerts({
       <Alert severity="error">
         Rejected by <b>{doc.rejected_by_name || "-"}</b>
         {when(doc.rejected_at)}: {doc.reject_reason}
-        {canEdit && !editing && ` — edit and save the ${noun} to send it back to Draft.`}
+        {canEdit && !editing && ` — edit and save the ${noun} to ${afterSave}.`}
       </Alert>
     );
   }

@@ -62,9 +62,9 @@ router = APIRouter(
 # =============================================================================
 
 @router.get("/dashboard/stats", response_model=schemas.AccountingDashboardStats, dependencies=[Depends(require_permission(*Permissions.FINANCE_DASHBOARD_VIEW))])
-def get_dashboard_stats(db: Session = Depends(get_db)):
+def get_dashboard_stats(db: Session = Depends(get_db), user_branches: Optional[List[str]] = Depends(get_user_branch_filter)):
     """Get accounting dashboard statistics."""
-    return AccountingDashboardService(db).get_stats()
+    return AccountingDashboardService(db).get_stats(branch_codes=user_branches)
 
 
 # =============================================================================
@@ -174,6 +174,11 @@ def create_journal_entry(
     # create Auto/Adjustment/Closing entries that post directly to the GL.
     data.entry_type = "Manual"
     _check_branch(db, current_user, data.branch_code)
+    from .accounting_models import JournalEntry
+    from .guards import refuse_repeat
+    refuse_repeat(db, JournalEntry, "journal entry", {
+        "entry_date": data.entry_date, "entry_type": "Manual", "description": data.description, "branch_code": data.branch_code,
+        "total_debit": sum((line.debit_amount for line in data.lines), Decimal("0"))}, lines=data.lines)
     je = JournalEntryService(db).create_journal_entry(data, created_by=current_user.id)
     return _serialize_je(je)
 
@@ -592,6 +597,7 @@ def day_end_reconciliation(
     reconciliation_date: Optional[date] = Query(None, alias="date"),
     branch_code: Optional[str] = None,
     db: Session = Depends(get_db),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
     """
     End-of-day "do the books balance?" check for a date/branch.
@@ -599,8 +605,9 @@ def day_end_reconciliation(
     Combines the trial balance, a cashbook ↔ GL cash/bank reconciliation, and a
     posting-health check (no pending GL posting failures, no unposted JEs).
     """
+    branch_code, branch_codes = _report_branch_scope(branch_code, user_branches)
     recon_date = reconciliation_date or tz.today()
-    return ReconciliationService(db).day_end(recon_date, branch_code=branch_code)
+    return ReconciliationService(db).day_end(recon_date, branch_code=branch_code, branch_codes=branch_codes)
 
 
 # =============================================================================
@@ -853,9 +860,9 @@ def save_posting_rule(posting_type: str, data: schemas.PostingRuleUpdate, db: Se
 
 
 @router.delete("/posting-rules/{posting_type}", response_model=schemas.PostingRuleSetup, dependencies=[Depends(require_permission(*Permissions.CHART_OF_ACCOUNTS_UPDATE))])
-def reset_posting_rule(posting_type: str, db: Session = Depends(get_db)):
+def reset_posting_rule(posting_type: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """Return a posting type to its built-in default account."""
-    return PostingRuleService(db).reset_rule(posting_type)
+    return PostingRuleService(db).reset_rule(posting_type, user_id=current_user.id)
 
 
 @router.get("/voucher-types", response_model=List[schemas.VoucherTypeResponse], dependencies=[Depends(require_permission(*Permissions.JOURNAL_ENTRY_VIEW))])
@@ -985,6 +992,8 @@ def list_write_off_limits(db: Session = Depends(get_db)):
 
 @router.put("/write-off-limits/{group_id}", response_model=List[schemas.WriteOffLimitResponse], dependencies=[Depends(require_permission(*Permissions.CHART_OF_ACCOUNTS_UPDATE))])
 def set_write_off_limit(group_id: int, data: schemas.WriteOffLimitUpdate, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    if not current_user.is_superuser and group_id in {g.id for g in current_user.groups}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can't change the write-off limit of your own user group.")
     return WriteOffService(db).set_limit(group_id, data.max_amount, user_id=current_user.id)
 
 
@@ -1034,6 +1043,10 @@ def create_cost_center(data: schemas.CostCenterCreate, db: Session = Depends(get
 
 @router.put("/cost-centers/{cc_id}", response_model=schemas.CostCenterResponse, dependencies=[Depends(require_permission(*Permissions.CHART_OF_ACCOUNTS_UPDATE))])
 def update_cost_center(cc_id: int, data: schemas.CostCenterUpdate, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    from .accounting_models import CostCenter
+    current = db.query(CostCenter.branch_code).filter(CostCenter.id == cc_id).scalar()
+    if current and not validate_branch_access(current_user, current):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cost center not found")
     _check_branch(db, current_user, data.branch_code)
     return CostCenterService(db).update(cc_id, data, user_id=current_user.id)
 
@@ -1124,9 +1137,9 @@ def list_depreciation_runs(db: Session = Depends(get_db)):
 
 
 @router.get("/depreciation-runs/preview", response_model=List[schemas.DepreciationPreviewLine], dependencies=_GL_VIEW)
-def preview_depreciation(year: int, month: int, db: Session = Depends(get_db)):
+def preview_depreciation(year: int, month: int, db: Session = Depends(get_db), user_branches: Optional[List[str]] = Depends(get_user_branch_filter)):
     """What a run for this month would post, per asset."""
-    return FixedAssetService(db).preview(year, month)
+    return FixedAssetService(db).preview(year, month, branch_codes=user_branches)
 
 
 @router.post("/depreciation-runs", response_model=schemas.DepreciationRunResponse, status_code=status.HTTP_201_CREATED, dependencies=_PERIOD_UPDATE)
@@ -1201,9 +1214,28 @@ _BANK_SETUP = [Depends(require_permission(*Permissions.CHART_OF_ACCOUNTS_UPDATE)
 _BANK_WORK = [Depends(require_permission(*Permissions.JOURNAL_ENTRY_CREATE))]
 
 
+def _bank_in_scope(db: Session, user: User, account_id: Optional[int] = None, statement_id: Optional[int] = None, line_id: Optional[int] = None) -> None:
+    """404 when the bank account (behind a statement or a line) belongs to a branch the user is not in; an
+    account without a branch is the company's and open to everyone with the permission."""
+    from .accounting_models import BankAccount, BankStatement, BankStatementLine
+
+    q = db.query(BankAccount.branch_code)
+    if account_id is not None:
+        q = q.filter(BankAccount.id == account_id)
+    else:
+        q = q.join(BankStatement, BankStatement.bank_account_id == BankAccount.id)
+        if statement_id is not None:
+            q = q.filter(BankStatement.id == statement_id)
+        else:
+            q = q.join(BankStatementLine, BankStatementLine.statement_id == BankStatement.id).filter(BankStatementLine.id == line_id)
+    branch = q.scalar()
+    if branch and not validate_branch_access(user, branch):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bank account not found")
+
+
 @router.get("/bank-accounts", response_model=List[schemas.BankAccountResponse], dependencies=_BANK_VIEW)
-def list_bank_accounts(db: Session = Depends(get_db)):
-    return BankReconciliationService(db).list_accounts()
+def list_bank_accounts(db: Session = Depends(get_db), user_branches: Optional[List[str]] = Depends(get_user_branch_filter)):
+    return BankReconciliationService(db).list_accounts(branch_codes=user_branches)
 
 
 @router.post("/bank-accounts", response_model=schemas.BankAccountResponse, status_code=status.HTTP_201_CREATED, dependencies=_BANK_SETUP)
@@ -1215,59 +1247,70 @@ def create_bank_account(data: schemas.BankAccountCreate, db: Session = Depends(g
 
 @router.put("/bank-accounts/{account_id}", response_model=schemas.BankAccountResponse, dependencies=_BANK_SETUP)
 def update_bank_account(account_id: int, data: schemas.BankAccountUpdate, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, account_id=account_id)
     _check_branch(db, current_user, data.branch_code)
     return BankReconciliationService(db).update_account(account_id, data, user_id=current_user.id)
 
 
 @router.get("/bank-accounts/{account_id}/statements", response_model=List[schemas.BankStatementListItem], dependencies=_BANK_VIEW)
-def list_bank_statements(account_id: int, db: Session = Depends(get_db)):
+def list_bank_statements(account_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, account_id=account_id)
     return BankReconciliationService(db).list_statements(account_id)
 
 
 @router.post("/bank-statements", response_model=schemas.BankStatementDetail, status_code=status.HTTP_201_CREATED, dependencies=_BANK_WORK)
 def create_bank_statement(data: schemas.BankStatementCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """Add a statement with its lines; unambiguous lines are matched automatically."""
+    _bank_in_scope(db, current_user, account_id=data.bank_account_id)
     return BankReconciliationService(db).create_statement(data, user_id=current_user.id)
 
 
 @router.get("/bank-statements/{statement_id}", response_model=schemas.BankStatementDetail, dependencies=_BANK_VIEW)
-def get_bank_statement(statement_id: int, db: Session = Depends(get_db)):
+def get_bank_statement(statement_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, statement_id=statement_id)
     return BankReconciliationService(db).statement_detail(statement_id)
 
 
 @router.delete("/bank-statements/{statement_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_BANK_WORK)
-def delete_bank_statement(statement_id: int, db: Session = Depends(get_db)):
+def delete_bank_statement(statement_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, statement_id=statement_id)
     BankReconciliationService(db).delete_statement(statement_id)
 
 
 @router.post("/bank-statements/{statement_id}/auto-match", response_model=schemas.BankStatementDetail, dependencies=_BANK_WORK)
-def auto_match_bank_statement(statement_id: int, db: Session = Depends(get_db)):
+def auto_match_bank_statement(statement_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, statement_id=statement_id)
     return BankReconciliationService(db).auto_match(statement_id)
 
 
 @router.post("/bank-statement-lines/{line_id}/match", response_model=schemas.BankStatementDetail, dependencies=_BANK_WORK)
 def match_bank_line(line_id: int, data: schemas.BankLineMatch, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, line_id=line_id)
     return BankReconciliationService(db).match(line_id, data.gl_ids, user_id=current_user.id)
 
 
 @router.post("/bank-statement-lines/{line_id}/unmatch", response_model=schemas.BankStatementDetail, dependencies=_BANK_WORK)
 def unmatch_bank_line(line_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, line_id=line_id)
     return BankReconciliationService(db).unmatch(line_id, user_id=current_user.id)
 
 
 @router.post("/bank-statement-lines/{line_id}/create-entry", response_model=schemas.BankStatementDetail, dependencies=_BANK_WORK)
 def create_entry_from_bank_line(line_id: int, data: schemas.BankLineEntryCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """Book a charge / interest / direct debit that is only on the statement, and match the line to it."""
+    _bank_in_scope(db, current_user, line_id=line_id)
     return BankReconciliationService(db).create_entry(line_id, data, user_id=current_user.id)
 
 
 @router.post("/bank-statements/{statement_id}/finish", response_model=schemas.BankStatementDetail, dependencies=_BANK_WORK)
 def finish_bank_statement(statement_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, statement_id=statement_id)
     return BankReconciliationService(db).finish(statement_id, user_id=current_user.id)
 
 
 @router.post("/bank-statements/{statement_id}/reopen", response_model=schemas.BankStatementDetail, dependencies=_BANK_SETUP)
-def reopen_bank_statement(statement_id: int, db: Session = Depends(get_db)):
+def reopen_bank_statement(statement_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    _bank_in_scope(db, current_user, statement_id=statement_id)
     return BankReconciliationService(db).reopen(statement_id)
 
 

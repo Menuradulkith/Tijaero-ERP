@@ -3,7 +3,7 @@
  */
 import { useCallback, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Button, IconButton, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
+import { Box, Button, IconButton, TextField, Tooltip, Typography } from "@mui/material";
 import MoneyOffIcon from "@mui/icons-material/MoneyOff";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -31,7 +31,9 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
-import { salaryDeductionsApi, employeesApi } from "@/modules/hr/api";
+import { salaryDeductionsApi } from "@/modules/hr/api";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
+import { useEmployeeNames } from "@/modules/hr/hooks";
 import { formatDateTimeReadable } from "@/utils/formatters";
 import type { SalaryDeduction, SalaryDeductionCreate } from "@/modules/hr/types";
 
@@ -69,10 +71,7 @@ export default function DeductionsPage() {
     defaultSortField: "created_desc",
   });
 
-  const { data: employees } = useQuery({
-    queryKey: ["hr-employees-light"],
-    queryFn: () => employeesApi.getAll({ limit: 500 }),
-  });
+  const { nameOfPk } = useEmployeeNames();
   const { data: deductions, isLoading, refetch } = useQuery({
     queryKey: ["salary-deductions"],
     queryFn: () => salaryDeductionsApi.getAll(),
@@ -81,13 +80,13 @@ export default function DeductionsPage() {
   const filtered = useMemo(() => {
     const q = searchQuery.toLowerCase();
     const list = (deductions || []).filter(
-      (d) => !q || String(d.employee_id).includes(q) || d.reason.toLowerCase().includes(q)
+      (d) => !q || nameOfPk(d.employee_id).toLowerCase().includes(q) || d.reason.toLowerCase().includes(q)
     );
     // Fixed default order (newest first) — the browse table's own
     // column-header sort takes over from here.
     list.sort((a, b) => (b.created_date || b.created_at || "").localeCompare(a.created_date || a.created_at || ""));
     return list;
-  }, [deductions, searchQuery]);
+  }, [deductions, searchQuery, nameOfPk]);
 
   const createMut = useMutation({
     mutationFn: (d: SalaryDeductionCreate) => salaryDeductionsApi.create(d),
@@ -174,8 +173,9 @@ export default function DeductionsPage() {
       {
         field: "employee_id",
         header: "Employee",
-        width: 140,
-        renderCell: (params: GridRenderCellParams<SalaryDeduction>) => `Employee #${params.row.employee_id}`,
+        flex: 1,
+        minWidth: 180,
+        renderCell: (params: GridRenderCellParams<SalaryDeduction>) => nameOfPk(params.row.employee_id),
       },
       { field: "reason", header: "Reason", flex: 1, minWidth: 220 },
       {
@@ -221,7 +221,7 @@ export default function DeductionsPage() {
         ),
       },
     ],
-    [handleSelectItem]
+    [handleSelectItem, nameOfPk]
   );
 
   // Browse mode: a full-width table of every deduction. Sorting is done
@@ -249,8 +249,8 @@ export default function DeductionsPage() {
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <DetailPanelHeader
         breadcrumbs={[{ label: "HR", href: "/hr" }, { label: "Deductions", href: "/hr/deductions" },
-          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Deduction" : `#${selectedItem?.id}` }] : [])]}
-        title={selectedItem ? `Deduction #${selectedItem.id} • Employee #${selectedItem.employee_id}` : ""}
+          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Deduction" : nameOfPk(selectedItem?.employee_id ?? 0) }] : [])]}
+        title={selectedItem ? `Deduction #${selectedItem.id} • ${nameOfPk(selectedItem.employee_id)}` : ""}
         titleIcon={<MoneyOffIcon color="primary" />}
         isCreating={isCreating} createTitle="New Deduction" noSelectionTitle="Select a Deduction"
       />
@@ -266,11 +266,7 @@ export default function DeductionsPage() {
         ) : (
           <>
             <FormSection title="Deduction Details" columns={2}>
-              <TextField label="Employee" size="small" select value={formData.employee_id || ""} onChange={(e) => setFormData({ ...formData, employee_id: Number(e.target.value) })} disabled={isDisabled || !isCreating} required>
-                {(employees || []).filter((emp) => ["active", "probation", "notice_period"].includes((emp as { status?: string }).status ?? "active") || emp.id === formData.employee_id).map((emp) => (
-                  <MenuItem key={emp.id} value={emp.id}>{emp.full_name ? `${emp.full_name} (${emp.employee_id})` : emp.employee_id}</MenuItem>
-                ))}
-              </TextField>
+              <EmployeeSelect by="pk" value={formData.employee_id || ""} onChange={(pk) => setFormData({ ...formData, employee_id: pk })} disabled={isDisabled || !isCreating} required />
               <TextField label="Amount" size="small" type="number" value={Number(formData.amount) || ""} onChange={(e) => setFormData({ ...formData, amount: parseFloat(e.target.value) || 0 })} disabled={isDisabled} required inputProps={{ step: "0.01" }} />
               <Box sx={{ gridColumn: "1 / -1" }}>
                 <TextField label="Reason" size="small" value={formData.reason} onChange={(e) => setFormData({ ...formData, reason: e.target.value })} disabled={isDisabled} required fullWidth multiline rows={3} />
@@ -293,7 +289,7 @@ export default function DeductionsPage() {
   return (
     <>
       <MasterDetailLayout
-        title="Salary Deductions"
+        title="Deductions"
         titleSlot={
           isDetailMode ? (
             <Button

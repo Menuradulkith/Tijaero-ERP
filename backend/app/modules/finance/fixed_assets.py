@@ -27,6 +27,7 @@ from app.core import timezone as tz
 
 from . import accounting_schemas as schemas
 from .accounting_models import AssetClass, ChartOfAccounts, DepreciationLine, DepreciationRun, FixedAsset
+from .guards import refuse_repeat
 from .posting_rules import POSTING_TYPES, posting_ref
 
 POSTING_TYPES_ACCUM_DEFAULT = POSTING_TYPES["ACCUM_DEPRECIATION"].default_account
@@ -159,6 +160,9 @@ class FixedAssetService:
         return result.journal_entry
 
     def register(self, data: schemas.FixedAssetCreate, user_id: int) -> FixedAsset:
+        refuse_repeat(self.db, FixedAsset, "asset", {
+            "name": data.name.strip(), "asset_class_id": data.asset_class_id, "branch_code": data.branch_code, "serial_no": data.serial_no,
+            "acquisition_date": data.acquisition_date, "cost": _d(data.cost), "location": data.location, "notes": data.notes})
         cls = self.db.query(AssetClass).filter(AssetClass.id == data.asset_class_id).first()
         if cls is None or not cls.is_active:
             raise _bad("Choose an active asset class.")
@@ -248,10 +252,13 @@ class FixedAssetService:
         )
 
     # ─── Depreciation ─────────────────────────────────────────────────────
-    def preview(self, year: int, month: int) -> List[schemas.DepreciationPreviewLine]:
+    def preview(self, year: int, month: int, branch_codes: Optional[List[str]] = None) -> List[schemas.DepreciationPreviewLine]:
         end = _month_end(year, month)
         out = []
-        for a in self.db.query(FixedAsset).filter(FixedAsset.status == "active", FixedAsset.depreciation_start <= end).all():
+        q = self.db.query(FixedAsset).filter(FixedAsset.status == "active", FixedAsset.depreciation_start <= end)
+        if branch_codes is not None:
+            q = q.filter(FixedAsset.branch_code.in_(branch_codes))
+        for a in q.all():
             amount = monthly_depreciation(a)
             if amount > 0:
                 out.append(schemas.DepreciationPreviewLine(asset_id=a.id, asset_no=a.asset_no, name=a.name,
@@ -323,6 +330,7 @@ class FixedAssetService:
     def reverse_run(self, run_id: int, user_id: int) -> DepreciationRun:
         from .accounting_service import JournalEntryService
 
+        self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext('fa-depreciation-run'))"))   # not while another month runs
         run = self.db.query(DepreciationRun).filter(DepreciationRun.id == run_id).with_for_update().first()
         if run is None:
             raise _bad("Depreciation run not found", status.HTTP_404_NOT_FOUND)
@@ -332,6 +340,7 @@ class FixedAssetService:
             DepreciationRun.period_year.desc(), DepreciationRun.period_month.desc()).first()
         if latest.id != run.id:
             raise _bad("Only the latest month's depreciation can be reversed.")
+        self.db.query(FixedAsset).filter(FixedAsset.id.in_([l.asset_id for l in run.lines])).order_by(FixedAsset.id).with_for_update().all()
         if any(l.asset.status in ("sold", "scrapped") for l in run.lines):
             raise _bad("An asset in this run has been sold or scrapped since; its depreciation can't be undone.")
         je_svc = JournalEntryService(self.db)

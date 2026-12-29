@@ -24,7 +24,8 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
-import { employeesApi, loansApi } from "@/modules/hr/api";
+import { loansApi } from "@/modules/hr/api";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
 import type { EmployeeLoan, LoanCreate, LoanType } from "@/modules/hr/types";
 import { formatDate } from "@/utils/formatters";
 
@@ -84,7 +85,6 @@ export default function LoansPage() {
     queryKey: ["hr-loans", statusFilter ?? ""],
     queryFn: () => loansApi.getAll(statusFilter ? { status: statusFilter } : undefined),
   });
-  const { data: employees = [] } = useQuery({ queryKey: ["hr-employees-light"], queryFn: () => employeesApi.getAll({ limit: 500 }) });
   const { data: loan, isLoading: loanLoading } = useQuery({
     queryKey: ["hr-loan", openId], queryFn: () => loansApi.getById(openId as number), enabled: !!openId,
   });
@@ -141,7 +141,6 @@ export default function LoansPage() {
       ) },
   ], [openLoan]);
 
-  const liveEmployees = employees.filter((e) => ["active", "probation", "notice_period"].includes((e as { status?: string }).status ?? "active"));
   const formValid = !!form && form.employee_pk > 0 && form.amount > 0 && form.installments >= 1 && !!form.start_period && !!form.issue_date;
   const monthly = form ? (form.installment_amount || (form.amount && form.installments ? Math.ceil((form.amount / form.installments) * 100) / 100 : 0)) : 0;
 
@@ -188,10 +187,7 @@ export default function LoansPage() {
   const renderCreateBody = (f: LoanCreate) => (
     <>
       <FormSection title="Loan / Advance">
-        <TextField select label="Employee" size="small" required fullWidth value={f.employee_pk || ""} sx={{ gridColumn: "1 / -1" }}
-          onChange={(e) => setForm({ ...f, employee_pk: Number(e.target.value) })}>
-          {liveEmployees.map((e) => <MenuItem key={e.id} value={e.id}>{e.full_name ? `${e.full_name} (${e.employee_id})` : e.employee_id}</MenuItem>)}
-        </TextField>
+        <EmployeeSelect by="pk" required value={f.employee_pk || ""} sx={{ gridColumn: "1 / -1" }} onChange={(pk) => setForm({ ...f, employee_pk: pk })} />
         <TextField select label="Type" size="small" fullWidth value={f.loan_type} onChange={(e) => setForm({ ...f, loan_type: e.target.value as LoanType })}>
           <MenuItem value="advance">Salary advance</MenuItem>
           <MenuItem value="loan">Company loan</MenuItem>

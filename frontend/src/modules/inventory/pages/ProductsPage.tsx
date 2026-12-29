@@ -502,7 +502,6 @@ export default function ProductsPage({
   const bomStructure = useProductBomStructure(
     designProductId,
     canUpdate,
-    handleTabConfirmed,
     productState.selectedItem?.name,
   );
   const designDoc = productState.isCreating

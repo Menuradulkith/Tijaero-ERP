@@ -772,6 +772,17 @@ class PurchaseInvoiceService:
         if not data.allocations:
             raise HTTPException(status_code=400, detail="Choose at least one invoice to pay")
 
+        # A double click would pay the next part of the same invoices again.
+        from app.modules.finance.guards import refuse_repeat
+        numbers = dict(self.db.query(PurchaseInvoice.id, PurchaseInvoice.invoice_no).filter(
+            PurchaseInvoice.id.in_([a.purchase_invoice_id for a in data.allocations])).all())
+        refuse_repeat(self.db, SupplierPayment, "supplier payment", {
+            "supplier_id": data.supplier_id, "payment_date": data.payment_date, "payment_method": data.payment_method,
+            "payment_amount": data.payment_amount, "reference_number": data.reference_number, "branch_code": data.branch_code,
+            "payment_for": "invoice_payment", "remarks": data.remarks,
+            "invoice_reference": ", ".join(numbers.get(a.purchase_invoice_id) or "" for a in data.allocations),
+        }, SupplierPayment.status != "cancelled")
+
         # Validate total allocations
         total_allocated = sum(a.allocated_amount for a in data.allocations)
         if total_allocated > data.payment_amount:
@@ -834,11 +845,10 @@ class PurchaseInvoiceService:
         payment_no = f"{prefix}{seq:05d}"
 
         # Determine if non-credit (auto-approve) or credit (needs approval)
-        # Check payment_type of the first allocated invoice
-        first_invoice = self.db.query(PurchaseInvoice).filter(
-            PurchaseInvoice.id == data.allocations[0].purchase_invoice_id
-        ).first()
-        is_non_credit = first_invoice and first_invoice.payment_type != "credit"
+        # One credit invoice among them is enough: the whole payment then waits for a second person.
+        is_non_credit = self.db.query(PurchaseInvoice.id).filter(
+            PurchaseInvoice.id.in_(list(per_invoice)), PurchaseInvoice.payment_type == "credit"
+        ).first() is None
 
         # Create SupplierPayment
         payment = SupplierPayment(

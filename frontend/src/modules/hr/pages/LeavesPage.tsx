@@ -2,7 +2,7 @@
  * LeavesPage — Browse table + single-record detail toggle.
  * Browse mode: a full-width table of every leave application.
  * Detail mode: the record's detail form (unchanged), full-width, with a
- * "Back to Leaves" link returning to the table.
+ * "Back to Leave Requests" link returning to the table.
  */
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,10 +39,12 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
-import { leavesApi, employeesApi } from "@/modules/hr/api";
+import { leavesApi } from "@/modules/hr/api";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
+import { useLeaveTypeName } from "@/modules/hr/hooks";
 import apiClient from "@/api/client";
 import { hrOrgApi } from "@/modules/hr/core-api";
-import { isLiveEmployee, type Leave, type LeaveCreate } from "@/modules/hr/types";
+import type { Leave, LeaveCreate } from "@/modules/hr/types";
 import { formatDate } from "@/utils/formatters";
 
 const STATUS_OPTIONS: TFilterStatusOption[] = [
@@ -126,10 +128,7 @@ export default function LeavesPage() {
     queryFn: () => leavesApi.getAll({ limit: 500 }),
   });
 
-  const { data: employees } = useQuery({
-    queryKey: ["hr-employees-light"],
-    queryFn: () => employeesApi.getAll({ limit: 500 }),
-  });
+  const leaveTypeName = useLeaveTypeName();
 
   const { data: leaveTypes = [] } = useQuery({
     queryKey: ["hr", "leave-types-active"],
@@ -176,7 +175,7 @@ export default function LeavesPage() {
       return (
         l.employee_id.toLowerCase().includes(q) ||
         (l.employee_name || "").toLowerCase().includes(q) ||
-        l.leave_type.toLowerCase().includes(q) ||
+        leaveTypeName(l.leave_type).toLowerCase().includes(q) ||
         l.leave_reason.toLowerCase().includes(q)
       );
     });
@@ -184,7 +183,7 @@ export default function LeavesPage() {
     // (the table's own column-header sort takes over from there).
     list.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
     return list;
-  }, [leaves, searchQuery, filterStatus]);
+  }, [leaves, searchQuery, filterStatus, leaveTypeName]);
 
   const createMutation = useMutation({
     mutationFn: (d: LeaveCreate) => leavesApi.create(d),
@@ -322,8 +321,8 @@ export default function LeavesPage() {
       {
         field: "leave_type",
         header: "Leave Type",
-        width: 130,
-        renderCell: (params: GridRenderCellParams<Leave>) => params.row.leave_type.toUpperCase(),
+        width: 170,
+        renderCell: (params: GridRenderCellParams<Leave>) => leaveTypeName(params.row.leave_type),
       },
       {
         field: "from_date",
@@ -378,7 +377,7 @@ export default function LeavesPage() {
         ),
       },
     ],
-    [handleSelectItem]
+    [handleSelectItem, leaveTypeName]
   );
 
   // Browse mode: a full-width table of every leave application.
@@ -405,14 +404,14 @@ export default function LeavesPage() {
       <DetailPanelHeader
         breadcrumbs={[
           { label: "HR", href: "/hr" },
-          { label: "Leaves", href: "/hr/leaves" },
+          { label: "Leave Requests", href: "/hr/leaves" },
           ...(selectedLeave || isCreating
             ? [{ label: isCreating ? "Apply Leave" : `LV-${selectedLeave?.id}` }]
             : []),
         ]}
         title={
           selectedLeave
-            ? `${selectedLeave.leave_type.toUpperCase()} • ${selectedLeave.employee_name || selectedLeave.employee_id}`
+            ? `${leaveTypeName(selectedLeave.leave_type)} • ${selectedLeave.employee_name || selectedLeave.employee_id}`
             : ""
         }
         titleIcon={<EventAvailableIcon color="primary" />}
@@ -464,21 +463,13 @@ export default function LeavesPage() {
         ) : (
           <>
             <FormSection title="Leave Application" columns={3}>
-              <TextField
-                label="Employee"
-                size="small"
-                select
+              <EmployeeSelect
+                by="code"
                 value={formData.employee_id}
-                onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })}
+                onChange={(code) => setFormData({ ...formData, employee_id: code })}
                 disabled={isDisabled || !isCreating}
                 required
-              >
-                {(employees || []).filter((emp) => isLiveEmployee(emp) || emp.employee_id === formData.employee_id).map((emp) => (
-                  <MenuItem key={emp.id} value={emp.employee_id}>
-                    {emp.employee_id}
-                  </MenuItem>
-                ))}
-              </TextField>
+              />
               <TextField
                 label="Leave Type"
                 size="small"
@@ -582,7 +573,7 @@ export default function LeavesPage() {
   return (
     <>
       <MasterDetailLayout
-        title="Leaves"
+        title="Leave Requests"
         titleSlot={
           isLeaveDetailMode ? (
             <Button
@@ -592,7 +583,7 @@ export default function LeavesPage() {
               sx={{ textTransform: "none" }}
               disabled={isSaving}
             >
-              Back to Leaves
+              Back to Leave Requests
             </Button>
           ) : (
             <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>

@@ -190,12 +190,15 @@ class GLPostingService:
         return entry_date.year, entry_date.month
 
     def _period_status(self, fiscal_year: int, fiscal_period: int) -> Optional[str]:
+        """The period's status, held (FOR SHARE) until this posting commits: a close arriving meanwhile
+        waits for it instead of closing over a journal it has not seen."""
         period = (
             self.db.query(AccountingPeriod)
             .filter(
                 AccountingPeriod.fiscal_year == fiscal_year,
                 AccountingPeriod.period_number == fiscal_period,
             )
+            .with_for_update(read=True)
             .first()
         )
         return period.status if period else None
@@ -797,6 +800,7 @@ class GLPostingService:
         failure = (
             self.db.query(GLPostingFailure)
             .filter(GLPostingFailure.id == failure_id)
+            .with_for_update()
             .first()
         )
         if failure is None:

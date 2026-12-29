@@ -331,7 +331,9 @@ export const salaryProfilesApi = {
 
   getByEmployeeId: async (employeeId: string) => {
     const response = await apiClient.get<EmployeeSalaryProfile>(
-      `/hr/employees/${employeeId}/salary-profile`
+      `/hr/employees/${encodeURIComponent(employeeId)}/salary-profile`,
+      // "no profile yet" (404) is a normal answer; the caller shows it
+      { headers: { "X-Hide-Error-Toast": "true" } }
     );
     return response.data;
   },

@@ -1304,7 +1304,8 @@ class SupplierAdvancePaymentRepository:
         if db_advance:
             amount = Decimal(str(application_amount))
             new_applied = Decimal(str(db_advance.applied_amount or 0)) + amount
-            new_remaining = Decimal(str(db_advance.original_amount or 0)) - new_applied
+            # What the supplier already paid back is gone: it can't be applied to goods as well.
+            new_remaining = Decimal(str(db_advance.original_amount or 0)) - Decimal(str(db_advance.returned_amount or 0)) - new_applied
             
             # Re-validate balance under lock to prevent over-application
             if new_remaining < 0:

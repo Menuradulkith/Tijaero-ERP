@@ -65,7 +65,7 @@ class BankDepositRepository:
         
         return query.order_by(models.BankDeposits.created_date.desc()).offset(filters.skip).limit(filters.limit).all()
     
-    def verify(self, deposit_id: int, user_id: Optional[int] = None) -> Tuple[Optional[models.BankDeposits], bool]:
+    def verify(self, deposit_id: int, user_id: Optional[int] = None, commit: bool = True) -> Tuple[Optional[models.BankDeposits], bool]:
         """Idempotently mark a deposit verified.
 
         Returns ``(deposit, newly_verified)``. ``newly_verified`` is False when
@@ -101,8 +101,11 @@ class BankDepositRepository:
         deposit.status = "confirmed"
         deposit.confirmed_by = user_id
         deposit.confirmed_date = tz.now()
-        self.db.commit()
-        self.db.refresh(deposit)
+        if commit:
+            self.db.commit()
+            self.db.refresh(deposit)
+        else:
+            self.db.flush()
         return deposit, True
 
 class CardPaymentRepository:

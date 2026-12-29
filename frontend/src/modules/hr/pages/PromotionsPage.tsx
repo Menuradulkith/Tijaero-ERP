@@ -6,7 +6,7 @@
  */
 import { useCallback, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Button, IconButton, TextField, Tooltip, Typography } from "@mui/material";
+import { Autocomplete, Box, Button, IconButton, TextField, Tooltip, Typography } from "@mui/material";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -35,6 +35,9 @@ import {
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { promotionsApi } from "@/modules/hr/api";
+import { hrOrgApi } from "@/modules/hr/core-api";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
+import { useEmployeeNames } from "@/modules/hr/hooks";
 import { formatDate, formatDateTimeReadable } from "@/utils/formatters";
 import type { EmployeePromotion, EmployeePromotionCreate } from "@/modules/hr/types";
 
@@ -68,6 +71,10 @@ export default function PromotionsPage() {
     defaultSortField: "appointed_desc",
   });
 
+  const { nameOf } = useEmployeeNames();
+  const { data: designations } = useQuery({ queryKey: ["hr", "designations"], queryFn: () => hrOrgApi.designations.list() });
+  const designationNames = useMemo(() => (designations || []).filter((d) => d.active).map((d) => d.name), [designations]);
+
   const { data: promotions, isLoading, refetch } = useQuery({
     queryKey: ["promotions"],
     queryFn: () => promotionsApi.getAll(),
@@ -76,13 +83,13 @@ export default function PromotionsPage() {
   const filtered = useMemo(() => {
     const q = searchQuery.toLowerCase();
     const list = (promotions || []).filter(
-      (p) => !q || p.employee_id.toLowerCase().includes(q) || p.designation.toLowerCase().includes(q) || (p.remark || "").toLowerCase().includes(q)
+      (p) => !q || p.employee_id.toLowerCase().includes(q) || nameOf(p.employee_id).toLowerCase().includes(q) || p.designation.toLowerCase().includes(q) || (p.remark || "").toLowerCase().includes(q)
     );
     // Default order before the user sorts a column in the table itself
     // (the table's own column-header sort takes over from there).
     list.sort((a, b) => b.appointed_date.localeCompare(a.appointed_date));
     return list;
-  }, [promotions, searchQuery]);
+  }, [promotions, searchQuery, nameOf]);
 
   const createMut = useMutation({
     mutationFn: (d: EmployeePromotionCreate) => promotionsApi.create(d),
@@ -174,7 +181,7 @@ export default function PromotionsPage() {
   // Position (designation), Effective Date and Remark instead.
   const promotionColumns: TDataGridColumn<EmployeePromotion>[] = useMemo(
     () => [
-      { field: "employee_id", header: "Employee", flex: 1, minWidth: 140 },
+      { field: "employee_id", header: "Employee", flex: 1, minWidth: 170, renderCell: (params: GridRenderCellParams<EmployeePromotion>) => nameOf(params.row.employee_id) },
       { field: "designation", header: "New Position", flex: 1, minWidth: 160 },
       {
         field: "appointed_date",
@@ -212,7 +219,7 @@ export default function PromotionsPage() {
         ),
       },
     ],
-    [handleSelectItem]
+    [handleSelectItem, nameOf]
   );
 
   // Browse mode: a full-width table of every promotion record.
@@ -238,8 +245,8 @@ export default function PromotionsPage() {
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <DetailPanelHeader
         breadcrumbs={[{ label: "HR", href: "/hr" }, { label: "Promotions", href: "/hr/promotions" },
-          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Promotion" : `#${selectedItem?.id}` }] : [])]}
-        title={selectedItem ? `${selectedItem.employee_id} → ${selectedItem.designation}` : ""}
+          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Promotion" : nameOf(selectedItem?.employee_id ?? "") }] : [])]}
+        title={selectedItem ? `${nameOf(selectedItem.employee_id)} → ${selectedItem.designation}` : ""}
         titleIcon={<TrendingUpIcon color="primary" />}
         isCreating={isCreating} createTitle="New Promotion" noSelectionTitle="Select a Promotion"
       />
@@ -255,9 +262,13 @@ export default function PromotionsPage() {
         ) : (
           <>
             <FormSection title="Promotion Details" columns={2}>
-              <TextField label="Employee ID" size="small" value={formData.employee_id} onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })} disabled={isDisabled} required />
-              <TextField label="Designation" size="small" value={formData.designation} onChange={(e) => setFormData({ ...formData, designation: e.target.value })} disabled={isDisabled} required />
-              <TextField label="Appointed Date" size="small" type="date" value={formData.appointed_date} onChange={(e) => setFormData({ ...formData, appointed_date: e.target.value })} disabled={isDisabled} InputLabelProps={{ shrink: true }} required />
+              <EmployeeSelect by="code" value={formData.employee_id} onChange={(code) => setFormData({ ...formData, employee_id: code })} disabled={isDisabled || !isCreating} required />
+              <Autocomplete
+                freeSolo size="small" fullWidth disabled={isDisabled} options={designationNames} inputValue={formData.designation}
+                onInputChange={(_, v) => setFormData((f) => (f.designation === v ? f : { ...f, designation: v }))}
+                renderInput={(p) => <TextField {...p} label="New designation" required helperText="Pick one from HR Setup and the employee's record is updated too" />}
+              />
+              <TextField label="Effective date" size="small" type="date" value={formData.appointed_date} onChange={(e) => setFormData({ ...formData, appointed_date: e.target.value })} disabled={isDisabled} InputLabelProps={{ shrink: true }} required />
               <Box sx={{ gridColumn: "1 / -1" }}>
                 <TRemarkField label="Remark" size="small" value={formData.remark || ""} onChange={(value) => setFormData({ ...formData, remark: value })} disabled={isDisabled} fullWidth multiline rows={3} />
               </Box>

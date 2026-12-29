@@ -800,7 +800,7 @@ def update_voucher(
     current_user: User = Depends(require_permission(*Permissions.GIFT_VOUCHER_UPDATE)),
 ):
     """Update an existing voucher"""
-    return service.voucher_service.update_voucher(db, voucher_id, voucher)
+    return service.voucher_service.update_voucher(db, voucher_id, voucher, user=current_user)
 
 
 @router.delete(
@@ -816,7 +816,7 @@ def delete_voucher(
     current_user: User = Depends(require_permission(*Permissions.GIFT_VOUCHER_DELETE)),
 ):
     """Delete a voucher"""
-    return service.voucher_service.delete_voucher(db, voucher_id)
+    return service.voucher_service.delete_voucher(db, voucher_id, user=current_user)
 
 
 @router.post(

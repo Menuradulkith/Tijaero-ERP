@@ -11,7 +11,8 @@ difference, a settled dispute):
 and lowers the invoice's balance_due exactly like a settlement does (status
 PAID + approval COMPLETED at zero), then refreshes the customer's available
 credit. Aging subtracts posted write-offs too (credit_service). Each user may
-only write off up to their group's limit; superusers have none.
+only write off up to their group's limit per invoice (splitting it does not
+help); superusers have none.
 """
 from __future__ import annotations
 
@@ -22,10 +23,12 @@ from fastapi import HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.common.audit import diff_changes, log_audit
 from app.core import timezone as tz
 
 from . import accounting_schemas as schemas
 from .accounting_models import CustomerWriteOff, WriteOffLimit
+from .guards import serialize
 from .posting_rules import posting_ref
 
 CENT = Decimal("0.01")
@@ -85,10 +88,13 @@ class WriteOffService:
 
         if self.db.query(Group.id).filter(Group.id == group_id).first() is None:
             raise _bad("Group not found", status.HTTP_404_NOT_FOUND)
+        serialize(self.db, "write-off-limit", group_id)
         row = self.db.query(WriteOffLimit).filter(WriteOffLimit.group_id == group_id).first()
         if row is None:
             row = WriteOffLimit(group_id=group_id, created_by=user_id)
             self.db.add(row)
+        log_audit(self.db, user_id=user_id or 0, action="update", entity_type="write_off_limit", entity_id=group_id,
+                  changes=diff_changes({"max_amount": row.max_amount or 0}, {"max_amount": _d(max_amount)}))
         row.max_amount = _d(max_amount)
         row.updated_by = user_id
         self.db.commit()
@@ -154,6 +160,12 @@ class WriteOffService:
         if invoice is None:
             raise _bad("Invoice not found", status.HTTP_404_NOT_FOUND)
         self._check_branch(invoice, allowed_branches)
+        if limit is not None:
+            mine = _d(self.db.query(func.coalesce(func.sum(CustomerWriteOff.amount), 0)).filter(
+                CustomerWriteOff.invoice_id == invoice.id, CustomerWriteOff.status == "posted", CustomerWriteOff.created_by == user.id).scalar())
+            if mine + amount > limit:
+                raise _bad(f"You already wrote off {mine} of {invoice.invoice_no}; your limit is {limit} per invoice. Ask a finance manager.",
+                           status.HTTP_403_FORBIDDEN)
         if _d(invoice.credit_amount) <= 0 or not invoice.status:
             raise _bad("Only open credit invoices can be written off.")
         if invoice.approval_status not in ("approved", "completed"):

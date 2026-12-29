@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from tests.conftest import _unique  # noqa: F401
 from tests.test_catalog_validation import B, _prod, brand, cat  # noqa: F401
 from tests.test_product_activation_2026_12_28 import SLUG, _activate, _add, _confirm, _draft, product  # noqa: F401
-from tests.test_product_bom_structure_2026_11_21 import _detail, _mat, _save, _step
+from tests.test_product_bom_structure_2026_11_21 import _detail, _mat, _save, _step, default_center  # noqa: F401
 from tests.test_product_design_brief_2026_11_20 import make_item  # noqa: F401
 
 

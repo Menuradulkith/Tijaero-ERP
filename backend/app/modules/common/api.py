@@ -217,9 +217,15 @@ def get_reference_data(
         ]
 
     if "employees" in includes:
-        from app.modules.employees.service import employee_service
+        from sqlalchemy import or_
+        from sqlalchemy.orm import joinedload
 
-        employees = employee_service.get_all_employees(db, skip=0, limit=500)
+        from app.modules.employees.models import Employee
+
+        query = db.query(Employee).options(joinedload(Employee.user))
+        if not current_user.is_superuser:   # same scope as the employee list
+            query = query.filter(or_(Employee.branch_code.in_(get_user_branch_codes(current_user)), Employee.branch_code.is_(None)))
+        employees = query.order_by(Employee.id).limit(5000).all()
         result["employees"] = [
             {
                 "id": e.id,

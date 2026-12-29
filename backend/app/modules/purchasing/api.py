@@ -1806,9 +1806,14 @@ def list_credit_settlements(
     response_model=List[schemas.SupplierCreditsSettle],
     dependencies=[Depends(require_permission(*Permissions.SUPPLIER_PAYMENT_VIEW))],
 )
-def get_supplier_credit_settlements(supplier_id: RowId, db: Session = Depends(get_db)):
+def get_supplier_credit_settlements(
+    supplier_id: RowId,
+    db: Session = Depends(get_db),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
+):
     settle_service = service.SupplierCreditsSettleService(db)
-    return settle_service.get_by_supplier(supplier_id)
+    rows = settle_service.get_by_supplier(supplier_id)
+    return rows if user_branches is None else [r for r in rows if r.branch_code in user_branches]
 
 
 @router.delete(
@@ -1819,7 +1824,7 @@ def get_supplier_credit_settlements(supplier_id: RowId, db: Session = Depends(ge
 def delete_credit_settlement(settle_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     _ensure_row_branch(db, current_user, SupplierCreditsSettle, settle_id)
     settle_service = service.SupplierCreditsSettleService(db)
-    settle_service.delete(settle_id)
+    settle_service.delete(settle_id, deleted_by=current_user.id)
 
 
 @router.post(
@@ -1834,7 +1839,7 @@ def verify_credit_settlement(
     """Verify a credit settlement"""
     _ensure_row_branch(db, current_user, SupplierCreditsSettle, settle_id)
     settle_service = service.SupplierCreditsSettleService(db)
-    return settle_service.verify_settlement(settle_id, verified_by=current_user.id)
+    return settle_service.verify_settlement(settle_id, verified_by=current_user.id, maker_checker=not current_user.is_superuser)
 
 
 @router.post(
@@ -2154,7 +2159,7 @@ def cancel_supplier_payment(
 def delete_supplier_payment(payment_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     _ensure_row_branch(db, current_user, SupplierPayment, payment_id)
     payment_service = service.SupplierPaymentService(db)
-    payment_service.delete_payment(payment_id)
+    payment_service.delete_payment(payment_id, deleted_by=current_user.id)
     return None
 
 
@@ -2168,10 +2173,11 @@ def get_supplier_payments(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=100000),
     db: Session = Depends(get_db),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
 
     payment_service = service.SupplierPaymentService(db)
-    return payment_service.get_supplier_payments(supplier_id, skip, limit)
+    return payment_service.get_supplier_payments(supplier_id, skip, limit, branch_codes=user_branches)
 
 
 # ==================== ELIGIBLE ADVANCE POs (single-query) ====================
@@ -2390,7 +2396,7 @@ def delete_supplier_advance(advance_id: int, db: Session = Depends(get_db), curr
     """Delete a supplier advance payment (only if no applications)"""
     _ensure_row_branch(db, current_user, SupplierAdvancePayment, advance_id)
     advance_service = service.SupplierAdvancePaymentService(db)
-    advance_service.delete_advance(advance_id)
+    advance_service.delete_advance(advance_id, deleted_by=current_user.id)
     return None
 
 
@@ -2399,14 +2405,18 @@ def delete_supplier_advance(advance_id: int, db: Session = Depends(get_db), curr
     response_model=schemas.SupplierAdvanceBalanceSummary,
     dependencies=[Depends(require_permission(*Permissions.SUPPLIER_ADVANCE_VIEW))],
 )
-def get_supplier_advance_balance(supplier_id: int, db: Session = Depends(get_db)):
+def get_supplier_advance_balance(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
+):
     """
     Get advance payment balance summary for a supplier.
 
     Returns total advances, total applied, and available balance.
     """
     advance_service = service.SupplierAdvancePaymentService(db)
-    return advance_service.get_supplier_balance(supplier_id)
+    return advance_service.get_supplier_balance(supplier_id, branch_codes=user_branches)
 
 
 @router.get(
@@ -2420,11 +2430,13 @@ def get_supplier_advances(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=100000),
     db: Session = Depends(get_db),
+    user_branches: Optional[List[str]] = Depends(get_user_branch_filter),
 ):
     """Get all advance payments for a specific supplier"""
     advance_service = service.SupplierAdvancePaymentService(db)
     filters = schemas.SupplierAdvancePaymentListFilter(
         supplier_id=supplier_id,
+        branch_codes=user_branches,
         is_fully_applied=is_fully_applied,
         skip=skip,
         limit=limit,
@@ -2453,6 +2465,9 @@ def create_advance_application(
     This reduces the advance remaining balance and settles the corresponding GRN.
     Validates that application amount doesn't exceed available balance.
     """
+    _ensure_row_branch(db, current_user, SupplierAdvancePayment, data.advance_id)
+    if data.grn_id:
+        _ensure_row_branch(db, current_user, GoodReceivedNote, data.grn_id)
     advance_service = service.SupplierAdvancePaymentService(db)
     return advance_service.create_application(data, created_by=current_user.id)
 
@@ -2462,8 +2477,9 @@ def create_advance_application(
     response_model=List[schemas.SupplierAdvanceApplication],
     dependencies=[Depends(require_permission(*Permissions.SUPPLIER_ADVANCE_VIEW))],
 )
-def get_advance_applications(advance_id: int, db: Session = Depends(get_db)):
+def get_advance_applications(advance_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get all applications for a specific advance payment"""
+    _ensure_row_branch(db, current_user, SupplierAdvancePayment, advance_id)
     advance_service = service.SupplierAdvancePaymentService(db)
     return advance_service.get_applications_by_advance(advance_id)
 
@@ -2473,8 +2489,9 @@ def get_advance_applications(advance_id: int, db: Session = Depends(get_db)):
     response_model=List[schemas.SupplierAdvanceApplication],
     dependencies=[Depends(require_permission(*Permissions.SUPPLIER_ADVANCE_VIEW))],
 )
-def get_grn_advance_applications(grn_id: int, db: Session = Depends(get_db)):
+def get_grn_advance_applications(grn_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get all advance applications applied to a specific GRN"""
+    _ensure_row_branch(db, current_user, GoodReceivedNote, grn_id)
     advance_service = service.SupplierAdvancePaymentService(db)
     return advance_service.get_applications_by_grn(grn_id)
 

@@ -392,7 +392,7 @@ class ApprovalService:
 
     @staticmethod
     def _branch_model(kind: Optional[str]):
-        """The document model behind a branch-bound approval kind (None = not branch-bound, e.g. leave)."""
+        """The document model behind a branch-bound approval kind (None = no branch of its own; leave is handled in _branch_codes_for)."""
         if kind == ApprovalType.SALES_QUOTE.value:
             from app.modules.sales.quotation_models import SalesQuote
             return SalesQuote
@@ -417,6 +417,12 @@ class ApprovalService:
         return None
 
     def _branch_codes_for(self, db: Session, kind: Optional[str], ids: set) -> Dict[int, str]:
+        if kind == ApprovalType.LEAVE.value and ids:   # leave belongs to the employee's branch
+            from app.modules.attendance.models import Leaves
+            from app.modules.employees.models import Employee
+
+            return dict(db.query(Leaves.id, Employee.branch_code).join(Employee, Employee.employee_id == Leaves.employee_id)
+                        .filter(Leaves.id.in_(ids)).all())
         model = self._branch_model(kind)
         if model is None or not ids:
             return {}
@@ -438,7 +444,7 @@ class ApprovalService:
         for a in approvals:
             kind, ref, _ = self._parse_approval_for(a.approval_for)
             parsed.append((a, kind, ref))
-            if ref is not None and self._branch_model(kind) is not None:
+            if ref is not None and (kind == ApprovalType.LEAVE.value or self._branch_model(kind) is not None):
                 ids_by_kind.setdefault(kind, set()).add(ref)
         branch_by_kind = {k: self._branch_codes_for(db, k, ids) for k, ids in ids_by_kind.items()}
 
@@ -560,8 +566,13 @@ class ApprovalService:
             from app.modules.hr.service import ReimbursementService
 
             ReimbursementService(db).approve_reimbursement(
-                reference_id, ReimbursementApprove(remarks=remarks), user.id
+                reference_id, ReimbursementApprove(remarks=(remarks or "")[:1000]), user
             )
+        elif approval_type == ApprovalType.LEAVE.value:
+            from app.modules.attendance.schemas import LeaveApprove
+            from app.modules.attendance.service import LeaveService
+
+            LeaveService(db).approve(reference_id, LeaveApprove(remarks=(remarks or "")[:1000] or None), user.id, user)
         elif approval_type == ApprovalType.BOM_STRUCTURE.value:
             from app.modules.products.bom_structure_service import bom_structure_service
 
@@ -608,9 +619,14 @@ class ApprovalService:
 
             ReimbursementService(db).reject_reimbursement(
                 reference_id,
-                ReimbursementReject(rejection_reason=remarks or "Rejected"),
-                user.id,
+                ReimbursementReject(rejection_reason=(remarks or "Rejected")[:1000]),
+                user,
             )
+        elif approval_type == ApprovalType.LEAVE.value:
+            from app.modules.attendance.schemas import LeaveReject
+            from app.modules.attendance.service import LeaveService
+
+            LeaveService(db).reject(reference_id, LeaveReject(rejection_reason=(remarks or "Rejected")[:1000]), user.id, user)
         elif approval_type == ApprovalType.SALES_ORDER.value:
             from app.modules.sales.service import sales_service
 

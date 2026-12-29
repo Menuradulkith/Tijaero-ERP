@@ -1,5 +1,5 @@
 """Product BOM Structure (2026-11-21, nested BOMs 2026-12-28): a root BOM with BOMs under it, each with the
-materials used in it. Draft -> pending approval -> confirmed (approved, locked) or rejected; multi-level through other products' structures."""
+materials used in it. Saving sends it for approval: pending -> confirmed (approved, locked) or rejected; multi-level through other products' structures."""
 import pytest
 
 from tests.test_product_design_brief_2026_11_20 import B, make_item  # noqa: F401
@@ -30,14 +30,23 @@ def _detail(db, product, *items, status="confirmed"):
     db.flush()
 
 
+_CENTER = {}
+
+
+@pytest.fixture(autouse=True)
+def default_center(db):
+    """The work center `_save` gives to steps that do not name one."""
+    import uuid
+
+    _CENTER["id"] = _wc(db, f"QZ{uuid.uuid4().hex[:6].upper()}").id
+    return _CENTER["id"]
+
+
 def _save(c, p, steps, version=None, notes=None):
     """Steps without a parent_index are chained: each one goes under the one before it."""
+    steps = [{"work_center_id": _CENTER["id"], **s} for s in steps]
     steps = [s if i == 0 or "parent_index" in s else {**s, "parent_index": i - 1} for i, s in enumerate(steps)]
     return c.put(_url(p), json={"expected_version": version, "notes": notes, "steps": steps})
-
-
-def _submit(c, p, version=None):
-    return c.post(f"{_url(p)}/submit", json={"expected_version": version or c.get(_url(p)).json()["version"]})
 
 
 def _decide(c, p, approve=True, reason=None):
@@ -46,8 +55,13 @@ def _decide(c, p, approve=True, reason=None):
     return c.post(f"/api/v1/common/approvals/{approval_id}/{'approve' if approve else 'reject'}", json={"remarks": reason})
 
 
+def _reopened(c, p):
+    """Reject the waiting structure so it can be saved again; returns its version."""
+    assert _decide(c, p, False, "Change it").status_code == 200
+    return c.get(_url(p)).json()["version"]
+
+
 def _approved(c, p):
-    assert _submit(c, p).status_code == 200
     r = _decide(c, p)
     assert r.status_code == 200, r.text
     return c.get(_url(p)).json()
@@ -71,7 +85,7 @@ def test_full_lifecycle_and_lock(db, superclient, make_product, make_item):
     ], notes="Standard process")
     assert r.status_code == 200, r.text
     s = r.json()
-    assert s["status"] == "draft" and s["notes"] == "Standard process" and s["version"]
+    assert s["status"] == "pending" and s["submitted_by_name"] and s["approval_id"] and s["notes"] == "Standard process" and s["version"]
     assert [st["name"] for st in s["steps"]] == ["Cutting", "Sewing", "Inspection", "Packing"]
     cut = s["steps"][0]
     assert (cut["work_area"], cut["minutes_per_unit"], cut["sort_order"]) == ("Cutting room", 3.5, 0)
@@ -80,30 +94,28 @@ def test_full_lifecycle_and_lock(db, superclient, make_product, make_item):
         fabric.item_code, fabric.category.name, 1.25, 5)
     assert s["steps"][2]["materials"] == [] and s["steps"][3]["materials"][1]["notes"] == "One per piece"
 
-    r = _submit(superclient, p, s["version"])
-    assert r.status_code == 200 and r.json()["status"] == "pending" and r.json()["submitted_by_name"]
-    assert _submit(superclient, p).status_code == 409  # once
-    assert _save(superclient, p, [_step("X")], version=r.json()["version"]).status_code == 409  # locked while waiting
+    assert _save(superclient, p, [_step("X")], version=s["version"]).status_code == 409  # locked while waiting
     assert _decide(superclient, p, False).status_code == 400  # a reason is needed
     assert _decide(superclient, p, False, "Add washing").status_code == 200
     r = superclient.get(_url(p))
     assert (r.json()["status"], r.json()["reject_reason"], r.json()["approval_id"]) == ("rejected", "Add washing", None)
-    assert _submit(superclient, p).status_code == 400  # edit it first
     r = _save(superclient, p, [_step("Cutting", _mat(fabric)), _step("Washing"), _step("Packing", _mat(tag))],
               version=r.json()["version"])
-    assert r.status_code == 200 and r.json()["status"] == "draft"
+    assert r.status_code == 200 and r.json()["status"] == "pending"  # waiting again
+    assert r.json()["approval_id"] != s["approval_id"]
     assert [st["name"] for st in r.json()["steps"]] == ["Cutting", "Washing", "Packing"]
 
     s = _approved(superclient, p)
     assert s["status"] == "confirmed" and s["confirmed_by_name"] and s["reject_reason"] == "Add washing"
     assert _save(superclient, p, [_step("X")], version=s["version"]).status_code == 409
-    assert _submit(superclient, p).status_code == 409
 
 
-def test_submit_needs_a_step_and_fresh_version(superclient, make_product, make_item):
+def test_save_needs_a_step_and_fresh_version(superclient, make_product):
     p = make_product()
-    s = _save(superclient, p, []).json()
-    assert superclient.post(f"{_url(p)}/submit", json={"expected_version": s["version"]}).status_code == 400
+    r = _save(superclient, p, [])
+    assert r.status_code == 422 and "root BOM" in r.text
+    assert superclient.get(_url(p)).json() is None
+    assert _save(superclient, p, [_step("A")]).status_code == 200
     assert _save(superclient, p, [_step("A")]).status_code == 409  # stale: structure already exists
 
 
@@ -155,7 +167,7 @@ def test_multi_level_nesting_and_loop_guard(db, superclient, make_product, make_
     assert fabric_line["sub_structure"] is None
 
     # The collar can't now use the shirt's item: shirt -> collar -> shirt would be a loop.
-    v = superclient.get(_url(collar)).json()["version"]
+    v = _reopened(superclient, collar)
     r = _save(superclient, collar, [_step("Collar cutting", _mat(fabric, 0.2), _mat(shirt_item))], version=v)
     assert r.status_code == 400 and "loop" in r.json()["detail"]
 
@@ -183,12 +195,11 @@ def test_list_page_search_filter_counts_and_sort(db, superclient, make_product, 
     for p in (a, b, c):
         _detail(db, p, fabric, tag)
     _save(superclient, a, [_step("Cutting", _mat(fabric), minutes_per_unit=2), _step("Packing", _mat(tag))])
-    sb = _save(superclient, b, [_step("Sewing", _mat(fabric), _mat(tag), minutes_per_unit=1.5)]).json()
-    assert _submit(superclient, b, sb["version"]).status_code == 200
+    _save(superclient, b, [_step("Sewing", _mat(fabric), _mat(tag), minutes_per_unit=1.5)])
     waiting = superclient.get(f"{B}/bom-structures/paged", params={"q": b.item_code, "status": "pending"}).json()
     assert waiting["total"] == waiting["counts"]["pending"] == 1
     assert _decide(superclient, b).status_code == 200
-    _save(superclient, c, [])
+    _save(superclient, c, [_step("Root")])
     ids = {a.id, b.id, c.id}
     L = f"{B}/bom-structures/paged"
 
@@ -201,9 +212,9 @@ def test_list_page_search_filter_counts_and_sort(db, superclient, make_product, 
     mine = {r["product_id"]: r for r in page["items"] if r["product_id"] in ids}
     assert set(mine) == ids
     ra = mine[a.id]
-    assert (ra["product_code"], ra["product_name"], ra["status"]) == (a.item_code, a.name, "draft")
+    assert (ra["product_code"], ra["product_name"], ra["status"]) == (a.item_code, a.name, "pending")
     assert (ra["step_count"], ra["material_count"], ra["total_minutes"]) == (2, 2, 2.0)
-    assert (mine[c.id]["step_count"], mine[c.id]["material_count"], mine[c.id]["total_minutes"]) == (0, 0, None)
+    assert (mine[c.id]["step_count"], mine[c.id]["material_count"], mine[c.id]["total_minutes"]) == (1, 0, None)
     assert mine[b.id]["status"] == "confirmed" and mine[b.id]["confirmed_by_name"]
     assert ra["created_by_name"] and ra["updated_at"]
     assert page["counts"]["all"] == page["total"] >= 3
@@ -255,7 +266,7 @@ def test_routing_fields_work_centers_and_rules(db, superclient, make_product):
         _step("Cutting", work_center_id=cut.id, setup_minutes=15, minutes_per_unit=2.5, workers=2, move_minutes=30,
               outside_unit_cost=99),
         _step("Washing", work_center_id=wash.id, outside_unit_cost=12.5),
-        _step("Packing"),
+        _step("Packing", work_center_id=cut.id),
     ])
     assert r.status_code == 200, r.text
     c, w, k = r.json()["steps"]
@@ -264,9 +275,11 @@ def test_routing_fields_work_centers_and_rules(db, superclient, make_product):
     assert c["outside_unit_cost"] is None  # only kept for an outside work center
     assert c["work_center"]["code"] == cut.code and c["work_center"]["overhead_rate_per_hour"] == 300.0
     assert w["work_center"]["is_outside"] and w["outside_unit_cost"] == 12.5
-    assert k["work_center"] is None and k["workers"] is None
+    assert k["work_center"]["id"] == cut.id and k["workers"] is None
 
-    v = r.json()["version"]
+    v = _reopened(superclient, p)
+    bad = _save(superclient, p, [_step("Root"), _step("Glue", work_center_id=None)], version=v)
+    assert bad.status_code == 400 and bad.json()["detail"] == "Select a work center for: Glue"
     bad = _save(superclient, p, [_step("X", work_center_id=99999999)], version=v)
     assert bad.status_code == 400 and "not found" in bad.json()["detail"]
     bad = _save(superclient, p, [_step("X", work_center_id=old.id)], version=v)
@@ -291,7 +304,6 @@ def test_permissions(api, make_user, make_product):
     c = api(view_token)
     assert c.get(_url(p)).status_code == 200
     assert _save(c, p, [_step("A")]).status_code == 403
-    assert c.post(f"{_url(p)}/submit", json={}).status_code == 403
     assert c.get(f"{B}/bom-structures/paged").status_code == 200
     assert c.get(f"{B}/bom-structures/work-centers").status_code == 200
     _, none_token = make_user(permissions=[])
@@ -307,7 +319,6 @@ def test_who_can_approve(db, api, superclient, make_user, make_product):
     editor = [("products", "view"), ("products", "update")]
     maker = api(make_user(permissions=[*editor, ("bom_approvals", "approve")])[1])
     assert _save(maker, p, [_step("Root")]).status_code == 200
-    assert _submit(maker, p).status_code == 200
     r = _decide(maker, p)
     assert r.status_code == 403 and "you submitted" in r.json()["detail"]  # never your own
     r = _decide(api(make_user(permissions=editor)[1]), p)
@@ -320,7 +331,7 @@ def test_who_can_approve(db, api, superclient, make_user, make_product):
     assert other.get(_url(p)).json()["status"] == "confirmed"
     assert db.query(Approvals.status).filter(Approvals.id == approval_id).scalar() == "approved"
     assert other.post(f"/api/v1/common/approvals/{approval_id}/approve", json={}).status_code == 400  # decided once
-    for gone in ("confirm", "reject"):  # no way around the approval
+    for gone in ("confirm", "reject", "submit"):  # no way around the approval
         assert superclient.post(f"{_url(p)}/{gone}", json={}).status_code in (404, 405)
 
 
@@ -333,7 +344,7 @@ def test_history_shows_the_approval_steps(superclient, make_product):
     assert "Pending Approval" in r.text and "Approved" in r.text
 
 
-def test_old_draft_with_a_repeated_material_cannot_be_submitted(db, superclient, make_product, make_item):
+def test_old_draft_goes_for_approval_when_saved(db, superclient, make_product, make_item):
     from app.modules.products.bom_structure_models import ProductBomMaterial, ProductBomStep, ProductBomStructure
 
     p, tag = make_product(), make_item()
@@ -343,8 +354,11 @@ def test_old_draft_with_a_repeated_material_cannot_be_submitted(db, superclient,
         ProductBomStep(name=n, sort_order=i, materials=[ProductBomMaterial(**row)]) for i, n in enumerate(("A", "B"))]))
     db.flush()
     db.expire_all()
-    r = superclient.post(f"{_url(p)}/submit", json={"expected_version": superclient.get(_url(p)).json()["version"]})
+    version = superclient.get(_url(p)).json()["version"]
+    r = _save(superclient, p, [_step("A", _mat(tag)), _step("B", _mat(tag))], version=version)
     assert r.status_code == 400 and "only once" in r.json()["detail"]
+    r = _save(superclient, p, [_step("A", _mat(tag))], version=version)
+    assert r.status_code == 200 and r.json()["status"] == "pending"
 
 
 def test_nested_boms_keep_their_tree_and_quantities(db, superclient, make_product, make_item):
@@ -364,7 +378,7 @@ def test_nested_boms_keep_their_tree_and_quantities(db, superclient, make_produc
     assert (b1["parent_id"], b2["parent_id"], b3["parent_id"]) == (root["id"], b1["id"], root["id"])
     assert (b1["quantity"], b2["quantity"], b3["quantity"]) == (4, 2.5, 1)
     # saving again replaces the whole tree
-    r = _save(superclient, p, tree[:2], version=r.json()["version"])
+    r = _save(superclient, p, tree[:2], version=_reopened(superclient, p))
     assert r.status_code == 200, r.text
     root, b1 = r.json()["steps"]
     assert b1["parent_id"] == root["id"]
@@ -454,7 +468,7 @@ def test_print_the_approved_bom_without_prices(db, superclient, api, make_user, 
         _step("Cutting", _mat(tag, 3, scrap_pct=5), quantity=2, minutes_per_unit=0.5),
     ]).json()
     doc = f"/api/v1/reporting/documents/bom-structure/{s['id']}"
-    assert superclient.get(doc).status_code == 400  # a draft is not for the factory
+    assert superclient.get(doc).status_code == 400  # one waiting for approval is not for the factory
     _approved(superclient, p)
     r = superclient.get(doc)
     assert r.status_code == 200, r.text

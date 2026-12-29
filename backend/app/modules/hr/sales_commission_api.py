@@ -227,8 +227,8 @@ def reject_commission(
 
 @router.get("/payroll-ready", response_model=List[schemas.SalesOfficerCommissionResponse], dependencies=[Depends(require_permission(*Permissions.HR_SALES_COMMISSION_VIEW))])
 def get_commissions_for_payroll(
-    fiscal_year: int = Query(...),
-    fiscal_month: int = Query(..., ge=1, le=100000),
+    fiscal_year: int = Query(..., ge=2000, le=2100),
+    fiscal_month: int = Query(..., ge=1, le=12),
     employee_id: Optional[int] = Query(None, ge=1, le=2_147_483_647),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -238,20 +238,20 @@ def get_commissions_for_payroll(
     Used by Payroll system to include in employee salary.
     """
     service = SalesCommissionService(db)
-    return service.get_approved_commissions_for_payroll(fiscal_year, fiscal_month, employee_id)
+    return service.get_approved_commissions_for_payroll(fiscal_year, fiscal_month, employee_id, _user_scope(current_user))
 
 
 @router.post("/commissions/{commission_id}/mark-paid", response_model=schemas.SalesOfficerCommissionResponse, dependencies=[Depends(require_permission(*Permissions.HR_SALES_COMMISSION_UPDATE))])
 def mark_commission_paid(
     commission_id: RowId,
-    payroll_id: int = Query(...),
+    payroll_id: int = Query(..., ge=1, le=2_147_483_647),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Mark commission as paid and link to payroll record"""
     _ensure_row_in_scope(db, current_user, SalesOfficerMonthlyCommission, commission_id, "Commission")
     service = SalesCommissionService(db)
-    return service.mark_commission_as_paid(commission_id, payroll_id)
+    return service.mark_commission_as_paid(commission_id, payroll_id, current_user.id)
 
 
 # =============================================================================
@@ -265,4 +265,4 @@ def get_dashboard_stats(
 ):
     """Get overview statistics for commission dashboard"""
     service = SalesCommissionService(db)
-    return service.get_dashboard_stats()
+    return service.get_dashboard_stats(_user_scope(current_user))

@@ -656,19 +656,46 @@ class EmployeeProfileFields(BaseModel):
 
 
 class EmployeeCreate(EmployeeProfileFields):
-    user_id: Id
-    employee_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+    """Either link an existing login (`user_id`) or give the person's name: most staff never sign in."""
+    user_id: OptId = None
+    first_name: OptStr(30) = None
+    last_name: OptStr(30) = None
+    # blank (with a name) = next free EMP-0001 style number
+    employee_id: OptStr(50) = None
 
     @field_validator("employee_id")
     @classmethod
     def _eid(cls, v):
-        if not _EMPLOYEE_ID.match(v):
+        if v is not None and not _EMPLOYEE_ID.match(v):
             raise ValueError("Employee ID may contain letters, numbers, - _ / . only")
         return v
 
+    @model_validator(mode="after")
+    def _who(self):
+        if self.user_id:
+            if self.first_name or self.last_name:
+                raise ValueError("Give either a system user or a name, not both")
+            if not self.employee_id:
+                raise ValueError("Employee ID is required")
+            return self
+        if not self.first_name or not self.last_name:
+            raise ValueError("First name and last name are required")
+        if not self.branch_code:
+            raise ValueError("Branch is required")
+        return self
+
 
 class EmployeeUpdate(EmployeeProfileFields):
+    first_name: OptStr(30) = None
+    last_name: OptStr(30) = None
     expected_version: Optional[str] = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def _names(self):
+        for f, label in (("first_name", "First name"), ("last_name", "Last name")):
+            if f in self.model_fields_set and not getattr(self, f):
+                raise ValueError(f"{label} is required")
+        return self
 
 
 class EmployeeSeparation(BaseModel):
@@ -708,11 +735,14 @@ class EmployeeListItem(BaseModel):
     reports_to_id: Optional[int] = None
     reports_to_name: Optional[str] = None
     profile_picture_path: Optional[str] = None
+    has_login: bool = True
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
 
 class EmployeeDetail(EmployeeListItem, VersionedSchema):
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
     # personal
     name_with_initials: Optional[str] = None
     nic: Optional[str] = None

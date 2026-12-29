@@ -23,7 +23,7 @@ _APPROVALS: Dict[str, Tuple[str, str, str]] = {
     "sales_order": ("sales", "/sales/approvals/so-approvals", "Sales order"),
     "sale_return": ("sales", "/sales/approvals/return-approvals", "Sale return"),
     "sales_quote": ("sales", "/sales/approvals/quotation-approvals", "Quotation"),
-    "bom_structure": ("inventory", "/product-catalogs/boms", "BOM structure"),
+    "bom_structure": ("inventory", "/product-catalogs/bom-approvals", "BOM structure"),
     "purchase_order": ("purchasing", "/purchasing/approvals/po-approvals", "Purchase order"),
     "purchase_return": ("purchasing", "/purchasing/approvals/return-approvals", "Purchase return"),
     "item_transfer": ("warehouse", "/warehouse/item-transfer-notes", "Stock transfer"),
@@ -38,6 +38,9 @@ _APPROVALS: Dict[str, Tuple[str, str, str]] = {
     "commission_approval": ("sales", "/sales/approvals/commission-approvals", "Commission"),
     "customer_credit_settlement": ("finance", "/finance/customer-payments", "Customer credit settlement"),
 }
+
+# Where the requester goes once it is decided, when that is not the approvers' page.
+_DECIDED_URL: Dict[str, str] = {"bom_structure": "/product-catalogs/boms"}
 
 
 def after_commit(db: Session, callback: Callable[[], None]) -> None:
@@ -281,7 +284,7 @@ def queue_approval_decided(
             message=message,
             category=category,
             notification_type=kind,
-            action_url=url,
+            action_url=_DECIDED_URL.get(approval_type, url),
         )
 
     after_commit(db, _send)

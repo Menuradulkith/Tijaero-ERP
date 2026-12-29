@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 from app.common.audit import log_audit
 from app.auth.dependencies import validate_branch_access
 from app.modules.customers.commission_repository import commission_repository
+from app.modules.finance.guards import refuse_maker, serialize
 from app.modules.customers.commission_schemas import (
     CustomerAgentCommissionCreate,
     CustomerAgentCommissionUpdate,
@@ -40,6 +41,18 @@ class CommissionService:
     # Commissions
     # =========================================================================
 
+    @staticmethod
+    def check_scope(db: Session, user, commission_id: Optional[int] = None, payment_id: Optional[int] = None) -> None:
+        """404 for a commission (its invoice's branch) or commission payment of a branch the user is not in."""
+        if commission_id is not None:
+            branch = db.query(Invoice.branch_code).join(CustomerAgentCommission, CustomerAgentCommission.invoice_id == Invoice.id).filter(
+                CustomerAgentCommission.id == commission_id).scalar()
+        else:
+            branch = db.query(CustomerAgentCommissionPayment.branch_code).filter(CustomerAgentCommissionPayment.id == payment_id).scalar()
+        if branch and not validate_branch_access(user, branch):
+            what = f"Commission with id {commission_id}" if commission_id is not None else f"Commission payment with id {payment_id}"
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{what} not found")
+
     def get_commission(self, db: Session, commission_id: int) -> CustomerAgentCommission:
         commission = commission_repository.get_commission_by_id(db, commission_id)
         if not commission:
@@ -59,10 +72,11 @@ class CommissionService:
         search: Optional[str] = None,
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> CommissionListResponse:
         """Get paginated commissions with details"""
         enriched, total = commission_repository.get_commissions(
-            db, skip, limit, agent_id, commission_status, search, date_from, date_to
+            db, skip, limit, agent_id, commission_status, search, date_from, date_to, branch_codes
         )
 
         items = []
@@ -155,6 +169,7 @@ class CommissionService:
 
         # One live commission per invoice and agent - a second one would pay
         # the agent twice for the same sale.
+        serialize(db, "agent-commission", data.invoice_id, data.customer_agent_id)
         existing = db.query(CustomerAgentCommission).filter(
             CustomerAgentCommission.invoice_id == data.invoice_id,
             CustomerAgentCommission.customer_agent_id == data.customer_agent_id,
@@ -264,8 +279,9 @@ class CommissionService:
         db: Session,
         commission_id: int,
         approved_by: int,
+        user=None,
     ) -> CustomerAgentCommission:
-        """Approve a pending commission"""
+        """Approve a pending commission (not one you entered yourself)"""
         # Lock the commission row to prevent concurrent approval
         commission = db.query(CustomerAgentCommission).filter(
             CustomerAgentCommission.id == commission_id
@@ -282,6 +298,7 @@ class CommissionService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Commission is '{commission.status}', only 'pending' commissions can be approved"
             )
+        refuse_maker(user, commission.created_by, detail="You cannot approve a commission you entered")
 
         update_data = {
             "status": "approved",
@@ -384,10 +401,11 @@ class CommissionService:
         agent_id: Optional[int] = None,
         payment_status: Optional[str] = None,
         search: Optional[str] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> dict:
         """Get paginated payments with details"""
         enriched, total = commission_repository.get_payments(
-            db, skip, limit, agent_id, payment_status, search
+            db, skip, limit, agent_id, payment_status, search, branch_codes
         )
 
         items = []
@@ -523,6 +541,7 @@ class CommissionService:
         db: Session,
         payment_id: int,
         verified_by: int,
+        user=None,
     ) -> CustomerAgentCommissionPayment:
         """Verify a payment.
 
@@ -530,6 +549,8 @@ class CommissionService:
         is the only place that (a) posts the commission expense to the GL and
         (b) marks fully-covered commissions as 'paid'.
         """
+        refuse_maker(user, db.query(CustomerAgentCommissionPayment.created_by).filter(
+            CustomerAgentCommissionPayment.id == payment_id).scalar(), detail="You cannot verify a commission payment you entered")
         payment = commission_repository.verify_payment(db, payment_id, verified_by)
         if not payment:
             raise HTTPException(
@@ -573,6 +594,12 @@ class CommissionService:
             import logging
             logging.getLogger(__name__).warning(f"GL posting for commission payment {payment.payment_no} failed (non-blocking): {gl_err}")
             db.rollback()
+            from app.modules.finance.gl_posting_service import record_gl_commit_failure
+            record_gl_commit_failure(
+                db, reference_type="CommissionPayment", reference_id=payment.id, reference_no=payment.payment_no,
+                transaction_type="Payment", branch_code=payment.branch_code, error=gl_err, user_id=verified_by,
+                description=f"Commission payment GL commit failed ({payment.payment_no})",
+            )
         # ────────────────────────────────────────────────────────────────
 
         return payment
@@ -622,9 +649,9 @@ class CommissionService:
     # Summaries
     # =========================================================================
 
-    def get_agent_summary(self, db: Session, agent_id: int) -> AgentCommissionSummary:
+    def get_agent_summary(self, db: Session, agent_id: int, branch_codes: Optional[List[str]] = None) -> AgentCommissionSummary:
         """Get commission summary for an agent"""
-        summary_data = commission_repository.get_agent_commission_summary(db, agent_id)
+        summary_data = commission_repository.get_agent_commission_summary(db, agent_id, branch_codes)
         if not summary_data:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -632,12 +659,12 @@ class CommissionService:
             )
         return AgentCommissionSummary(**summary_data)
 
-    def get_all_agents_summary(self, db: Session) -> List[AgentCommissionSummary]:
+    def get_all_agents_summary(self, db: Session, branch_codes: Optional[List[str]] = None) -> List[AgentCommissionSummary]:
         """Get commission summaries for all agents"""
-        summaries = commission_repository.get_all_agents_with_commissions(db)
+        summaries = commission_repository.get_all_agents_with_commissions(db, branch_codes)
         return [AgentCommissionSummary(**s) for s in summaries]
 
-    def get_pending_commissions_for_agent(self, db: Session, agent_id: int) -> List[CustomerAgentCommission]:
+    def get_pending_commissions_for_agent(self, db: Session, agent_id: int, branch_codes: Optional[List[str]] = None) -> List[CustomerAgentCommission]:
         """Get pending/approved commissions for an agent (for payment creation)"""
         agent = db.query(Customer).filter(Customer.id == agent_id).first()
         if not agent:
@@ -650,7 +677,7 @@ class CommissionService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Customer '{agent.customer_name}' is not a customer agent"
             )
-        return commission_repository.get_pending_commissions_by_agent(db, agent_id)
+        return commission_repository.get_pending_commissions_by_agent(db, agent_id, branch_codes)
 
     # =========================================================================
     # Report Methods (Scenario 19)
@@ -662,9 +689,10 @@ class CommissionService:
         agent_id: Optional[int] = None,
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> List[CustomerAgentCommissionWithDetails]:
         """Scenario 19.1: Pending commissions report"""
-        enriched = commission_repository.get_pending_commissions_report(db, agent_id, date_from, date_to)
+        enriched = commission_repository.get_pending_commissions_report(db, agent_id, date_from, date_to, branch_codes)
         items = []
         for entry in enriched:
             commission = entry["commission"]
@@ -696,10 +724,11 @@ class CommissionService:
         agent_id: Optional[int] = None,
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
+        branch_codes: Optional[List[str]] = None,
     ) -> List[AgentCommissionSummary]:
         """Scenario 19.2: Agent commission summary report"""
         summaries = commission_repository.get_agent_summary_with_date_range(
-            db, agent_id, date_from, date_to
+            db, agent_id, date_from, date_to, branch_codes
         )
         return [AgentCommissionSummary(**s) for s in summaries]
 
@@ -711,10 +740,11 @@ class CommissionService:
         date_to: Optional[date] = None,
         skip: int = 0,
         limit: int = 100,
+        branch_codes: Optional[List[str]] = None,
     ) -> dict:
         """Scenario 19.3: Payment history report"""
         enriched, total = commission_repository.get_payment_history(
-            db, agent_id, date_from, date_to, skip, limit
+            db, agent_id, date_from, date_to, skip, limit, branch_codes
         )
         items = []
         for entry in enriched:

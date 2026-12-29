@@ -209,7 +209,7 @@ class TestPayrollSummary:
 
         emp = make_employee()
         year = 2091  # a period nothing else uses
-        for month, status, gross, ded in ((3, "salary_paid", 1000, 120), (3, "draft", 500, 50), (4, "completed", 900, 90)):
+        for month, status, gross, ded in ((3, "salary_paid", 1000, 120), (2, "draft", 500, 50), (4, "completed", 900, 90)):
             b = PayrollBatch(batch_no=_uid("PB"), payroll_month=month, payroll_year=year, status=status)
             db.add(b)
             db.flush()
@@ -217,5 +217,5 @@ class TestPayrollSummary:
                                    payroll_batch_no=b.batch_no, basic_salary=gross, gross_salary=gross,
                                    total_deductions=ded, net_salary=gross - ded, status=status))
         db.flush()
-        r = ReportingService(db).get_hr_report(HRReportRequest(start_date=date(year, 3, 1), end_date=date(year, 3, 31)))
+        r = ReportingService(db).get_hr_report(HRReportRequest(start_date=date(year, 2, 1), end_date=date(year, 3, 31)))
         assert (D(str(r.total_payroll)), D(str(r.total_deductions))) == (D("1000.00"), D("120.00"))

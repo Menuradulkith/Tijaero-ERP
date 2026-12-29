@@ -37,11 +37,13 @@ import {
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { leavesApi } from "@/modules/hr/api";
+import { useLeaveTypeName } from "@/modules/hr/hooks";
 import type { Leave } from "@/modules/hr/types";
 
 export default function LeaveApprovalsPage() {
   const qc = useQueryClient();
   const canApprove = usePermission("leave_approvals", "approve");
+  const leaveTypeName = useLeaveTypeName();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedLeave, setSelectedLeave] = useState<Leave | null>(null);
@@ -63,10 +65,10 @@ export default function LeaveApprovalsPage() {
         !q ||
         l.employee_id.toLowerCase().includes(q) ||
         (l.employee_name || "").toLowerCase().includes(q) ||
-        l.leave_type.toLowerCase().includes(q)
+        leaveTypeName(l.leave_type).toLowerCase().includes(q)
     );
     return list;
-  }, [leaves, searchQuery]);
+  }, [leaves, searchQuery, leaveTypeName]);
 
   const approveMutation = useMutation({
     mutationFn: (id: number) => leavesApi.approve(id, { remarks }),
@@ -125,7 +127,7 @@ export default function LeaveApprovalsPage() {
   const columns: TDataGridColumn<Leave>[] = useMemo(
     () => [
       { field: "employee_name", header: "Employee", flex: 1, minWidth: 180, renderCell: (p: GridRenderCellParams<Leave>) => p.row.employee_name || p.row.employee_id },
-      { field: "leave_type", header: "Leave Type", width: 140, renderCell: (p: GridRenderCellParams<Leave>) => <span style={{ textTransform: "capitalize" }}>{p.row.leave_type}</span> },
+      { field: "leave_type", header: "Leave Type", width: 170, renderCell: (p: GridRenderCellParams<Leave>) => leaveTypeName(p.row.leave_type) },
       { field: "from_date", header: "From", width: 130, renderCell: (p: GridRenderCellParams<Leave>) => format(new Date(p.row.from_date), "MMM dd, yyyy") },
       { field: "to_date", header: "To", width: 130, renderCell: (p: GridRenderCellParams<Leave>) => format(new Date(p.row.to_date), "MMM dd, yyyy") },
       { field: "leave_duration", header: "Days", width: 90, align: "right", headerAlign: "right" },
@@ -153,7 +155,7 @@ export default function LeaveApprovalsPage() {
         ),
       },
     ],
-    []
+    [leaveTypeName]
   );
 
   const tablePanel = (
@@ -184,7 +186,7 @@ export default function LeaveApprovalsPage() {
         ]}
         title={
           selectedLeave
-            ? `${selectedLeave.leave_type.toUpperCase()} • ${selectedLeave.employee_name || selectedLeave.employee_id}`
+            ? `${leaveTypeName(selectedLeave.leave_type)} • ${selectedLeave.employee_name || selectedLeave.employee_id}`
             : ""
         }
         titleIcon={<EventAvailableIcon color="primary" />}
@@ -245,7 +247,7 @@ export default function LeaveApprovalsPage() {
               <Box>
                 <Typography variant="caption" color="text.secondary">Leave Type</Typography>
                 <Typography variant="body2" fontWeight={600} sx={{ textTransform: "capitalize" }}>
-                  {selectedLeave.leave_type}
+                  {leaveTypeName(selectedLeave.leave_type)}
                 </Typography>
               </Box>
               <Box>
@@ -340,7 +342,7 @@ export default function LeaveApprovalsPage() {
       >
         <FormSection title="Approval" columns={1} isLast>
           <Typography variant="body2">
-            Approve {selectedLeave?.leave_duration} day(s) of {selectedLeave?.leave_type} leave for{" "}
+            Approve {selectedLeave?.leave_duration} day(s) of {leaveTypeName(selectedLeave?.leave_type)} for{" "}
             <strong>{selectedLeave?.employee_name || selectedLeave?.employee_id}</strong>?
           </Typography>
           <TextField

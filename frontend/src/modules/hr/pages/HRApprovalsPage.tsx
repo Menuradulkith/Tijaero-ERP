@@ -5,7 +5,7 @@
  * Follows the same pattern as Purchasing / Sales ApprovalsPage.
  */
 
-import { Box, Grid, Paper, Typography } from "@mui/material";
+import { Box, Chip, Grid, Paper, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -15,7 +15,7 @@ import {
   AccountBalanceWallet as ReimbursementIcon,
 } from "@mui/icons-material";
 
-import { TPageHeader, TStatCard } from "@/components/tijaero";
+import { TPageHeader } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { leavesApi, payrollBatchApi, reimbursementsApi } from "@/modules/hr/api";
 
@@ -85,6 +85,11 @@ export default function HRApprovalsPage() {
     refetchInterval: 30_000,
   });
 
+  const waiting: Record<string, number> = {
+    leave_approvals: pendingLeaves?.length ?? 0,
+    payroll_approvals: pendingBatches?.length ?? 0,
+    reimbursement_approvals: pendingClaims?.length ?? 0,
+  };
   const visible = approvalTypes.filter((a) => allowed[a.resource]);
 
   return (
@@ -115,33 +120,16 @@ export default function HRApprovalsPage() {
               <Typography variant="h5" fontWeight="bold" gutterBottom>
                 {approval.title}
               </Typography>
+              <Chip
+                size="small" sx={{ mb: 1 }} color={waiting[approval.resource] ? "warning" : "default"}
+                label={waiting[approval.resource] ? `${waiting[approval.resource]} waiting` : "Nothing waiting"}
+              />
               <Typography variant="body1" color="text.secondary">
                 {approval.description}
               </Typography>
             </Paper>
           </Grid>
         ))}
-      </Grid>
-
-      <Typography variant="h6" fontWeight="bold" sx={{ mt: 4, mb: 2 }}>
-        Quick Overview
-      </Typography>
-      <Grid container spacing={2}>
-        {canLeave && (
-          <Grid item xs={12} sm={6} md={3}>
-            <TStatCard title="Pending Leaves" value={pendingLeaves?.length ?? 0} icon={<LeaveIcon />} color="primary" />
-          </Grid>
-        )}
-        {canPayroll && (
-          <Grid item xs={12} sm={6} md={3}>
-            <TStatCard title="Payroll Batches Pending" value={pendingBatches?.length ?? 0} icon={<PayrollIcon />} color="success" />
-          </Grid>
-        )}
-        {canReimb && (
-          <Grid item xs={12} sm={6} md={3}>
-            <TStatCard title="Pending Reimbursements" value={pendingClaims?.length ?? 0} icon={<ReimbursementIcon />} color="info" />
-          </Grid>
-        )}
       </Grid>
     </Box>
   );

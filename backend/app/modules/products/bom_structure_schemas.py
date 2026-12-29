@@ -35,7 +35,7 @@ class BomStepIn(BaseModel):
     # Run time per unit of the finished product (minutes)
     minutes_per_unit: Optional[Decimal] = Field(None, ge=0, le=Decimal("99999999"), decimal_places=2)
     instructions: Optional[_Notes] = None
-    # Routing
+    # Routing. The work center is required: the service says which BOM has none
     work_center_id: Optional[_Id] = None
     setup_minutes: Optional[Decimal] = Field(None, ge=0, le=Decimal("99999999"), decimal_places=2)
     move_minutes: Optional[Decimal] = Field(None, ge=0, le=Decimal("99999999"), decimal_places=2)
@@ -51,6 +51,8 @@ class BomStructureSave(_Versioned):
 
     @model_validator(mode="after")
     def _one_tree(self):
+        if not self.steps:
+            raise ValueError("Add the root BOM first.")
         for i, step in enumerate(self.steps):
             if i == 0:
                 if step.parent_index is not None:

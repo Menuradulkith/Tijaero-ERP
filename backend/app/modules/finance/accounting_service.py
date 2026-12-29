@@ -31,6 +31,7 @@ from .accounting_models import (
     CashFlowStatementLine,
 )
 from . import accounting_schemas as schemas
+from .guards import COA_LOCK, changed_by, serialize
 from .posting_rules import MANUAL_VOUCHER_TYPE, PostingRuleResolver
 
 
@@ -154,6 +155,7 @@ class ChartOfAccountsService:
         self.db = db
 
     def create_account(self, data: schemas.ChartOfAccountCreate, created_by: int = None) -> ChartOfAccounts:
+        serialize(self.db, COA_LOCK)
         data.account_code = (data.account_code or "").strip()
         if data.account_category is not None:
             data.account_category = data.account_category.strip() or None
@@ -216,6 +218,7 @@ class ChartOfAccountsService:
             )
 
     def update_account(self, account_id: int, data: schemas.ChartOfAccountUpdate, updated_by: int = None) -> ChartOfAccounts:
+        serialize(self.db, COA_LOCK)
         account = self.get_account(account_id)
         if account.is_system_account:
             raise HTTPException(
@@ -373,6 +376,7 @@ class ChartOfAccountsService:
         return tree
 
     def delete_account(self, account_id: int, deleted_by: int = None) -> bool:
+        serialize(self.db, COA_LOCK)
         account = self.get_account(account_id)
         if account.is_system_account:
             raise HTTPException(
@@ -652,6 +656,8 @@ class JournalEntryService:
     def update_journal_entry(
         self, je_id: int, data: schemas.JournalEntryUpdate, updated_by: Optional[int] = None
     ) -> JournalEntry:
+        # Lock row: an edit that started on the draft must not land after the entry was submitted and approved.
+        self.db.query(JournalEntry).filter(JournalEntry.id == je_id).with_for_update().first()
         je = self.get_journal_entry(je_id)
         if je.status != "draft":
             raise HTTPException(
@@ -1231,6 +1237,8 @@ class JournalEntryService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You cannot approve a journal entry you created or submitted",
             )
+        if changed_by(self.db, "journal_entry", je_id, approved_by):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You cannot approve a journal entry you changed")
 
         je.status = "approved"
         je.approved_by = approved_by
@@ -2299,6 +2307,7 @@ class AccountingPeriodService:
         """Generate 12 monthly periods for a fiscal year."""
         import calendar
 
+        serialize(self.db, "accounting-periods")   # the overlap check reads the other years
         existing = self.db.query(AccountingPeriod).filter(
             AccountingPeriod.fiscal_year == data.fiscal_year
         ).count()
@@ -2567,6 +2576,9 @@ class AccountingPeriodService:
         # One close per year at a time: without this, parallel requests each saw
         # "not closed yet" and posted their own set of closing journals.
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"year-end-close-{fiscal_year}"})
+        # No document of the year may be posted between adding the year up and closing it.
+        self.db.query(AccountingPeriod.id).filter(AccountingPeriod.fiscal_year == fiscal_year).order_by(
+            AccountingPeriod.period_number).with_for_update().all()
         warnings = []
         je_service = JournalEntryService(self.db)
 
@@ -3177,11 +3189,16 @@ class CashFlowService:
         _attach_cfs_user_names(self.db, [statement])
         return statement
 
+    def _locked_statement(self, statement_id: int) -> CashFlowStatement:
+        """The statement, held until commit: it can't be finalised while its lines change."""
+        self.db.query(CashFlowStatement).filter(CashFlowStatement.id == statement_id).with_for_update().first()
+        return self.get_statement(statement_id)
+
     def regenerate_statement(
         self, statement_id: int, prepared_by: int
     ) -> CashFlowStatement:
-        """Delete a draft statement and re-generate it with fresh GL data."""
-        statement = self.get_statement(statement_id)
+        """Delete a draft statement and re-generate it with fresh GL data (one transaction)."""
+        statement = self._locked_statement(statement_id)
         if statement.status != "draft":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -3196,8 +3213,9 @@ class CashFlowService:
         self.db.query(CashFlowStatementLine).filter(
             CashFlowStatementLine.cash_flow_statement_id == statement.id
         ).delete()
+        self.db.expire(statement, ["lines"])
         self.db.delete(statement)
-        self.db.commit()
+        self.db.flush()
 
         # Re-generate
         return self.generate_statement(
@@ -3507,7 +3525,7 @@ class CashFlowService:
         self, statement_id: int, data: schemas.CashFlowManualLineCreate
     ) -> CashFlowStatementLine:
         """Add a manual (non-calculated) line to a draft cash flow statement."""
-        statement = self.get_statement(statement_id)
+        statement = self._locked_statement(statement_id)
         if statement.status != "draft":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -3542,10 +3560,9 @@ class CashFlowService:
             notes=data.notes,
         )
         self.db.add(line)
-        self.db.commit()
-        self.db.refresh(line)
+        self.db.flush()
 
-        # Recalculate totals
+        # Recalculate totals (and commit both)
         self._recalculate_statement_totals(statement_id)
 
         # Reload with category relationship
@@ -3559,7 +3576,7 @@ class CashFlowService:
         self, statement_id: int, line_id: int, data: schemas.CashFlowManualLineUpdate
     ) -> CashFlowStatementLine:
         """Update a manual line on a draft cash flow statement."""
-        statement = self.get_statement(statement_id)
+        statement = self._locked_statement(statement_id)
         if statement.status != "draft":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -3583,8 +3600,7 @@ class CashFlowService:
 
         for key, value in data.model_dump(exclude_none=True).items():
             setattr(line, key, value)
-        self.db.commit()
-        self.db.refresh(line)
+        self.db.flush()
 
         self._recalculate_statement_totals(statement_id)
 
@@ -3597,7 +3613,7 @@ class CashFlowService:
 
     def delete_manual_line(self, statement_id: int, line_id: int) -> bool:
         """Delete a manual line from a draft cash flow statement."""
-        statement = self.get_statement(statement_id)
+        statement = self._locked_statement(statement_id)
         if statement.status != "draft":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -3620,7 +3636,7 @@ class CashFlowService:
             )
 
         self.db.delete(line)
-        self.db.commit()
+        self.db.flush()
 
         self._recalculate_statement_totals(statement_id)
         return True
@@ -3660,6 +3676,7 @@ class CashFlowService:
 
     def recalculate_totals(self, statement_id: int) -> CashFlowStatement:
         """Public API to recalculate totals and return the updated statement."""
+        self._locked_statement(statement_id)
         self._recalculate_statement_totals(statement_id)
         return self.get_statement(statement_id)
 
@@ -3919,23 +3936,26 @@ class AccountingDashboardService:
     def __init__(self, db: Session):
         self.db = db
 
-    def get_stats(self) -> schemas.AccountingDashboardStats:
+    def get_stats(self, branch_codes: Optional[List[str]] = None) -> schemas.AccountingDashboardStats:
+        """``branch_codes`` (a branch-limited user) counts only those branches' entries."""
         today = tz.today()
+        je_scope = [JournalEntry.branch_code.in_(branch_codes)] if branch_codes is not None else []
+        gl_scope = [GeneralLedger.branch_code.in_(branch_codes)] if branch_codes is not None else []
 
         total_accounts = self.db.query(func.count(ChartOfAccounts.id)).scalar() or 0
         active_accounts = self.db.query(func.count(ChartOfAccounts.id)).filter(
             ChartOfAccounts.is_active == True
         ).scalar() or 0
 
-        total_je = self.db.query(func.count(JournalEntry.id)).scalar() or 0
+        total_je = self.db.query(func.count(JournalEntry.id)).filter(*je_scope).scalar() or 0
         draft_je = self.db.query(func.count(JournalEntry.id)).filter(
-            JournalEntry.status == "draft"
+            JournalEntry.status == "draft", *je_scope
         ).scalar() or 0
         posted_je = self.db.query(func.count(JournalEntry.id)).filter(
-            JournalEntry.status == "posted"
+            JournalEntry.status == "posted", *je_scope
         ).scalar() or 0
 
-        total_gl = self.db.query(func.count(GeneralLedger.id)).scalar() or 0
+        total_gl = self.db.query(func.count(GeneralLedger.id)).filter(*gl_scope).scalar() or 0
 
         open_periods = self.db.query(func.count(AccountingPeriod.id)).filter(
             AccountingPeriod.status == "open"
@@ -3957,7 +3977,7 @@ class AccountingDashboardService:
         gl_totals = self.db.query(
             func.coalesce(func.sum(GeneralLedger.debit_amount), 0),
             func.coalesce(func.sum(GeneralLedger.credit_amount), 0),
-        ).filter(GeneralLedger.fiscal_year == current_fy).first()
+        ).filter(GeneralLedger.fiscal_year == current_fy, *gl_scope).first()
 
         return schemas.AccountingDashboardStats(
             total_accounts=total_accounts,

@@ -36,6 +36,7 @@ import {
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { payrollApi } from "@/modules/hr/api";
+import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
 import { formatDateTimeReadable } from "@/utils/formatters";
 import type { EmployeePayroll, EmployeePayrollCreate } from "@/modules/hr/types";
 
@@ -288,8 +289,8 @@ export default function PayrollPage() {
   const detailContent = (
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <DetailPanelHeader
-        breadcrumbs={[{ label: "HR", href: "/hr" }, { label: "Payroll", href: "/hr/payroll" },
-          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Record" : selectedItem?.employee_id || "" }] : [])]}
+        breadcrumbs={[{ label: "HR", href: "/hr" }, { label: "Payslips", href: "/hr/payroll" },
+          ...(selectedItem || isCreating ? [{ label: isCreating ? "New Record" : `${selectedItem?.employee_name || selectedItem?.employee_id} - ${selectedItem?.payroll_month}/${selectedItem?.payroll_year}` }] : [])]}
         title={selectedItem ? `${selectedItem.employee_name || selectedItem.employee_id}` : ""}
         titleIcon={<AccountBalanceIcon color="primary" />}
         isCreating={isCreating} createTitle="New Payroll Record" noSelectionTitle="Select a Payroll Record"
@@ -315,7 +316,7 @@ export default function PayrollPage() {
         ) : (
           <>
             <FormSection title="Employee & Earnings" columns={2}>
-              <TextField label="Employee ID" size="small" value={formData.employee_id} onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })} disabled={isDisabled} required />
+              <EmployeeSelect by="code" value={formData.employee_id} onChange={(code) => setFormData({ ...formData, employee_id: code })} disabled={isDisabled} required />
               <TextField label="Payroll Month" size="small" type="number" value={formData.payroll_month ?? ""} onChange={(e) => setFormData({ ...formData, payroll_month: parseInt(e.target.value, 10) || undefined })} disabled={isDisabled} required inputProps={{ min: 1, max: 12 }} />
               <TextField label="Payroll Year" size="small" type="number" value={formData.payroll_year ?? ""} onChange={(e) => setFormData({ ...formData, payroll_year: parseInt(e.target.value, 10) || undefined })} disabled={isDisabled} required inputProps={{ min: 2000, max: 2100 }} />
               <TextField label="Basic Salary" size="small" type="number" value={Number(formData.basic_salary) || ""} onChange={(e) => setFormData({ ...formData, basic_salary: parseFloat(e.target.value) || 0 })} disabled={isDisabled} required inputProps={{ step: "0.01" }} />
@@ -365,7 +366,7 @@ export default function PayrollPage() {
   return (
     <>
       <MasterDetailLayout
-        title="Employee Payroll"
+        title="Payslips"
         titleSlot={
           isDetailMode ? (
             <Button
@@ -375,7 +376,7 @@ export default function PayrollPage() {
               sx={{ textTransform: "none" }}
               disabled={isSaving}
             >
-              Back to Payroll
+              Back to Payslips
             </Button>
           ) : (
             <TSearchBar canClear={!!(searchQuery)} onClear={() => setSearchQuery("")}>
@@ -388,8 +389,8 @@ export default function PayrollPage() {
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, mr: 1 }}>
               <TPrintButton documentType="payroll" documentId={0} tooltip="Print Payroll Report" onClick={() => setPrintDialogOpen(true)} />
               {canCreate && (
-                <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={handleNew}>
-                  Add Payroll Record
+                <Button variant="outlined" size="small" startIcon={<AddIcon />} onClick={handleNew}>
+                  Manual record
                 </Button>
               )}
             </Box>

@@ -4,6 +4,7 @@ import pytest
 from app.modules.products.bom_structure_models import ProductBomStructure
 from app.modules.products.design_brief_models import ProductDesignBrief
 from app.modules.products.design_detail_models import ProductDesignDetail
+from tests.test_product_bom_structure_2026_11_21 import _CENTER, default_center  # noqa: F401
 from tests.test_catalog_validation import B, _prod, brand, cat  # noqa: F401
 from tests.test_product_design_brief_2026_11_20 import make_item  # noqa: F401
 
@@ -97,10 +98,10 @@ def _draft(db, p, label, item):
 
 
 def _confirm(c, p, label):
-    """Confirm a tab; the BOM Structure is sent for approval and approved instead."""
+    """Confirm a tab; the BOM Structure is saved (which sends it for approval) and approved instead."""
     url = f"{B}/products/{p['id']}/{SLUG[label]}"
     if label == "BOM Structure":
-        r = c.post(f"{url}/submit", json={"expected_version": c.get(url).json()["version"]})
+        r = c.put(url, json={"expected_version": c.get(url).json()["version"], "steps": [{"name": "Cutting", "work_center_id": _CENTER["id"]}]})
         assert r.status_code == 200, r.text
         assert c.get(f"{B}/products/{p['id']}").json()["active"] is False  # sending it is not enough
         return c.post(f"/api/v1/common/approvals/{r.json()['approval_id']}/approve", json={})

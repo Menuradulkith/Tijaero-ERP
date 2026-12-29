@@ -1,541 +1,267 @@
 /**
- * HRDashboard - Overview dashboard for HR module
- * Follows PurchasingDashboard / FinanceDashboard pattern with TPageHeader, TStatCard, Quick Actions.
+ * HRDashboard — the HR home page: what needs attention today, where this month's payroll stands,
+ * and what is still to be set up.
  */
-
-import { useMemo } from "react";
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
-  Box,
-  Grid,
-  Typography,
-  List,
-  ListItemButton,
-  ListItemText,
-  ListItemIcon,
-  Skeleton,
-  Paper,
-  Divider,
-  Card,
+  Alert, Box, Button, Chip, Grid, LinearProgress, List, ListItemButton, ListItemIcon, ListItemText, Paper, Skeleton, Typography,
 } from "@mui/material";
-import {
-  AccountBalance as PayrollIcon,
-  TrendingUp as PromotionIcon,
-  Receipt as ReimbursementIcon,
-  MoneyOff as DeductionIcon,
-  Devices as AssetsIcon,
-  Person as ProfileIcon,
-  Assessment as SummaryIcon,
-  CheckCircle as ApproveIcon,
-  Group as EmployeesIcon,
-  EventAvailable as LeaveIcon,
-  AccessTime as AttendanceIcon,
-} from "@mui/icons-material";
+import AddIcon from "@mui/icons-material/Add";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import EventAvailableIcon from "@mui/icons-material/EventAvailable";
+import EventBusyIcon from "@mui/icons-material/EventBusy";
+import GroupIcon from "@mui/icons-material/Group";
+import PlayCircleIcon from "@mui/icons-material/PlayCircle";
+import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 
-import { TStatusChip, TChip } from "@/components/tijaero";
 import { KpiSparkCard } from "@/components/dashboard";
-import {
-  payrollBatchApi,
-  reimbursementsApi,
-  hrStatisticsApi,
-} from "@/modules/hr/api";
-import type { Reimbursement } from "@/modules/hr/types";
 import { usePermission } from "@/auth/permissions";
-import { hrReportsApi } from "@/modules/hr/core-api";
+import { hrStatisticsApi } from "@/modules/hr/api";
+import { hrOverviewApi, hrReportsApi, type HROverview } from "@/modules/hr/core-api";
 
-// ─── People panel: headcount, birthdays, things that are about to expire ──────
+const monthName = (month: number, year: number) => new Date(year, month - 1, 1).toLocaleDateString("en", { month: "long", year: "numeric" });
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const people = (n: number) => count(n, "employee", "employees");
 
-function PeoplePanel() {
+function Card({ title, extra, children }: { title: string; extra?: ReactNode; children: ReactNode }) {
+  return (
+    <Paper variant="outlined" sx={{ p: 2 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+        <Typography variant="subtitle1" component="h2" fontWeight={600} sx={{ flex: 1 }}>{title}</Typography>
+        {extra}
+      </Box>
+      {children}
+    </Paper>
+  );
+}
+
+type StepState = "done" | "now" | "later";
+const STEP_ICON: Record<StepState, ReactNode> = {
+  done: <CheckCircleIcon fontSize="small" color="success" titleAccess="Done" />,
+  now: <PlayCircleIcon fontSize="small" color="primary" titleAccess="Next" />,
+  later: <RadioButtonUncheckedIcon fontSize="small" color="disabled" titleAccess="To do" />,
+};
+
+function Step({ state, text, hint, onClick }: { state: StepState; text: string; hint?: string; onClick?: () => void }) {
+  return (
+    <ListItemButton dense disabled={!onClick} onClick={onClick} sx={{ borderRadius: 1, "&.Mui-disabled": { opacity: 1 } }}>
+      <ListItemIcon sx={{ minWidth: 34 }}>{STEP_ICON[state]}</ListItemIcon>
+      <ListItemText primary={text} secondary={hint}
+        primaryTypographyProps={{ variant: "body2", fontWeight: state === "now" ? 600 : 400, color: state === "done" ? "text.secondary" : "text.primary" }}
+        secondaryTypographyProps={{ variant: "caption" }} />
+      {onClick && <ChevronRightIcon fontSize="small" color="action" />}
+    </ListItemButton>
+  );
+}
+
+// ─── This month's payroll ────────────────────────────────────────────────────
+
+/** Index (in `steps` below) of the step to do next, by batch status. */
+const NEXT_STEP: Record<string, number> = { draft: 3, pending_approval: 4, approved: 5, salary_paid: 6, statutory_paid: 7, completed: 8 };
+
+function PayrollCard({ data }: { data: HROverview["payroll"] }) {
+  const navigate = useNavigate();
+  const canAttendance = usePermission("attendance", "view");
+  const canLoans = usePermission("deductions", "view");
+  const canProcess = usePermission("payroll_processing", "view");
+  const canApprove = usePermission("payroll_approvals", "view");
+  const toRun = canProcess ? "/hr/payroll-processing" : undefined;
+  const steps: { text: string; hint?: string; to?: string }[] = [
+    { text: "Check attendance and leave", hint: "Overtime, late minutes and no-pay come from here", to: canAttendance ? "/hr/attendance" : undefined },
+    { text: "Enter loans, advances and deductions", to: canLoans ? "/hr/loans" : undefined },
+    { text: "Run payroll", hint: "Calculates every salary with EPF, ETF and tax", to: toRun },
+    { text: "Check the figures and submit", to: toRun },
+    { text: "Approve", hint: "By someone other than the person who ran it", to: canApprove ? "/hr/approvals/payroll-approvals" : undefined },
+    { text: "Pay the salaries", to: toRun },
+    { text: "Pay EPF / ETF", to: toRun },
+    { text: "Close the month", to: toRun },
+  ];
+  // nothing records that attendance or loans were checked, so before the run the first step is simply "next"
+  const next = data.current ? NEXT_STEP[data.current.status] ?? 3 : 0;
+  return (
+    <Card title={`Payroll for ${monthName(data.month, data.year)}`} extra={data.current && <Chip size="small" variant="outlined" label={data.current.batch_no} />}>
+      {data.unfinished && (
+        <Alert severity="warning" sx={{ mb: 1 }} action={toRun && <Button size="small" color="inherit" onClick={() => navigate(toRun)}>Open</Button>}>
+          {monthName(data.unfinished.month, data.unfinished.year)} payroll ({data.unfinished.batch_no}) is not finished.
+        </Alert>
+      )}
+      <List dense disablePadding>
+        {steps.map(({ text, hint, to }, i) => (
+          <Step key={text} state={i < next ? "done" : i === next ? "now" : "later"} text={`${i + 1}. ${text}`} hint={hint} onClick={to ? () => navigate(to) : undefined} />
+        ))}
+      </List>
+    </Card>
+  );
+}
+
+// ─── Setup checklist ─────────────────────────────────────────────────────────
+
+function SetupCard({ data }: { data: HROverview }) {
+  const navigate = useNavigate();
+  const canSetup = usePermission("hr_setup", "view");
+  const canEmployees = usePermission("employees", "view");
+  const { setup, missing, today } = data;
+  const setupTab = (tab: string) => (canSetup ? `/hr/setup?tab=${tab}` : undefined);
+  const gap = (what: string) => (canEmployees ? `/hr/employees?missing=${what}` : undefined);
+  const left = (n: number, why = "") => (n ? `${people(n)} left${why}` : undefined);
+  const items: { text: string; done: boolean; hint?: string; to?: string }[] = [
+    { text: "Create departments", done: setup.departments > 0, to: setupTab("departments") },
+    { text: "Create designations (job titles)", done: setup.designations > 0, to: setupTab("designations") },
+    { text: "Set the working hours (shifts)", done: setup.shifts > 0, to: setupTab("shifts") },
+    { text: `Enter the ${today.date.slice(0, 4)} holidays`, done: setup.holidays_this_year > 0, to: setupTab("holidays") },
+    { text: "Check the leave types", done: setup.leave_types > 0, to: setupTab("leave") },
+    { text: "Add employees", done: today.employees > 0, to: canEmployees ? "/hr/employees" : undefined },
+    { text: "Put every employee in a department", done: missing.department === 0, hint: left(missing.department), to: gap("department") },
+    { text: "Give every employee a designation", done: missing.designation === 0, hint: left(missing.designation), to: gap("designation") },
+    { text: "Set every employee's salary", done: missing.salary === 0, hint: left(missing.salary, ". The payroll run skips them"), to: gap("salary") },
+    { text: "Enter bank accounts", done: missing.bank === 0, hint: left(missing.bank, ". The bank file has no account for them"), to: gap("bank") },
+  ];
+  const done = items.filter((i) => i.done).length;
+  const first = items.findIndex((i) => !i.done);
+  if (first === -1) return null;
+  return (
+    <Card title="Getting started with HR" extra={<Typography variant="body2" color="text.secondary">{done} of {items.length} done</Typography>}>
+      <LinearProgress variant="determinate" value={(done / items.length) * 100} sx={{ height: 6, borderRadius: 3, mb: 1 }} aria-label="HR setup progress" />
+      <List dense disablePadding>
+        {items.map(({ text, done: isDone, hint, to }, i) => (
+          <Step key={text} state={isDone ? "done" : i === first ? "now" : "later"} text={text} hint={hint} onClick={to ? () => navigate(to) : undefined} />
+        ))}
+      </List>
+    </Card>
+  );
+}
+
+// ─── Needs your attention ────────────────────────────────────────────────────
+
+function AttentionCard({ data }: { data: HROverview }) {
+  const navigate = useNavigate();
+  const canLeave = usePermission("leave_approvals", "view");
+  const canClaims = usePermission("reimbursement_approvals", "view");
+  const canPayroll = usePermission("payroll_approvals", "view");
+  const canReports = usePermission("hr_reports", "view");
+  const canSetup = usePermission("hr_setup", "view");
+  const canEmployees = usePermission("employees", "view");
+  const { data: stats } = useQuery({ queryKey: ["hr-statistics"], queryFn: () => hrStatisticsApi.getStatistics(), refetchOnMount: "always" });
+  const { data: exp } = useQuery({ queryKey: ["hr", "report", "expiring", 30], queryFn: () => hrReportsApi.expiring(30), enabled: canReports });
+
+  const items: { text: string; to: string }[] = [];
+  if (canLeave && stats?.pending_leaves) items.push({ text: `${count(stats.pending_leaves, "leave request is", "leave requests are")} waiting for approval`, to: "/hr/approvals/leave-approvals" });
+  if (canClaims && stats?.pending_reimbursements) items.push({ text: `${count(stats.pending_reimbursements, "claim is", "claims are")} waiting for approval`, to: "/hr/approvals/reimbursement-approvals" });
+  const waiting = [data.payroll.current, data.payroll.unfinished].find((b) => b?.status === "pending_approval");
+  if (canPayroll && waiting) items.push({ text: `${monthName(waiting.month, waiting.year)} payroll is waiting for approval`, to: "/hr/approvals/payroll-approvals" });
+  const [year, month] = data.today.date.split("-").map(Number);
+  if (canSetup && month >= 10 && data.setup.holidays_next_year === 0) items.push({ text: `Enter the ${year + 1} holidays before January`, to: "/hr/setup?tab=holidays" });
+  [
+    ...(exp?.contracts ?? []).map((r) => ({ ...r, what: "contract ends" })),
+    ...(exp?.probation ?? []).map((r) => ({ ...r, what: "probation ends" })),
+    ...(exp?.documents ?? []).map((r) => ({ ...r, what: `${r.title ?? "document"} expires` })),
+  ].sort((a, b) => a.days_left - b.days_left).slice(0, 5).forEach((r) => items.push({
+    text: `${r.name ?? r.employee_id}: ${r.what} ${r.days_left < 0 ? "(overdue)" : r.days_left === 0 ? "today" : `in ${count(r.days_left, "day", "days")}`}`,
+    to: canEmployees ? `/hr/employees?id=${r.employee_pk}` : "/hr/reports",
+  }));
+
+  return (
+    <Card title="Needs your attention">
+      {items.length === 0 ? (
+        <Typography variant="body2" color="text.secondary">Nothing is waiting for you.</Typography>
+      ) : (
+        <List dense disablePadding>
+          {items.map((i) => (
+            <ListItemButton key={i.text} dense onClick={() => navigate(i.to)} sx={{ borderRadius: 1 }}>
+              <ListItemText primary={i.text} primaryTypographyProps={{ variant: "body2" }} />
+              <ChevronRightIcon fontSize="small" color="action" />
+            </ListItemButton>
+          ))}
+        </List>
+      )}
+    </Card>
+  );
+}
+
+// ─── People ──────────────────────────────────────────────────────────────────
+
+function PeopleCards() {
   const navigate = useNavigate();
   const { data: head } = useQuery({ queryKey: ["hr", "report", "headcount"], queryFn: hrReportsApi.headcount });
   const { data: bdays } = useQuery({ queryKey: ["hr", "report", "birthdays", 14], queryFn: () => hrReportsApi.birthdays(14) });
-  const { data: exp } = useQuery({ queryKey: ["hr", "report", "expiring", 30], queryFn: () => hrReportsApi.expiring(30) });
-  const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const due = [
-    ...(exp?.contracts ?? []).map((r) => ({ ...r, what: "Contract ends" })),
-    ...(exp?.probation ?? []).map((r) => ({ ...r, what: "Probation ends" })),
-    ...(exp?.documents ?? []).map((r) => ({ ...r, what: r.title ?? "Document expires" })),
-  ].sort((a, b) => a.days_left - b.days_left).slice(0, 6);
+  const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" });
   return (
-    <Grid container spacing={2} sx={{ mt: 0.5 }}>
-      <Grid item xs={12} md={4}>
-        <Paper variant="outlined" sx={{ p: 2, height: "100%" }}>
-          <Typography variant="subtitle1" fontWeight="bold" gutterBottom>Headcount{head ? ` — ${head.total}` : ""}</Typography>
+    <>
+      <Grid item xs={12} md={6}>
+        <Card title="Employees by department" extra={<Button size="small" sx={{ textTransform: "none" }} onClick={() => navigate("/hr/reports")}>All reports</Button>}>
           {(head?.by_department ?? []).slice(0, 6).map((r) => (
-            <Box key={String(r.key)} sx={{ display: "flex", justifyContent: "space-between" }}>
-              <Typography variant="body2">{r.label}</Typography><Typography variant="body2" fontWeight={600}>{r.count}</Typography>
+            <Box key={String(r.key)} sx={{ display: "flex", justifyContent: "space-between", py: 0.25 }}>
+              <Typography variant="body2">{r.key === null ? "No department yet" : r.label}</Typography><Typography variant="body2" fontWeight={600}>{r.count}</Typography>
             </Box>
           ))}
-          {head && head.by_department.length === 0 && <Typography variant="body2" color="text.secondary">Assign departments to employees to see the split.</Typography>}
-          <Typography variant="caption" color="primary" sx={{ cursor: "pointer" }} onClick={() => navigate("/hr/reports")}>All reports →</Typography>
-        </Paper>
+          {head && head.by_department.length === 0 && <Typography variant="body2" color="text.secondary">No employees yet.</Typography>}
+        </Card>
       </Grid>
-      <Grid item xs={12} md={4}>
-        <Paper variant="outlined" sx={{ p: 2, height: "100%" }}>
-          <Typography variant="subtitle1" fontWeight="bold" gutterBottom>Birthdays — next 14 days</Typography>
+      <Grid item xs={12} md={6}>
+        <Card title="Birthdays in the next 14 days">
           {(bdays ?? []).slice(0, 6).map((r) => (
-            <Box key={r.employee_pk} sx={{ display: "flex", justifyContent: "space-between" }}>
+            <Box key={r.employee_pk} sx={{ display: "flex", justifyContent: "space-between", py: 0.25 }}>
               <Typography variant="body2">{r.name}</Typography>
               <Typography variant="body2" color={r.days_to_go === 0 ? "primary" : "text.secondary"}>{r.days_to_go === 0 ? "Today" : fmt(r.date)}</Typography>
             </Box>
           ))}
           {bdays && bdays.length === 0 && <Typography variant="body2" color="text.secondary">No birthdays coming up.</Typography>}
-        </Paper>
+        </Card>
       </Grid>
-      <Grid item xs={12} md={4}>
-        <Paper variant="outlined" sx={{ p: 2, height: "100%" }}>
-          <Typography variant="subtitle1" fontWeight="bold" gutterBottom>Needs attention — next 30 days</Typography>
-          {due.map((r, i) => (
-            <Box key={i} sx={{ display: "flex", justifyContent: "space-between", gap: 1 }}>
-              <Typography variant="body2" noWrap>{r.name} · {r.what}</Typography>
-              <Typography variant="body2" color={r.days_left < 0 ? "error" : "text.secondary"} sx={{ flexShrink: 0 }}>{r.days_left < 0 ? "overdue" : `${r.days_left} d`}</Typography>
-            </Box>
-          ))}
-          {exp && due.length === 0 && <Typography variant="body2" color="text.secondary">No contracts, probations or documents are due.</Typography>}
-        </Paper>
-      </Grid>
-    </Grid>
+    </>
   );
 }
 
-// ─── Recent Item Component ──────────────────────────────────────────────────
-
-interface RecentItemProps {
-  primary: string;
-  secondary: string;
-  status?: string;
-  icon: React.ReactNode;
-  onClick: () => void;
-}
-
-function RecentItem({ primary, secondary, status, icon, onClick }: RecentItemProps) {
-  return (
-    <ListItemButton onClick={onClick} sx={{ borderRadius: 1 }}>
-      <ListItemIcon sx={{ minWidth: 40 }}>{icon}</ListItemIcon>
-      <ListItemText
-        primary={primary}
-        secondary={secondary}
-        primaryTypographyProps={{ variant: "body2", fontWeight: 500 }}
-        secondaryTypographyProps={{ variant: "caption" }}
-      />
-      {status && (
-        <TStatusChip status={status} statusMap="payrollStatus" size="small" />
-      )}
-    </ListItemButton>
-  );
-}
-
-// ─── Component ──────────────────────────────────────────────────────────────
+// ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function HRDashboard() {
   const navigate = useNavigate();
-  const canSeePeople = usePermission("hr_reports", "view");
+  const canReports = usePermission("hr_reports", "view");
+  const canAddEmployee = usePermission("employees", "create");
+  const canEmployees = usePermission("employees", "view");
+  const canAttendance = usePermission("attendance", "view");
+  const canLeaves = usePermission("leaves", "view");
+  const { data, isError, refetch } = useQuery({ queryKey: ["hr", "overview"], queryFn: hrOverviewApi.get, refetchOnMount: "always" });
 
-  // Server-side aggregated KPI counts — accurate regardless of table size.
-  const { data: statsData } = useQuery({
-    queryKey: ["hr-statistics"],
-    queryFn: () => hrStatisticsApi.getStatistics(),
-    refetchOnMount: "always",
-  });
-
-  // Recent lists for the panels — the list endpoints return newest-first, so
-  // fetching the latest 5 is enough (totals come from the statistics endpoint).
-  const { data: batches, isLoading: batchesLoading } = useQuery({
-    queryKey: ["hr-recent-batches"],
-    queryFn: () => payrollBatchApi.getAll({ limit: 5 }),
-  });
-
-  const { data: reimbursements, isLoading: reimbursementsLoading } = useQuery({
-    queryKey: ["hr-recent-reimbursements"],
-    queryFn: () => reimbursementsApi.getAll({ limit: 5 }),
-  });
-
-  // KPI values mapped to the stable keys used by the cards below.
-  const stats = {
-    totalEmployees: statsData?.total_employees ?? 0,
-    presentToday: statsData?.present_today ?? 0,
-    pendingLeavesCount: statsData?.pending_leaves ?? 0,
-    totalProfiles: statsData?.total_profiles ?? 0,
-    pendingBatches: statsData?.pending_batches ?? 0,
-    pendingReimbursements: statsData?.pending_reimbursements ?? 0,
-    totalDeductions: statsData?.total_deductions ?? 0,
-    totalPromotions: statsData?.total_promotions ?? 0,
-    activeAssets: statsData?.active_assets ?? 0,
-  };
-
-  // Recent payroll batches
-  const recentBatches = useMemo(() => {
-    if (!batches?.length) return [];
-    return [...batches]
-      .sort((a, b) => new Date(b.created_at || "").getTime() - new Date(a.created_at || "").getTime())
-      .slice(0, 5);
-  }, [batches]);
-
-  // Recent reimbursements
-  const recentReimbursements = useMemo(() => {
-    if (!reimbursements?.length) return [];
-    return [...reimbursements]
-      .sort((a: Reimbursement, b: Reimbursement) =>
-        new Date(b.claim_date || "").getTime() - new Date(a.claim_date || "").getTime()
-      )
-      .slice(0, 5);
-  }, [reimbursements]);
+  const go = (allowed: boolean, path: string) => (allowed ? () => navigate(path) : undefined);
+  const kpis = data && [
+    { title: "Employees", value: data.today.employees, icon: <GroupIcon />, color: "primary" as const, onClick: go(canEmployees, "/hr/employees") },
+    { title: "Present today", value: data.today.present, icon: <AccessTimeIcon />, color: "success" as const, onClick: go(canAttendance, "/hr/attendance") },
+    { title: "On leave today", value: data.today.on_leave, icon: <EventAvailableIcon />, color: "info" as const, onClick: go(canLeaves, "/hr/leaves") },
+    { title: "Not marked today", value: data.today.not_marked, icon: <EventBusyIcon />, color: "warning" as const, onClick: go(canAttendance, "/hr/attendance") },
+  ];
 
   return (
-    <Box
-      sx={(theme) => ({
-        p: { xs: 1.5, md: 2.5 },
-        height: "100%",
-        overflow: "auto",
-        background: theme.palette.mode === "dark"
-          ? `linear-gradient(180deg, ${theme.palette.background.default} 0%, ${theme.palette.background.paper} 280px)`
-          : "linear-gradient(180deg, #f6f8fc 0%, #ffffff 280px)",
-      })}
-    >
-      {/* Header */}
-      <Box sx={{ mb: 2.5 }}>
-        <Typography variant="h5" fontWeight={700}>Human Resources</Typography>
-        <Typography variant="caption" color="text.secondary">
-          Manage payroll, promotions, reimbursements and employee records
-        </Typography>
+    <Box sx={{ p: { xs: 1, md: 1.5 }, height: "100%", overflow: "auto" }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 2 }}>
+        <Box sx={{ flex: 1, minWidth: 220 }}>
+          <Typography variant="h5" component="h1" fontWeight={700}>Human Resources</Typography>
+          <Typography variant="body2" color="text.secondary">Employees, attendance, leave and payroll</Typography>
+        </Box>
+        {canAddEmployee && <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={() => navigate("/hr/employees?new=1")}>Add Employee</Button>}
       </Box>
 
-      {/* Stats Row */}
-      <Grid container spacing={2.5} mb={3}>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Employees"
-            value={stats.totalEmployees}
-            icon={<EmployeesIcon />}
-            color="primary"
-            onClick={() => navigate("/hr/employees")}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Present Today"
-            value={stats.presentToday}
-            icon={<AttendanceIcon />}
-            color="success"
-            onClick={() => navigate("/hr/attendance")}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Pending Leaves"
-            value={stats.pendingLeavesCount}
-            icon={<LeaveIcon />}
-            color="warning"
-            onClick={() => navigate("/hr/approvals/leave-approvals")}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Salary Profiles"
-            value={stats.totalProfiles}
-            icon={<ProfileIcon />}
-            color="primary"
-            onClick={() => navigate("/hr/salary-profiles")}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Pending Batches"
-            value={stats.pendingBatches}
-            icon={<PayrollIcon />}
-            color="warning"
-            onClick={() => navigate("/hr/payroll-processing")}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Pending Reimb."
-            value={stats.pendingReimbursements}
-            icon={<ReimbursementIcon />}
-            color="info"
-            onClick={() => navigate("/hr/reimbursements")}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Deductions"
-            value={stats.totalDeductions}
-            icon={<DeductionIcon />}
-            color="error"
-            onClick={() => navigate("/hr/deductions")}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Promotions"
-            value={stats.totalPromotions}
-            icon={<PromotionIcon />}
-            color="success"
-            onClick={() => navigate("/hr/promotions")}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={4} lg={2}>
-          <KpiSparkCard
-            title="Active Assets"
-            value={stats.activeAssets}
-            icon={<AssetsIcon />}
-            color="primary"
-            onClick={() => navigate("/hr/assets")}
-          />
-        </Grid>
-      </Grid>
-
-      {/* Recent Items Row */}
-      <Grid container spacing={3}>
-        <Grid item xs={12} md={6}>
-          <Paper sx={{ p: 2, height: "100%" }}>
-            <Box display="flex" alignItems="center" justifyContent="space-between" mb={2}>
-              <Typography variant="h6" fontWeight="bold">
-                Recent Payroll Batches
-              </Typography>
-              <TChip
-                label={`${statsData?.total_batches ?? 0} total`}
-                size="small"
-                color="primary"
-                variant="outlined"
-              />
-            </Box>
-            <Divider sx={{ mb: 1 }} />
-            {batchesLoading ? (
-              <Box>
-                {[1, 2, 3].map((i) => (
-                  <Skeleton key={i} height={60} sx={{ my: 1 }} />
-                ))}
-              </Box>
-            ) : recentBatches.length === 0 ? (
-              <Box textAlign="center" py={4}>
-                <PayrollIcon sx={{ fontSize: 48, color: "text.disabled", mb: 1 }} />
-                <Typography color="text.secondary">No payroll batches yet</Typography>
-              </Box>
-            ) : (
-              <List disablePadding>
-                {recentBatches.map((batch) => (
-                  <RecentItem
-                    key={batch.id}
-                    primary={batch.batch_no || `Batch-${batch.id}`}
-                    secondary={`${batch.total_employees} employees • ${batch.payroll_month}/${batch.payroll_year}`}
-                    status={batch.status}
-                    icon={<PayrollIcon fontSize="small" color="action" />}
-                    onClick={() => navigate("/hr/payroll-processing")}
-                  />
-                ))}
-              </List>
-            )}
-          </Paper>
-        </Grid>
-
-        <Grid item xs={12} md={6}>
-          <Paper sx={{ p: 2, height: "100%" }}>
-            <Box display="flex" alignItems="center" justifyContent="space-between" mb={2}>
-              <Typography variant="h6" fontWeight="bold">
-                Recent Reimbursements
-              </Typography>
-              <TChip
-                label={`${statsData?.total_reimbursements ?? 0} total`}
-                size="small"
-                color="info"
-                variant="outlined"
-              />
-            </Box>
-            <Divider sx={{ mb: 1 }} />
-            {reimbursementsLoading ? (
-              <Box>
-                {[1, 2, 3].map((i) => (
-                  <Skeleton key={i} height={60} sx={{ my: 1 }} />
-                ))}
-              </Box>
-            ) : recentReimbursements.length === 0 ? (
-              <Box textAlign="center" py={4}>
-                <ReimbursementIcon sx={{ fontSize: 48, color: "text.disabled", mb: 1 }} />
-                <Typography color="text.secondary">No reimbursements yet</Typography>
-              </Box>
-            ) : (
-              <List disablePadding>
-                {recentReimbursements.map((r: Reimbursement) => (
-                  <RecentItem
-                    key={r.id}
-                    primary={r.reimbursement_no || `RMB-${r.id}`}
-                    secondary={`${r.employee_id} • ${r.claim_date ? new Date(r.claim_date).toLocaleDateString() : ""}`}
-                    status={r.status}
-                    icon={<ReimbursementIcon fontSize="small" color="action" />}
-                    onClick={() => navigate("/hr/reimbursements")}
-                  />
-                ))}
-              </List>
-            )}
-          </Paper>
-        </Grid>
-      </Grid>
-
-      {canSeePeople && <PeoplePanel />}
-
-      {/* Quick Actions */}
-      <Box mt={4}>
-        <Typography variant="h6" fontWeight="bold" gutterBottom>
-          Quick Actions
-        </Typography>
+      {isError && (
+        <Alert severity="error" sx={{ mb: 2 }} action={<Button size="small" color="inherit" onClick={() => refetch()}>Try again</Button>}>
+          The HR figures could not be loaded.
+        </Alert>
+      )}
+      {!data && !isError && <Skeleton variant="rounded" height={360} />}
+      {data && kpis && (
         <Grid container spacing={2}>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/employees")}
-            >
-              <EmployeesIcon color="primary" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Employees
-              </Typography>
-            </Card>
+          {kpis.map((k) => <Grid item xs={6} md={3} key={k.title}><KpiSparkCard {...k} /></Grid>)}
+          <Grid item xs={12} md={6} sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <AttentionCard data={data} />
+            <PayrollCard data={data.payroll} />
           </Grid>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/attendance")}
-            >
-              <AttendanceIcon color="success" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Attendance
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/leaves")}
-            >
-              <LeaveIcon color="warning" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Leaves
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/payroll")}
-            >
-              <PayrollIcon color="primary" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Payroll Records
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/payroll-processing")}
-            >
-              <SummaryIcon color="warning" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Run Payroll
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/salary-profiles")}
-            >
-              <ProfileIcon color="success" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Salary Profiles
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/reimbursements")}
-            >
-              <ReimbursementIcon color="info" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Reimbursements
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/approvals/payroll-approvals")}
-            >
-              <ApproveIcon color="success" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Approvals
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={6} sm={4} md={2}>
-            <Card
-              sx={{
-                cursor: "pointer",
-                textAlign: "center",
-                p: 2,
-                transition: "all 0.2s",
-                "&:hover": { bgcolor: "action.hover", transform: "translateY(-2px)" },
-              }}
-              onClick={() => navigate("/hr/promotions")}
-            >
-              <PromotionIcon color="warning" sx={{ fontSize: 40, mb: 1 }} />
-              <Typography variant="body2" fontWeight="500">
-                Promotions
-              </Typography>
-            </Card>
-          </Grid>
+          <Grid item xs={12} md={6}><SetupCard data={data} /></Grid>
+          {canReports && <PeopleCards />}
         </Grid>
-      </Box>
+      )}
     </Box>
   );
 }
