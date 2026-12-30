@@ -41,7 +41,7 @@ import {
 } from "@mui/icons-material";
 import { companyAssetsApi, reclassifyApi } from "@/modules/inventory/api";
 import ReclassifyDialog from "@/modules/inventory/components/ReclassifyDialog";
-import { handleApiError, showSuccessToast, TSearchBar, TSearchField, TSearchableSelect, TBranchFilter, TDatePicker } from "@/components/tijaero";
+import { handleApiError, showSuccessToast, TSearchBar, TSearchField, TSearchableSelect, TDatePicker } from "@/components/tijaero";
 import { TChip, fmtLKR } from "@/components/tijaero";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { KpiSparkCard } from "@/components/dashboard";
@@ -108,12 +108,11 @@ const AssetDetailsPanel = ({ asset, isOpen, onClose }: AssetDetailsPanelProps) =
   const queryClient = useQueryClient();
   const canReturnToStock =
     usePermission("company_assets", "update") && usePermission("sales_stock", "create");
-  const { filteredBranches: _unusedBranches, data: panelRefData } = useReferenceData(["locations"]);
+  const { data: panelRefData } = useReferenceData(["locations"]);
   const [returnOpen, setReturnOpen] = useState(false);
   const [returnBusy, setReturnBusy] = useState(false);
   const [returnError, setReturnError] = useState<string | null>(null);
-  const branchLocations = ((panelRefData?.locations || []) as { id: number; name: string; branch_code?: string }[])
-    .filter((l) => (l.name || "").trim() && (!asset || l.branch_code === asset.branch_code));
+  const locations = (panelRefData?.locations || []).filter((l) => (l.name || "").trim());
 
   const handleReturnToStock = async (reason: string, locationId?: number) => {
     if (!asset) return;
@@ -167,7 +166,7 @@ const AssetDetailsPanel = ({ asset, isOpen, onClose }: AssetDetailsPanelProps) =
                 title="Return to Sales Stock"
                 description="This unit leaves company assets and becomes available in sales stock again."
                 confirmLabel="Return to stock"
-                locations={branchLocations}
+                locations={locations}
                 isSubmitting={returnBusy}
                 error={returnError}
                 onClose={() => setReturnOpen(false)}
@@ -204,10 +203,6 @@ const AssetDetailsPanel = ({ asset, isOpen, onClose }: AssetDetailsPanelProps) =
                 <Grid item xs={6}>
                   <Typography variant="caption" color="text.secondary">Barcode</Typography>
                   <Typography variant="body2" fontWeight={500} fontFamily="monospace">{asset.barcode || "N/A"}</Typography>
-                </Grid>
-                <Grid item xs={6}>
-                  <Typography variant="caption" color="text.secondary">Branch</Typography>
-                  <Typography variant="body2" fontWeight={500}>{asset.branch_code}</Typography>
                 </Grid>
                 <Grid item xs={6}>
                   <Typography variant="caption" color="text.secondary">Source</Typography>
@@ -283,7 +278,6 @@ const AssetDetailsPanel = ({ asset, isOpen, onClose }: AssetDetailsPanelProps) =
 export default function CompanyAssetsDashboard() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
   // Filter States
-  const [selectedBranch, setSelectedBranch] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedBrand, setSelectedBrand] = useState<string>("all");
   const [selectedProduct, setSelectedProduct] = useState<string>("all");
@@ -301,37 +295,21 @@ export default function CompanyAssetsDashboard() {
   const [isDetailsPanelOpen, setIsDetailsPanelOpen] = useState(false);
 
   // Fetch reference data
-  const { data: refData, isLoading: isLoadingRefData, filteredBranches, defaultBranchCode } = useReferenceData(
+  const { data: refData } = useReferenceData(
     REFERENCE_DATA_PRESETS.DASHBOARD,
     { productsLimit: 1000 }
   );
 
-  // Set default branch filter from user's assigned branch
-  useEffect(() => {
-    if (defaultBranchCode && !selectedBranch) {
-      setSelectedBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Fetch company assets data
   const { data: assetsData, isLoading: isLoadingAssets, refetch: refetchAssets } = useQuery({
-    queryKey: ["companyAssets", selectedBranch],
-    queryFn: async () => {
-      const params: { branch_code?: string } = {};
-      if (selectedBranch) {
-        params.branch_code = selectedBranch;
-      }
-      return await companyAssetsApi.getAll(params);
-    },
+    queryKey: ["companyAssets"],
+    queryFn: () => companyAssetsApi.getAll(),
   });
 
   // Extract data
-  const branches = filteredBranches || [];
   const brands = (refData?.brands || []) as Brand[];
   const products = (refData?.products || []) as Product[];
   const assets = assetsData || [];
-
-  const isLoadingBranches = isLoadingRefData;
 
   // Product lookup helper
   const getProduct = (productId?: number): Product | undefined => {
@@ -427,7 +405,7 @@ export default function CompanyAssetsDashboard() {
   // Reset page when filters change
   useEffect(() => {
     setPage(0);
-  }, [searchQuery, selectedBrand, selectedProduct, selectedStatus, dateFrom, dateTo, selectedBranch]);
+  }, [searchQuery, selectedBrand, selectedProduct, selectedStatus, dateFrom, dateTo]);
 
   // Clear all filters
   const clearFilters = () => {
@@ -449,7 +427,6 @@ export default function CompanyAssetsDashboard() {
       "Item",
       "Item Code",
       "Brand",
-      "Branch",
       "Status",
       "Source",
       "GRN No",
@@ -466,7 +443,6 @@ export default function CompanyAssetsDashboard() {
         asset.product_name || asset.item || "",
         asset.item_code || "",
         brandName || getProductBrandName(product) || "",
-        asset.branch_code || "",
         asset.status || "",
         asset.source || "grn",
         asset.grn_no || "",
@@ -581,7 +557,6 @@ export default function CompanyAssetsDashboard() {
       <Collapse in={showFilters}>
         <TSearchBar onClear={clearFilters}>
           <TSearchField label="Search barcode, inventory no, item" value={searchQuery} onChange={setSearchQuery} />
-          <TBranchFilter branches={branches} value={selectedBranch || null} onChange={(v) => setSelectedBranch(v ?? "")} />
           <TSearchableSelect
             label="Brand"
             value={selectedBrand === "all" ? null : selectedBrand}
@@ -645,7 +620,6 @@ export default function CompanyAssetsDashboard() {
                   <TableCell>Item</TableCell>
                   <TableCell>Item Code</TableCell>
                   <TableCell>Brand</TableCell>
-                  <TableCell>Branch</TableCell>
                   <TableCell>Status</TableCell>
                   <TableCell>Source</TableCell>
                   <TableCell>GRN No</TableCell>
@@ -675,7 +649,6 @@ export default function CompanyAssetsDashboard() {
                       </TableCell>
                       <TableCell>{asset.item_code || "-"}</TableCell>
                       <TableCell>{brandName || getProductBrandName(product) || "-"}</TableCell>
-                      <TableCell>{asset.branch_code}</TableCell>
                       <TableCell>
                         <AssetStatusChip status={asset.status} />
                       </TableCell>

@@ -46,6 +46,7 @@ from app.modules.inventory.lots import split_lot
 from app.modules.inventory.models import SalesStock, StockCount, StockCountLine
 from app.modules.materials.models import Material, MaterialCategory
 from app.utils.csv_export import build_csv_response
+from app.common.site import MAIN_SITE, doc_prefix
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -60,7 +61,7 @@ _Qty = Field(None, ge=0, max_digits=18, decimal_places=3)
 
 
 class StockCountCreate(BaseModel):
-    branch_code: str = Field(..., min_length=1, max_length=200)
+    branch_code: str = Field(MAIN_SITE, min_length=1, max_length=200)
     location_id: Optional[int] = None
     category_id: Optional[int] = None
     remark: Optional[str] = Field(None, max_length=2000)
@@ -144,7 +145,7 @@ def _require_counting(count: StockCount) -> None:
 
 
 def _next_count_no(db: Session, branch_code: str) -> str:
-    prefix = f"SC-{branch_code or 'HQ'}-{str(tz.year())[-2:]}"
+    prefix = f"{doc_prefix('SC', branch_code or MAIN_SITE)}-{str(tz.year())[-2:]}"
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:p))"), {"p": prefix})
     last = (db.query(StockCount.count_no).filter(StockCount.count_no.like(f"{prefix}%"))
             .order_by(StockCount.id.desc()).first())
@@ -375,7 +376,7 @@ def create_stock_count(
     if body.location_id:
         loc = db.get(Locations, body.location_id)
         if loc is None or loc.branch_code != branch_code:
-            raise _bad("The location does not belong to this branch")
+            raise _bad("Location not found")
     if body.category_id and not db.get(MaterialCategory, body.category_id):
         raise _bad("Item category not found")
 
@@ -386,8 +387,8 @@ def create_stock_count(
         overlap = overlap.filter(or_(StockCount.location_id.is_(None), StockCount.location_id == body.location_id))
     open_count = overlap.order_by(StockCount.id).first()
     if open_count:
-        raise _bad(f"Stock count {open_count.count_no} is still open for this branch"
-                   f"{' / location' if open_count.location_id else ''}; post or cancel it first",
+        raise _bad(f"Stock count {open_count.count_no} is still open"
+                   f"{' for this location' if open_count.location_id else ''}; post or cancel it first",
                    status.HTTP_409_CONFLICT)
 
     rows_q = (
@@ -402,8 +403,8 @@ def create_stock_count(
         rows_q = rows_q.filter(Material.category_id == body.category_id)
     rows = rows_q.order_by(Material.item_code, SalesStock.location_id, SalesStock.batch_no, SalesStock.id).all()
     if not rows:
-        raise _bad("There is no available stock to count for this branch"
-                   f"{', location' if body.location_id else ''}{' and category' if body.category_id else ''}")
+        raise _bad("There is no available stock to count"
+                   f"{' in this location' if body.location_id else ''}{' for this category' if body.category_id else ''}")
 
     count = StockCount(
         count_no=_next_count_no(db, branch_code), branch_code=branch_code, location_id=body.location_id,
@@ -479,7 +480,7 @@ def add_found_line(
         raise _bad(f"'{item.name}' is not in this count's item category")
     loc = db.get(Locations, body.location_id)
     if loc is None or loc.branch_code != count.branch_code:
-        raise _bad("The location does not belong to this count's branch")
+        raise _bad("Location not found")
     if count.location_id and body.location_id != count.location_id:
         raise _bad("This count covers one location only")
     _whole(body.counted_quantity)

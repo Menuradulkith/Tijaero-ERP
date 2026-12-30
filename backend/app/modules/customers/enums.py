@@ -1,5 +1,11 @@
 from enum import Enum
 
+class CustomerAddressType(str, Enum):
+    BILLING = "billing"
+    SHIPPING = "shipping"
+    WAREHOUSE = "warehouse"
+
+
 class CustomerType(str, Enum):
     INDIVIDUAL = "individual"
     BUSINESS = "business"

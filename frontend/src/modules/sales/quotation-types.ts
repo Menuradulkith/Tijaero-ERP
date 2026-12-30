@@ -3,20 +3,19 @@
 export type QuoteType = 'quotation';
 
 export type QuoteStatus =
-  | 'draft'
+  | 'created'
   | 'pending_approval'
   | 'submitted'
   | 'under_review'
   | 'approved'
   | 'sent'
+  | 'confirmed'
   | 'accepted'
   | 'rejected'
   | 'expired'
   | 'partially_processed'
   | 'completed'
-  | 'so_created'
-  | 'cancelled'
-  | 'revised';
+  | 'so_created';
 
 export type DiscountType = 'none' | 'percentage' | 'fixed';
 export type TaxMode = 'none' | 'inclusive' | 'exclusive';
@@ -66,10 +65,7 @@ export interface SalesQuote {
   id: number;
   quote_no: string;
   quote_type: QuoteType;
-  branch_code: string;
   customer_id: number;
-  sale_rep_id: number;
-  customer_agent_id?: number;
 
   // Discount & Tax (persisted)
   discount_type?: DiscountType;
@@ -79,8 +75,13 @@ export interface SalesQuote {
 
   created_date: string;
   created_date_time: string;
+  /** Shown as "Expiry Date". */
   valid_until: string;
-  expected_delivery_date?: string;
+  /** Shown as "Requested Delivery Date". */
+  expected_delivery_date?: string | null;
+  /** Days after invoicing; 0 = due on receipt. */
+  payment_term_days?: number | null;
+  shipment_method?: string | null;
 
   status: QuoteStatus;
   approval: boolean;
@@ -141,8 +142,6 @@ export interface RelatedPurchaseOrderSummary {
 
 export interface SalesQuoteDetail extends SalesQuoteWithItems {
   customer_name?: string;
-  customer_agent_name?: string;
-  sale_rep_name?: string;
   converted_invoice_no?: string;
   related_purchase_orders: RelatedPurchaseOrderSummary[];
 }
@@ -151,12 +150,14 @@ export interface SalesQuoteDetail extends SalesQuoteWithItems {
 
 export interface SalesQuoteCreate {
   quote_type: QuoteType;
-  branch_code: string;
   customer_id: number;
-  sale_rep_id: number;
-  customer_agent_id?: number;
+  /** Shown as "Expiry Date". */
   valid_until: string;
-  expected_delivery_date?: string;
+  /** Shown as "Requested Delivery Date". */
+  expected_delivery_date?: string | null;
+  /** Days after invoicing; 0 = due on receipt. */
+  payment_term_days?: number | null;
+  shipment_method?: string | null;
 
   discount_type?: DiscountType;
   discount_value?: number;
@@ -173,12 +174,13 @@ export interface SalesQuoteCreate {
 
 export interface SalesQuoteUpdate {
   expected_version?: string;
-  branch_code?: string;
   customer_id?: number;
-  sale_rep_id?: number;
-  customer_agent_id?: number;
   valid_until?: string;
-  expected_delivery_date?: string;
+  /** Shown as "Requested Delivery Date". */
+  expected_delivery_date?: string | null;
+  /** Days after invoicing; 0 = due on receipt. */
+  payment_term_days?: number | null;
+  shipment_method?: string | null;
 
   discount_type?: DiscountType;
   discount_value?: number;
@@ -222,18 +224,6 @@ export interface ConvertToInvoiceResponse {
   message: string;
 }
 
-export interface CreateRevisionRequest {
-  remarks?: string;
-}
-
-export interface CreateRevisionResponse {
-  original_quote_id: number;
-  original_quote_no: string;
-  new_quote_id: number;
-  new_quote_no: string;
-  revision_number: number;
-  message: string;
-}
 
 // ==================== List/Filter Types ====================
 
@@ -249,8 +239,6 @@ export interface SalesQuoteFilter {
   quote_type?: QuoteType;
   status?: QuoteStatus;
   customer_id?: number;
-  sale_rep_id?: number;
-  branch_code?: string;
   date_from?: string;
   date_to?: string;
   is_expired?: boolean;
@@ -283,16 +271,13 @@ export interface StockAvailabilityItem {
   product_name?: string;
   requested_quantity: number;
   available_quantity: number;
-  current_branch_available: number;
   is_sufficient: boolean;
-  other_branches?: Array<{ branch_code: string; available_quantity: number }>;
   /** Partial availability: requested_quantity minus what's already in stock. */
   to_purchase_quantity: number;
 }
 
 export interface StockAvailabilityResponse {
   quote_id: number;
-  branch_code: string;
   items: StockAvailabilityItem[];
   all_sufficient: boolean;
 }
@@ -313,9 +298,14 @@ export interface ProcurementSummaryItem {
   to_purchase_quantity: number;
 }
 
+/** What one of a product costs; null when no cost is known. Only for users with cost_price:view. */
+export interface QuoteUnitCost {
+  product_id: number;
+  unit_cost: number | null;
+}
+
 export interface ProcurementSummaryResponse {
   quote_id: number;
-  branch_code: string;
   items: ProcurementSummaryItem[];
 }
 

@@ -1,11 +1,9 @@
 from app.api.v1 import health
 from app.auth.api import router as auth_router
-from app.modules.branches.api import router as branches_router
 from app.modules.chat_agent.api import router as chat_agent_router
 from app.modules.common.api import router as common_router
 from app.modules.communication.api import router as communication_router
 from app.modules.customers.api import router as customers_router
-from app.modules.customers.commission_api import router as commissions_router
 from app.modules.finance.accounting_api import router as accounting_router
 from app.modules.finance.api import router as finance_router
 from app.modules.groups.api import router as groups_router
@@ -48,9 +46,6 @@ api_router.include_router(users_router)
 api_router.include_router(groups_router)
 api_router.include_router(permissions_router)
 
-api_router.include_router(
-    commissions_router, prefix="/customers/commissions", tags=["agent-commissions"]
-)
 api_router.include_router(customers_router, prefix="/customers", tags=["customers"])
 api_router.include_router(warehouse_stock_router, prefix="/inventory/warehouse-stock", tags=["inventory"])
 api_router.include_router(stock_count_router, prefix="/inventory/stock-counts", tags=["inventory"])
@@ -87,7 +82,6 @@ api_router.include_router(peek_router)
 api_router.include_router(communication_router, prefix="/communication", tags=["communication"])
 api_router.include_router(hr_core_router)
 api_router.include_router(hr_core_employee_router, prefix="/employees", tags=["employees"])
-api_router.include_router(branches_router)
 api_router.include_router(chat_agent_router)
 
 api_router.include_router(health.router, prefix="/health", tags=["health"])

@@ -53,6 +53,7 @@ from app.modules.purchasing.models import (
     SupplierAdvancePayment,
     SupplierAdvanceApplication,
 )
+from app.common.site import MAIN_SITE, doc_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +70,9 @@ class PurchaseInvoiceService:
         generation in PurchasingOrderRepository) so that concurrent requests
         cannot read the same last sequence number and produce a duplicate.
         """
-        branch_code = branch_code or "HQ"
+        branch_code = branch_code or MAIN_SITE
         year = tz.today().year
-        prefix = f"PI-{branch_code}-{year}-"
+        prefix = f"{doc_prefix('PI', branch_code)}-{year}-"
         # Serialise number generation; lock is released automatically at
         # transaction end (xact lock), so no manual release is needed.
         self.db.execute(
@@ -136,7 +137,7 @@ class PurchaseInvoiceService:
             .join(PurchasingReturn, PurchasingReturnItems.purchasingreturn_id == PurchasingReturn.id)
             .filter(
                 PurchasingReturn.goodreceivednote_id == grn_id,
-                PurchasingReturn.status.in_(("pending", "approved")),
+                PurchasingReturn.status.in_(("draft", "pending", "approved")),
             )
             .group_by(PurchasingReturnItems.material_id, PurchasingReturnItems.product_id)
             .all()

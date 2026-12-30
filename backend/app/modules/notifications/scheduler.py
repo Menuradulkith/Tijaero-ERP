@@ -1,4 +1,4 @@
-"""Daily operational digests.
+"""Daily operational digests, and the hourly expiry of quotations.
 
 There is no job runner in the project. A daemon thread started with the app
 checks once an hour and sends the low-stock, receivables, and material-shortage
@@ -29,10 +29,26 @@ def _loop() -> None:
     time.sleep(45)
     while True:
         try:
+            expire_quotations()
+        except Exception:
+            logger.exception("Expiring quotations failed")
+        try:
             run_due_digests()
         except Exception:
             logger.exception("Notification digest scheduler failed")
         time.sleep(3600)
+
+
+def expire_quotations() -> int:
+    """Set quotations past their expiry date to expired, also when nobody opens the Quotations page."""
+    from app.db.session import SessionLocal
+    from app.modules.sales.quotation_service import sales_quote_service
+
+    db = SessionLocal()
+    try:
+        return sales_quote_service.mark_expired_quotes(db)
+    finally:
+        db.close()
 
 
 def run_due_digests() -> bool:

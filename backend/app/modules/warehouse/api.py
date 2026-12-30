@@ -5,7 +5,7 @@ from datetime import date
 from app.db.session import get_db
 from app.auth.models import User
 from app.auth.dependencies import get_current_user, get_user_branch_filter, validate_branch_access
-from app.auth.rbac import Permissions, require_permission
+from app.auth.rbac import Permissions, require_any_permission, require_permission
 from app.core import timezone as tz
 from . import schemas, service
 from .models import ItemReceiveNote, ItemTransferNoteApproved, ItemTransferNoteItems
@@ -75,9 +75,7 @@ def create_transfer_note(
         transfer_note, user_id=current_user.id
     )
 
-    # Notify the originating branch, and the receiving branch about incoming stock.
     from app.modules.notifications import dispatcher as notify
-    from app.modules.common.models import Locations
 
     notify.branch(
         created.branch_code,
@@ -89,21 +87,6 @@ def create_transfer_note(
         exclude_user_id=current_user.id,
     )
 
-    dest_branch = (
-        db.query(Locations.branch_code)
-        .filter(Locations.id == created.to_location_id)
-        .scalar()
-    )
-    if dest_branch and dest_branch != created.branch_code:
-        notify.branch(
-            dest_branch,
-            title="Incoming Stock Transfer",
-            message=f"Transfer note {created.item_transfer_note} is incoming to your branch.",
-            notification_type=notify.INFO,
-            category=notify.WAREHOUSE,
-            action_url="/warehouse/item-transfer-notes",
-            exclude_user_id=current_user.id,
-        )
     return created
 
 @router.get("/transfer-notes/{transfer_note_id}", response_model=schemas.ItemTransferNote, dependencies=[Depends(require_permission(*Permissions.ITN_VIEW))])
@@ -165,7 +148,7 @@ def update_transfer_note(
     if not validate_branch_access(current_user, transfer_note.branch_code):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Access denied to branch: {transfer_note.branch_code}")
     transfer_note_service = service.ItemTransferNoteService(db)
-    return transfer_note_service.update_transfer_note(transfer_note_id, transfer_note)
+    return transfer_note_service.update_transfer_note(transfer_note_id, transfer_note, user_id=current_user.id)
 
 @router.delete("/transfer-notes/{transfer_note_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_permission(*Permissions.ITN_DELETE))])
 def delete_transfer_note(transfer_note_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -396,6 +379,37 @@ def dispatch_transfer_note(
     dispatched = transfer_service.dispatch_transfer_note(transfer_note_id)
     _notify_transfer(db, dispatched, current_user.id, "Stock transfer dispatched", f"Transfer note {dispatched.item_transfer_note} is on the way.", "info")
     return dispatched
+
+
+@router.post("/transfer-notes/{transfer_note_id}/submit", response_model=schemas.ItemTransferNote, dependencies=[Depends(require_any_permission(Permissions.ITN_CREATE, Permissions.ITN_UPDATE))])
+def submit_transfer_note(
+    transfer_note_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Submit a draft transfer note for approval."""
+    _ensure_itn_access(db, current_user, transfer_note_id, side="sender")
+    created = service.ItemTransferNoteService(db).submit_transfer_note(transfer_note_id, user_id=current_user.id)
+
+    from app.modules.common.models import Locations
+    from app.modules.notifications import dispatcher as notify
+
+    dest_branch = (
+        db.query(Locations.branch_code)
+        .filter(Locations.id == created.to_location_id)
+        .scalar()
+    )
+    if dest_branch and dest_branch != created.branch_code:
+        notify.branch(
+            dest_branch,
+            title="Incoming Stock Transfer",
+            message=f"Transfer note {created.item_transfer_note} is incoming to your branch.",
+            notification_type=notify.INFO,
+            category=notify.WAREHOUSE,
+            action_url="/warehouse/item-transfer-notes",
+            exclude_user_id=current_user.id,
+        )
+    return created
 
 
 @router.post("/transfer-notes/{transfer_note_id}/cancel", response_model=schemas.ItemTransferNote, dependencies=[Depends(require_permission(*Permissions.ITN_UPDATE))])

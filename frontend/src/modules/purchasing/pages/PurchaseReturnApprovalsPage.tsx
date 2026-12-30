@@ -5,7 +5,7 @@
  */
 
 import { usePermission } from "@/auth/permissions";
-import { useMemo, useCallback, useState, useEffect } from "react";
+import { useMemo, useCallback, useState } from "react";
 import { formatDateTimeReadable } from "@/utils/formatters";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -45,7 +45,6 @@ import {
   FormSection,
   EmptyState,
   fmtLKR,
-  TBranchFilter,
   TStatusFilter,
   RETURN_STATUS_FILTER_OPTIONS,
   getStatusProps,
@@ -66,7 +65,6 @@ import { useReferenceData, ProductRef } from "@/hooks";
 import LineItemLink from "@/modules/purchasing/components/LineItemLink";
 import { lineItemCode, lineItemName, lineItemUom } from "@/modules/purchasing/utils/itemDisplay";
 import ApproverAuthDialog from "../../purchasing/components/ApproverAuthDialog";
-// OPTIMIZED: Removed productsApi, branchApi imports - using aggregated endpoint
 import { PurchasingReturn, PurchasingReturnWithItems, GoodReceivedNote } from "@/modules/purchasing/types";
 
 // A return row as shown in the browse table, with the GRN number looked up
@@ -90,7 +88,6 @@ export default function PurchaseReturnApprovalsPage() {
 
   // Filter states (applied - drives the actual list filtering)
   const [filterStatus, setFilterStatus] = useState<string | null>("pending"); // Default to pending
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
   const [filterRequestedBy, setFilterRequestedBy] = useState("");
@@ -101,35 +98,21 @@ export default function PurchaseReturnApprovalsPage() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
 
-  // OPTIMIZED: Single API call for products and branches (was 2 calls)
-  const { data: refData, filteredBranches, defaultBranchCode } = useReferenceData(["products", "branches"]);
+  const { data: refData } = useReferenceData(["products"]);
   const products = refData?.products || [];
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
     setFilterDateFrom("");
     setFilterDateTo("");
     setFilterRequestedBy("");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   // Fetch returns
   const { data: returns = [], isLoading, refetch } = useQuery({
     queryKey: ["purchaseReturns"],
     queryFn: () => purchaseReturnsApi.getAll(),
-    enabled: branchResolved,
   });
 
   // Fetch GRNs
@@ -156,10 +139,6 @@ export default function PurchaseReturnApprovalsPage() {
     let filtered = returns.filter((ret) => {
       // Status filter
       if (filterStatus && ret.status?.toLowerCase() !== filterStatus.toLowerCase()) {
-        return false;
-      }
-      // Branch filter
-      if (filterBranch && ret.branch_code !== filterBranch) {
         return false;
       }
       // Requested date range filter (added_date = when the return was created)
@@ -192,7 +171,7 @@ export default function PurchaseReturnApprovalsPage() {
     });
 
     return filtered;
-  }, [returns, searchQuery, grnMap, filterStatus, filterBranch, filterDateFrom, filterDateTo, filterRequestedBy]);
+  }, [returns, searchQuery, grnMap, filterStatus, filterDateFrom, filterDateTo, filterRequestedBy]);
 
   // Handle selection
   const handleSelectReturn = useCallback(async (ret: PurchasingReturn) => {
@@ -264,11 +243,6 @@ export default function PurchaseReturnApprovalsPage() {
     return g ? g.good_received_no : `GRN-${grnId}`;
   };
 
-  const getBranchDisplay = (branchCode: string) => {
-    const branch = branches.find((b) => b.branch_code === branchCode);
-    return branch ? `${branch.branch_code} - ${branch.branch_name}` : branchCode;
-  };
-
   // The table sorts by whichever column the user clicks; the GRN column
   // displays a looked-up number rather than the raw GRN id, so it needs
   // that number as its own field for the grid to sort on correctly.
@@ -305,11 +279,6 @@ export default function PurchaseReturnApprovalsPage() {
         header: "Supplier",
         flex: 1,
         minWidth: 180,
-      },
-      {
-        field: "branch_code",
-        header: "Branch",
-        width: 110,
       },
       { field: "reason", header: "Reason", width: 150, valueGetter: (_v: unknown, row: ReturnApprovalRow) => row.reason || "-" },
       { field: "total_quantity", header: "Units", width: 90, type: "number" },
@@ -458,7 +427,6 @@ export default function PurchaseReturnApprovalsPage() {
                 value={new Date(selectedReturn.added_date).toLocaleDateString()}
                 disabled
               />
-              <TextField label="Branch" size="small" value={getBranchDisplay(selectedReturn.branch_code)} disabled />
               <TextField label="Status" size="small" value={selectedReturn.status} disabled />
               {selectedReturn.approved_date && (
                 <TextField
@@ -472,7 +440,7 @@ export default function PurchaseReturnApprovalsPage() {
 
             {/* GRN Information */}
             {grn && (
-              <FormSection title="GRN Information" columns={2}>
+              <FormSection title="GRN Information" columns={3}>
                 <TextField label="GRN Number" size="small" value={grn.good_received_no} disabled />
                 <TextField label="Supplier Invoice" size="small" value={grn.supplier_invoice_no || "N/A"} disabled />
                 <TextField
@@ -481,7 +449,6 @@ export default function PurchaseReturnApprovalsPage() {
                   value={new Date(grn.good_received_date).toLocaleDateString()}
                   disabled
                 />
-                <TextField label="Branch" size="small" value={getBranchDisplay(grn.branch_code)} disabled />
               </FormSection>
             )}
 
@@ -674,7 +641,7 @@ export default function PurchaseReturnApprovalsPage() {
             Back to Return Approvals
           </Button>
         ) : (
-          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterDateFrom || filterDateTo || filterRequestedBy)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterDateFrom || filterDateTo || filterRequestedBy)} onClear={handleClearFilters}>
             <TSearchField label="Search returns" value={searchQuery} onChange={setSearchQuery} />
             <TStatusFilter
               label="Status"
@@ -682,7 +649,6 @@ export default function PurchaseReturnApprovalsPage() {
               value={filterStatus}
               onChange={setFilterStatus}
             />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             <TDatePicker label="Date From" value={filterDateFrom} onChange={(v) => setFilterDateFrom(v ?? "")} />
             <TDatePicker label="Date To" value={filterDateTo} onChange={(v) => setFilterDateTo(v ?? "")} />
             <TSearchField label="Requested By" value={filterRequestedBy} onChange={setFilterRequestedBy} />

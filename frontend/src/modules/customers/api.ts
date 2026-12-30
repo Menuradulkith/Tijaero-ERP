@@ -1,15 +1,16 @@
 import apiClient from "@/api/client";
 import {
   Customer,
-  CustomerContactPerson,
-  CustomerContactPersonCreate,
-  CustomerContactPersonUpdate,
+  CustomerAgent,
+  ShippingAgent,
   CustomerCreate,
   CustomerUpdate,
   CustomerCreditsSettle,
   CustomerCreditsSettleCreate,
   CustomerCreditsSettleWithTransactions,
 } from "./types";
+import { normalizePhone } from "@/components/tijaero";
+import { cleanAddresses } from "./addresses";
 
 // Type definitions for credit management responses
 export interface CustomerCreditSummary {
@@ -120,7 +121,15 @@ const cleanCustomerData = (data: CustomerCreate | CustomerUpdate) => {
   return {
     ...data,
     email: data.email?.trim() || null,
-    home_contact_number: data.home_contact_number?.trim() || null,
+    extra_contact_numbers: data.extra_contact_numbers?.map(normalizePhone).filter(Boolean),
+    contact_person_title: data.contact_person_title?.trim() || null,
+    contact_person_name: data.contact_person_name?.trim() || null,
+    contact_person_designation: data.contact_person_designation?.trim() || null,
+    contact_person_phone: normalizePhone(data.contact_person_phone) || null,
+    contact_person_email: data.contact_person_email?.trim() || null,
+    incoterm: data.incoterm || null,
+    shipment_method: data.shipment_method || null,
+    shipping_agent_existing: undefined, // form only
     company_name: data.company_name?.trim() || null,
     tax_registration_number: data.tax_registration_number?.trim() || null,
     vat_registration_number: data.vat_registration_number?.trim() || undefined,
@@ -128,18 +137,6 @@ const cleanCustomerData = (data: CustomerCreate | CustomerUpdate) => {
     birthdate: data.birthdate?.trim() || null,
     id_card_number: data.id_card_number?.trim() || null,
     passport_no: data.passport_no?.trim() || null,
-    billing_address_line1: data.billing_address_line1?.trim() || null,
-    billing_address_line2: data.billing_address_line2?.trim() || null,
-    billing_city: data.billing_city?.trim() || null,
-    billing_state: data.billing_state?.trim() || null,
-    billing_postal_code: data.billing_postal_code?.trim() || null,
-    shipping_address_line1: data.shipping_address_line1?.trim() || null,
-    shipping_address_line2: data.shipping_address_line2?.trim() || null,
-    shipping_city: data.shipping_city?.trim() || null,
-    shipping_state: data.shipping_state?.trim() || null,
-    shipping_postal_code: data.shipping_postal_code?.trim() || null,
-    payment_address: data.payment_address?.trim() || null,
-    delivery_address: data.delivery_address?.trim() || null,
     bank_details: data.bank_details?.trim() || null,
     bank_account_name: data.bank_account_name?.trim() || null,
     bank_name: data.bank_name?.trim() || null,
@@ -152,15 +149,10 @@ const cleanCustomerData = (data: CustomerCreate | CustomerUpdate) => {
     correspondent_bank_swift_code: data.correspondent_bank_swift_code?.trim() || null,
     correspondent_bank_iban: data.correspondent_bank_iban?.trim() || null,
     name_in_cheque_card: data.name_in_cheque_card?.trim() || null,
+    agent_user_id: data.agent_user_id ?? null,
+    addresses: data.addresses && cleanAddresses(data.addresses),
   };
 };
-
-// Empty strings from the form become null so optional fields (notably email,
-// which the backend validates) are cleared rather than rejected.
-const cleanContactPerson = <T extends object>(data: T) =>
-  Object.fromEntries(
-    Object.entries(data).map(([k, v]) => [k, v === "" ? null : v])
-  );
 
 export interface PagedCustomers {
   items: Customer[];
@@ -177,8 +169,10 @@ export const customersApi = {
     size: number;
     q?: string;
     active?: boolean;
+    draft?: boolean;
+    pending?: boolean;
     customer_type?: string;
-    agent?: boolean;
+    agent_user_id?: number;
     sort_by?: string;
     order?: "asc" | "desc";
   }) => {
@@ -208,33 +202,17 @@ export const customersApi = {
     return response.data;
   },
 
-  getContactPersons: async (customerId: number) => {
-    const response = await apiClient.get<CustomerContactPerson[]>(
-      `/customers/${customerId}/contact-persons`
-    );
+  /** Sales users who can be picked as a customer's agent. */
+  getAgents: async () => {
+    const response = await apiClient.get<CustomerAgent[]>("/customers/agents");
     return response.data;
   },
 
-  createContactPerson: async (customerId: number, data: CustomerContactPersonCreate) => {
-    const response = await apiClient.post<CustomerContactPerson>(
-      `/customers/${customerId}/contact-persons`,
-      cleanContactPerson(data)
-    );
+  /** Freight companies already created, for any customer. */
+  getShippingAgents: async () => {
+    const response = await apiClient.get<ShippingAgent[]>("/customers/shipping-agents");
     return response.data;
   },
-
-  updateContactPerson: async (
-    customerId: number,
-    contactId: number,
-    data: CustomerContactPersonUpdate
-  ) => {
-    const response = await apiClient.patch<CustomerContactPerson>(
-      `/customers/${customerId}/contact-persons/${contactId}`,
-      cleanContactPerson(data)
-    );
-    return response.data;
-  },
-
 
   create: async (data: CustomerCreate) => {
     const cleanData = cleanCustomerData(data);
@@ -245,6 +223,23 @@ export const customersApi = {
   update: async (id: number, data: CustomerUpdate) => {
     const cleanData = cleanCustomerData(data);
     const response = await apiClient.put<Customer>(`/customers/${id}`, cleanData);
+    return response.data;
+  },
+
+  /** Active <-> inactive only. Not `update`: that one sends every missing field as null and would clear it. */
+  setActive: async (customer: Pick<Customer, "id" | "version">, active: boolean) => {
+    const response = await apiClient.put<Customer>(`/customers/${customer.id}`, {
+      active,
+      expected_version: customer.version,
+    });
+    return response.data;
+  },
+
+  /** Send a complete draft for approval. */
+  submit: async (customer: Pick<Customer, "id" | "version">) => {
+    const response = await apiClient.post<Customer>(`/customers/${customer.id}/submit`, {
+      expected_version: customer.version,
+    });
     return response.data;
   },
 
@@ -349,7 +344,6 @@ export const customersApi = {
     date_from?: string;
     date_to?: string;
     customer_id?: number;
-    branch_code?: string;
   }) => {
     const response = await apiClient.get<CustomerPaymentReport>(
       "/customers/payments/report",
@@ -360,7 +354,6 @@ export const customersApi = {
 
   getOutstandingDocuments: async (params?: {
     customer_id?: number;
-    branch_code?: string;
   }) => {
     const response = await apiClient.get<OutstandingDocumentsReport>(
       "/customers/outstanding-documents",
@@ -380,7 +373,6 @@ export interface CustomerPaymentReportItem {
   invoice_refs: string;
   payment_method: string;
   amount: number;
-  branch_code: string;
   remarks: string;
 }
 
@@ -409,7 +401,6 @@ export interface OutstandingDocumentItem {
   due_date: string;
   days_overdue: number;
   is_overdue: boolean;
-  branch_code: string;
 }
 
 export interface OutstandingDocumentSummary {

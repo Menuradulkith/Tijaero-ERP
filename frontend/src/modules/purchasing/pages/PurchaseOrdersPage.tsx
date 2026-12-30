@@ -14,7 +14,6 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import CompareArrowsIcon from "@mui/icons-material/CompareArrows";
 import DeleteIcon from "@mui/icons-material/Delete";
-import EditIcon from "@mui/icons-material/Edit";
 import HistoryIcon from "@mui/icons-material/History";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
@@ -50,6 +49,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink, useLocation, useSearchParams } from "react-router-dom";
 // Import tijaero components
 import {
+  TEditButton,
     ActionToolbar,
     canPrintDocument,
     DetailPanelHeader,
@@ -62,7 +62,6 @@ import {
     showErrorToast,
     showSuccessToast,
     showWarningToast,
-    TBranchFilter,
     TConfirmDialog,
     TDataGrid,
     type TDataGridColumn,
@@ -74,6 +73,7 @@ import {
     TStatusFilter,
     PO_STATUS_FILTER_OPTIONS,
     useCrudMutation,
+    TSubmitForApprovalButton,
     useMasterDetailState,
     useTConfirmDialog,
     TActivityHistoryPanel,
@@ -82,7 +82,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { purchaseOrdersApi, suppliersApi, supplierItemsApi } from "@/modules/purchasing/api";
 import { EntityLink, EntityPeekButton } from "@/components/tijaero/peek";
 import { findMoqShortfalls, formatMoqMessage } from "@/modules/purchasing/utils/moq";
@@ -93,9 +92,7 @@ import PurchaseOrderCreateWizard, {
   type PurchaseOrderWizardHandle,
   type PurchaseOrderWizardState,
 } from "@/modules/purchasing/components/PurchaseOrderCreateWizard";
-// OPTIMIZED: Removed individual imports for productsApi, branchApi - using aggregated endpoint
 import {
-    DailyPOLimitCheck,
     PurchasingOrder,
     PurchasingOrderCreate,
     PurchasingOrderItemCreate,
@@ -116,25 +113,6 @@ import SaveIcon from "@mui/icons-material/Save";
 import { todayISO } from "@/utils/formatters";
 // Status options are now imported from common components (PO_STATUS_OPTIONS)
 
-/** Preview the next sequential number using the same format as the backend */
-const getNextNumber = (prefix: string, existing: { no: string }[], branchCode?: string): string => {
-  const year = new Date().getFullYear();
-  const yy = String(year).slice(-2);
-  const actualBranch = branchCode || "MAIN";
-  const fullPrefix = `${prefix}-${actualBranch}-${yy}`;
-  let maxSeq = 0;
-  for (const item of existing) {
-    if (item.no?.startsWith(fullPrefix)) {
-      const lastPart = item.no.split("-").pop() || "";
-      if (lastPart.length > 2) {
-        const seq = parseInt(lastPart.slice(2), 10);
-        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
-      }
-    }
-  }
-  return `${fullPrefix}${String(maxSeq + 1).padStart(6, "0")}`;
-};
-
 // Extended form type to include editable status fields
 interface PurchaseOrderFormData extends PurchasingOrderCreate {
   status?: string;
@@ -146,7 +124,6 @@ const normalizePurchaseOrderPaymentMethod = (_method?: string | null): string =>
 
 const INITIAL_FORM_DATA: PurchaseOrderFormData = {
   purchasing_order_no: "",
-  branch_code: "",
   payment_method: "Credit",
   purchasing_order_date: todayISO(),
   good_received_note_date: todayISO(),
@@ -205,7 +182,6 @@ const resetFormFromOrder = (
   order: PurchasingOrder | PurchasingOrderWithItems,
 ): PurchaseOrderFormData => ({
   purchasing_order_no: order.purchasing_order_no,
-  branch_code: order.branch_code,
   payment_method: normalizePurchaseOrderPaymentMethod(order.payment_method),
   purchasing_order_date: order.purchasing_order_date?.split("T")[0] || "",
   good_received_note_date: order.good_received_note_date?.split("T")[0] || "",
@@ -257,12 +233,6 @@ export default function PurchaseOrdersPage() {
   // Validation state - track which fields have been touched/blurred
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
-  // Daily PO limit warning dialog state
-  const [dailyLimitWarningOpen, setDailyLimitWarningOpen] = useState(false);
-  const [dailyLimitInfo, setDailyLimitInfo] =
-    useState<DailyPOLimitCheck | null>(null);
-  const [isDailyLimitExceeded, setIsDailyLimitExceeded] = useState(false);
-
   // Credit warning state
   const [creditWarning, setCreditWarning] = useState<{
     show: boolean;
@@ -277,7 +247,6 @@ export default function PurchaseOrdersPage() {
   };
 
   // Filter states (applied - drives the actual list filtering)
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterSupplier, setFilterSupplier] = useState<number | null>(null);
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
 
@@ -452,19 +421,12 @@ export default function PurchaseOrdersPage() {
     [handleSelectOrder, selectedOrder?.id],
   );
 
-  // OPTIMIZED: Fetch suppliers separately (has complex filters) but use aggregated endpoint for products/branches
   const canViewSuppliers = hasPermission(user, "suppliers", "view");
   const { data: suppliers } = useQuery({
     queryKey: ["suppliers"],
     queryFn: () => suppliersApi.getAll(),
     enabled: canViewSuppliers,
   });
-
-  const {
-    filteredBranches,
-    defaultBranchCode,
-  } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
 
   // The PO's supplier's item price list (Supplier -> Items, the same links as
   // the Item Catalog's Suppliers tab). Purchasing buys these items only: the
@@ -506,9 +468,9 @@ export default function PurchaseOrdersPage() {
     [lineItems],
   );
   const { data: availableStockByItem } = useQuery({
-    queryKey: ["po-available-stock", formData.branch_code, lineItemMaterialIds],
-    queryFn: () => purchaseOrdersApi.getAvailableStock(lineItemMaterialIds, formData.branch_code),
-    enabled: !!formData.branch_code && lineItemMaterialIds.length > 0,
+    queryKey: ["po-available-stock", lineItemMaterialIds],
+    queryFn: () => purchaseOrdersApi.getAvailableStock(lineItemMaterialIds),
+    enabled: lineItemMaterialIds.length > 0,
   });
   const getAvailableQty = useCallback(
     (materialId: number) => availableStockByItem?.[materialId] ?? 0,
@@ -583,25 +545,14 @@ export default function PurchaseOrdersPage() {
     setCompareSuppliersFor(null);
   }, [compareSuppliersFor]);
 
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
     setFilterSupplier(null);
     setFilterStatus(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   // Server-side paging: the grid fetches only the visible page; search, the
-  // branch / supplier / status filters and column sorting run in the database
+  // supplier / status filters and column sorting run in the database
   // and the API returns the total for the footer ("1-25 of N").
   const [paging, setPaging] = useState<GridPaginationModel>({ page: 0, pageSize: 25 });
   const [sort, setSort] = useState<{ field: string; sort: "asc" | "desc" } | null>(null);
@@ -610,7 +561,7 @@ export default function PurchaseOrdersPage() {
   // Any change to the search, a filter or the sort starts again from page 1.
   useEffect(() => {
     setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 }));
-  }, [debouncedSearch, filterBranch, filterSupplier, filterStatus, sort]);
+  }, [debouncedSearch, filterSupplier, filterStatus, sort]);
 
   const pageParams = (page: number, size: number) => ({
     page,
@@ -618,18 +569,16 @@ export default function PurchaseOrdersPage() {
     q: debouncedSearch.trim(),
     status: filterStatus ?? undefined,
     supplier_id: filterSupplier ?? undefined,
-    branch_code: filterBranch ?? undefined,
     sort_by: sort?.field,
     order: sort?.sort,
   });
 
   const { data: ordersPage, isFetching: isLoading } = useQuery({
     queryKey: [
-      "purchaseOrders", "paged", paging.page, paging.pageSize, debouncedSearch.trim(), filterBranch, filterSupplier, filterStatus,
+      "purchaseOrders", "paged", paging.page, paging.pageSize, debouncedSearch.trim(), filterSupplier, filterStatus,
       sort?.field, sort?.sort,
     ],
     queryFn: () => purchaseOrdersApi.getPage(pageParams(paging.page, paging.pageSize)),
-    enabled: branchResolved,
     placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
   });
@@ -650,26 +599,12 @@ export default function PurchaseOrdersPage() {
   // The server assigns the number when the order is saved.
   const nextPONumber = "Assigned on save";
 
-  // Check daily PO limit for a branch
-  const checkDailyLimit = useCallback(
-    async (branchCode: string): Promise<DailyPOLimitCheck | null> => {
-      try {
-        const limitInfo = await purchaseOrdersApi.getDailyLimit(branchCode);
-        return limitInfo;
-      } catch {
-        return null;
-      }
-    },
-    [],
-  );
-
-  // Start new order (internal, after limit check)
+  // Start new order
   const startNewOrderInternal = useCallback(() => {
     handleNewOrderBase();
     setFormData((prev) => ({
       ...prev,
       purchasing_order_no: "",
-      branch_code: defaultBranchCode || prev.branch_code,
     }));
     setLineItems([]);
     setFormStep(0);
@@ -681,9 +616,8 @@ export default function PurchaseOrdersPage() {
       breakdown: "",
       requiresApproval: false,
     }); // Clear credit warning
-  }, [handleNewOrderBase, setFormData, defaultBranchCode]);
+  }, [handleNewOrderBase, setFormData]);
 
-  // Handle new order - don't check daily limit here, check when branch is selected
   const handleNewOrder = useCallback(async () => {
     startNewOrderInternal();
   }, [startNewOrderInternal]);
@@ -869,7 +803,7 @@ export default function PurchaseOrdersPage() {
     mutationFn: purchaseOrdersApi.create,
     invalidateQueryKeys: [["purchaseOrders"]],
     successMessage:
-      "Purchase order created successfully. Status set to 'Pending Approval' - requires manager approval.",
+      "Purchase order saved as a draft. Submit it for approval when it is ready.",
     errorMessage: "Failed to create purchase order",
     onSuccess: (newOrder) => {
       setIsCreating(false);
@@ -1064,7 +998,6 @@ export default function PurchaseOrdersPage() {
 
       // Send full update data
       const updateData: any = {
-        branch_code: formData.branch_code,
         payment_method: formData.payment_method,
         purchasing_order_date: formData.purchasing_order_date || null,
         good_received_note_date: formData.good_received_note_date || null,
@@ -1150,9 +1083,6 @@ export default function PurchaseOrdersPage() {
     switch (fieldName) {
       case "purchasing_order_no":
         break;
-      case "branch_code":
-        if (!formData.branch_code) return "Branch is required";
-        break;
       case "first_suppliers_id":
         if (!formData.first_suppliers_id || formData.first_suppliers_id === 0)
           return "Primary supplier is required";
@@ -1189,8 +1119,7 @@ export default function PurchaseOrdersPage() {
     : formData.purchasing_order_no;
   const isOrderInfoStepValid =
     formData.first_suppliers_id > 0 &&
-    effectivePONumber &&
-    formData.branch_code;
+    effectivePONumber;
 
   // Items step validation: at least one line, each with an item and a quantity
   const isProductsStepValid =
@@ -1199,7 +1128,7 @@ export default function PurchaseOrdersPage() {
 
   // Full form validation (both steps)
   const isFormValid =
-    isProductsStepValid && isOrderInfoStepValid && !isDailyLimitExceeded;
+    isProductsStepValid && isOrderInfoStepValid;
 
   const isSaving = isPreSaveChecking || createMutation.isPending || updateMutation.isPending;
 
@@ -1233,11 +1162,6 @@ export default function PurchaseOrdersPage() {
         header: "Supplier",
         flex: 1,
         minWidth: 180,
-      },
-      {
-        field: "branch_code",
-        header: "Branch",
-        width: 110,
       },
       {
         field: "purchasing_order_date",
@@ -1397,15 +1321,13 @@ export default function PurchaseOrdersPage() {
             </Box>
           ) : selectedOrder && !isEditing ? (
             <Box sx={{ display: "flex", gap: 1 }}>
-              {canEdit && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<EditIcon />}
-                  onClick={handleStartEdit}
-                >
-                  Edit
-                </Button>
+              {selectedOrder.status === "draft" && (canCreateOrder || canUpdateOrder) && (
+                <TSubmitForApprovalButton
+                  name={`Purchase order ${selectedOrder.purchasing_order_no}`}
+                  submit={() => purchaseOrdersApi.submit(selectedOrder.id)}
+                  invalidateQueryKeys={[["purchaseOrders"]]}
+                  onSubmitted={(saved) => handleSelectOrderWithItems(saved)}
+                />
               )}
               {canShortCloseOrder && (
                 <Button
@@ -1443,6 +1365,7 @@ export default function PurchaseOrdersPage() {
                 disabledReason={`Cannot print: order is ${(selectedOrder.status || "").replace(/_/g, " ")}`}
                 onClick={() => handlePrint(selectedOrder.id)}
               />
+              {canEdit && <TEditButton onClick={handleStartEdit} />}
             </Box>
           ) : undefined
         }
@@ -1470,7 +1393,7 @@ export default function PurchaseOrdersPage() {
           <>
             {(
               <>
-                <FormSection title="Order Information" columns={3}>
+                <FormSection title="Order Information" columns={2}>
                   <TextField
                     label="PO Number"
                     size="small"
@@ -1478,56 +1401,6 @@ export default function PurchaseOrdersPage() {
                       isCreating ? nextPONumber : formData.purchasing_order_no
                     }
                     disabled
-                  />
-                  {/* Searchable Branch Dropdown */}
-                  <Autocomplete
-                    size="small"
-                    options={branches}
-                    getOptionLabel={(option) =>
-                      `${option.branch_code} - ${option.branch_name}`
-                    }
-                    value={
-                      branches.find(
-                        (b) => b.branch_code === formData.branch_code,
-                      ) || null
-                    }
-                    onChange={async (_, newValue) => {
-                      const newBranchCode = newValue?.branch_code || "";
-                      setFormData({ ...formData, branch_code: newBranchCode });
-                      handleBlur("branch_code");
-
-                      // Check daily limit for the selected branch when creating a new order
-                      if (isCreating && newBranchCode) {
-                        const limitInfo = await checkDailyLimit(newBranchCode);
-                        if (limitInfo && !limitInfo.can_create) {
-                          setDailyLimitInfo(limitInfo);
-                          setDailyLimitWarningOpen(true);
-                          setIsDailyLimitExceeded(true);
-                        } else {
-                          setIsDailyLimitExceeded(false);
-                          if (
-                            limitInfo &&
-                            limitInfo.can_create &&
-                            limitInfo.remaining <= 2
-                          ) {
-                            // Warn if only 1-2 POs remaining
-                            showWarningToast(
-                              `Only ${limitInfo.remaining} PO(s) remaining for today in this branch`,
-                            );
-                          }
-                        }
-                      }
-                    }}
-                    disabled={!isEditing && !isCreating}
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        label="Branch"
-                        required
-                        error={hasError("branch_code")}
-                        helperText={getFieldError("branch_code")}
-                      />
-                    )}
                   />
                   {/* Searchable Supplier Dropdown */}
                   <Autocomplete
@@ -1722,8 +1595,8 @@ export default function PurchaseOrdersPage() {
                         variant="body2"
                         sx={{ mt: 1, fontWeight: 500 }}
                       >
-                        This purchase order will be set to "Pending Approval"
-                        status and require manager approval.
+                        This purchase order is over the credit limit. The approver
+                        will see this when you submit it.
                       </Typography>
                     )}
                   </Alert>
@@ -2210,9 +2083,8 @@ export default function PurchaseOrdersPage() {
               Back to Purchase Orders
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterBranch || filterSupplier || filterStatus)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterSupplier || filterStatus)} onClear={handleClearFilters}>
               <TSearchField label="Search PO No" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TSupplierFilter
                 label="Supplier"
                 suppliers={suppliers || []}
@@ -2330,62 +2202,6 @@ export default function PurchaseOrdersPage() {
             }
           >
             {closeMode === "cancel" ? "Cancel Order" : "Short Close"}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Daily PO Limit Warning Dialog */}
-      <Dialog
-        open={dailyLimitWarningOpen}
-        onClose={() => setDailyLimitWarningOpen(false)}
-        maxWidth="sm"
-        fullWidth
-      >
-        <DialogTitle
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            color: "error.main",
-          }}
-        >
-          <WarningAmberIcon color="error" />
-          Daily PO Limit Reached
-        </DialogTitle>
-        <DialogContent>
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {dailyLimitInfo?.message ||
-              "You have reached the daily limit for purchase orders in this branch."}
-          </Alert>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mt: 2 }}>
-            <Typography variant="body2">
-              <strong>Branch:</strong> {dailyLimitInfo?.branch_code}
-            </Typography>
-            <Typography variant="body2">
-              <strong>Date:</strong>{" "}
-              {dailyLimitInfo?.date
-                ? new Date(dailyLimitInfo.date).toLocaleDateString()
-                : "Today"}
-            </Typography>
-            <Typography variant="body2">
-              <strong>POs Created Today:</strong> {dailyLimitInfo?.count} /{" "}
-              {dailyLimitInfo?.limit}
-            </Typography>
-            <Typography variant="body2">
-              <strong>Remaining:</strong> {dailyLimitInfo?.remaining}
-            </Typography>
-          </Box>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-            Please try again tomorrow or contact your manager if you need to
-            create additional purchase orders.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button
-            variant="contained"
-            onClick={() => setDailyLimitWarningOpen(false)}
-          >
-            OK
           </Button>
         </DialogActions>
       </Dialog>

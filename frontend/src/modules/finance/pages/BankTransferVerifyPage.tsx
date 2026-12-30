@@ -43,7 +43,6 @@ import {
   SortOption,
   TDetailSkeleton,
   TConfirmDialog,
-  TBranchFilter,
   TStatusFilter,
   showErrorToast,
   modernTableStyles,
@@ -58,12 +57,12 @@ import { usePermission } from "@/auth/permissions";
 import { bankTransferApi, PendingBankTransfer } from "@/modules/finance/api/bankTransfer";
 import { customersApi } from "@/modules/customers/api";
 import { useReferenceData } from "@/hooks";
+import { addressText, addressTypeLabel } from "@/modules/customers/addresses";
 import { Customer } from "@/modules/customers/types";
 import { Product } from "@/modules/inventory/types";
 import { format } from "date-fns";
 import { salesApi } from "@/modules/sales/api";
 import { InvoiceWithItems } from "@/modules/sales/types";
-import { commissionsApi } from "@/modules/sales/commission-api";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { codeLabel, displayDate, formatDateTimeReadable } from "@/utils/formatters";
 
@@ -109,39 +108,26 @@ export default function BankTransferVerifyPage() {
 
   // Filter states - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string | null>("pending_verification");
 
   // Reject reason dialog
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
 
-  // Fetch products and branches — resolved BEFORE query fires
-  const { data: refData, filteredBranches, defaultBranchCode } = useReferenceData(["products", "branches"]);
+  // Fetch products
+  const { data: refData } = useReferenceData(["products"]);
   const products = (refData?.products || []) as Product[];
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus("pending_verification");
-    setFilterBranch(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // Fetch pending bank transfers
   const { data: transfers = [], isLoading, error: _error } = useQuery({
-    queryKey: ["pendingBankTransfers", filterBranch],
-    queryFn: () => bankTransferApi.getPending(filterBranch || undefined),
+    queryKey: ["pendingBankTransfers"],
+    queryFn: () => bankTransferApi.getPending(),
     refetchInterval: 30000, // Refresh every 30 seconds
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -177,17 +163,6 @@ export default function BankTransferVerifyPage() {
     };
     fetchFullOrder();
   }, [selectedTransfer]);
-
-  // Load agent commission for this invoice if applicable
-  const { data: invoiceCommissions } = useQuery({
-    queryKey: ["invoice-commissions", selectedOrder?.invoice_no],
-    queryFn: () => commissionsApi.getAll({ search: selectedOrder?.invoice_no }),
-    enabled: !!selectedOrder?.invoice_no && !!selectedOrder?.customer_agent_id,
-  });
-
-  const invoiceCommission = invoiceCommissions?.items?.find(
-    (c: any) => c.invoice_id === selectedOrder?.id
-  );
 
   // Create lookup maps
   const customerMap = useMemo(() => {
@@ -510,9 +485,8 @@ export default function BankTransferVerifyPage() {
         ) : (
           <>
             {/* Order Information */}
-            <FormSection title="Order Information" columns={3}>
+            <FormSection title="Order Information" columns={2}>
               <TextField label="Invoice Number" size="small" value={selectedOrder.invoice_no} disabled />
-              <TextField label="Branch" size="small" value={selectedOrder.branch_code} disabled />
               <TextField
                 label="Payment Type"
                 size="small"
@@ -562,12 +536,9 @@ export default function BankTransferVerifyPage() {
               <TextField label="Company" size="small" value={customer?.company_name || "N/A"} disabled />
               <TextField label="Contact No" size="small" value={customer?.mobile_contact_number || ""} disabled />
               <TextField label="Email" size="small" value={customer?.email || "N/A"} disabled />
-              {customer?.payment_address && (
-                <TextField label="Payment Address" size="small" value={customer.payment_address} disabled />
-              )}
-              {customer?.delivery_address && (
-                <TextField label="Delivery Address" size="small" value={customer.delivery_address} disabled />
-              )}
+              {customer?.addresses?.map((a) => (
+                <TextField key={a.address_type} label={addressTypeLabel(a.address_type)} size="small" value={addressText(a)} disabled />
+              ))}
             </FormSection>
 
             {/* Tracking */}
@@ -864,54 +835,6 @@ export default function BankTransferVerifyPage() {
               </Grid>
             </FormSection>
 
-            {/* Agent Commission Section */}
-            {selectedOrder.customer_agent_id && (
-              <FormSection title="Agent Commission" columns={1}>
-                <Paper variant="outlined" sx={{ p: 2.5, borderColor: "primary.main", borderWidth: 1, borderRadius: 2 }}>
-                  {(() => {
-                    const agent = customers?.find((c) => c.id === selectedOrder.customer_agent_id);
-                    return (
-                      <Grid container spacing={2}>
-                        <Grid item xs={12} sm={4}>
-                          <Typography variant="body2" color="text.secondary">Agent Name</Typography>
-                          <Typography variant="body1" fontWeight={500}>{agent?.customer_name || `Agent #${selectedOrder.customer_agent_id}`}</Typography>
-                        </Grid>
-                        <Grid item xs={6} sm={2}>
-                          <Typography variant="body2" color="text.secondary">Commission Rate</Typography>
-                          <Typography variant="body1" fontWeight={500}>
-                            {invoiceCommission ? `${Number(invoiceCommission.commission_rate).toFixed(1)}%` : `${Number(agent?.commission_rate || 0).toFixed(1)}%`}
-                          </Typography>
-                        </Grid>
-                        <Grid item xs={6} sm={2}>
-                          <Typography variant="body2" color="text.secondary">Status</Typography>
-                          <Box sx={{ mt: 0.5 }}>
-                            <TChip
-                              size="small"
-                              label={invoiceCommission?.status ? invoiceCommission.status.toUpperCase() : "PENDING"}
-                              color={
-                                invoiceCommission?.status === "paid"
-                                  ? "success"
-                                  : invoiceCommission?.status === "approved"
-                                  ? "info"
-                                  : invoiceCommission?.status === "cancelled"
-                                  ? "error"
-                                  : "warning"
-                              }
-                            />
-                          </Box>
-                        </Grid>
-                        <Grid item xs={12} sm={4} sx={{ textAlign: { sm: "right" } }}>
-                          <Typography variant="body2" color="text.secondary">Commission Amount</Typography>
-                          <Typography variant="h6" fontWeight="bold" color="primary.main">
-                            {currencySymbol} {fmtLKR(invoiceCommission ? Number(invoiceCommission.commission_amount) : (selectedOrder.grand_total * ((agent?.commission_rate || 0) / 100)))}
-                          </Typography>
-                        </Grid>
-                      </Grid>
-                    );
-                  })()}
-                </Paper>
-              </FormSection>
-            )}
           </>
         )}
       </Box>
@@ -923,10 +846,9 @@ export default function BankTransferVerifyPage() {
       <MasterDetailLayout
         title="Bank Transfer Verification"
         titleSlot={
-          <TSearchBar canClear={!!(searchQuery || filterStatus !== "pending_verification" || filterBranch)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterStatus !== "pending_verification")} onClear={handleClearFilters}>
             <TSearchField label="Search transfers" value={searchQuery} onChange={setSearchQuery} />
             <TStatusFilter label="Status" options={BT_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
           </TSearchBar>
         }
         masterPanel={masterPanel}

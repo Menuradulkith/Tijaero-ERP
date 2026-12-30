@@ -7,24 +7,41 @@ from fastapi import HTTPException, status
 from datetime import datetime, date
 from decimal import Decimal
 from app.core import timezone as tz
+from app.auth.rbac import Permissions
 from app.common.audit import log_audit, diff_changes
 from app.modules.customers import repository, schemas
-from app.modules.customers.models import Customer, CustomerContactPerson, CustomerCuponCodes, CouponUsage, CustomerGiftVoucher, VoucherUsage
+from app.modules.customers.completeness import missing_tabs
+from app.modules.customers.models import Customer, CustomerAddress, CustomerContactPerson, CustomerCuponCodes, CouponUsage, CustomerGiftVoucher, ShippingAgent, VoucherUsage
 from app.modules.products.models import Product
+
+# An agent is a user of the sales department: someone whose role lets them make quotations or sales orders.
+# Only viewing is not enough, because finance and support roles can look at sales pages too.
+SALES_AGENT_PERMISSIONS = (Permissions.QUOTATION_CREATE, Permissions.SALES_ORDER_CREATE)
+
 
 class CustomerService:
     def _attach_user_names(self, db: Session, customers: List[Customer]) -> None:
-        """Resolve created_by/updated_by ids to display names, in one batched
-        query, and stamp them onto each customer as dynamic attributes."""
+        """Resolve created_by / updated_by / agent ids to display names, in one batched
+        query, and stamp them (and whether its shipping agent is shared) onto each customer as dynamic attributes."""
         from app.auth.models import User
 
+        agent_ids = {c.shipping_agent_id for c in customers if c.shipping_agent_id}
+        shared = {
+            row[0] for row in db.query(Customer.shipping_agent_id).filter(Customer.shipping_agent_id.in_(agent_ids))
+            .group_by(Customer.shipping_agent_id).having(func.count(Customer.id) > 1)
+        } if agent_ids else set()
+        for c in customers:
+            c.shipping_agent_shared = c.shipping_agent_id in shared
+
         user_ids = {
-            uid for c in customers for uid in (c.created_by, c.updated_by) if uid
+            uid for c in customers for uid in (c.created_by, c.updated_by, c.submitted_by, c.agent_user_id) if uid
         }
         if not user_ids:
             for c in customers:
                 c.created_by_name = None
                 c.updated_by_name = None
+                c.submitted_by_name = None
+                c.agent_name = None
             return
 
         users = db.query(User).filter(User.id.in_(user_ids)).all()
@@ -35,6 +52,8 @@ class CustomerService:
         for c in customers:
             c.created_by_name = name_map.get(c.created_by)
             c.updated_by_name = name_map.get(c.updated_by)
+            c.submitted_by_name = name_map.get(c.submitted_by)
+            c.agent_name = name_map.get(c.agent_user_id)
 
     def get_customer(self, db: Session, customer_id: int) -> Customer:
         customer = repository.customer_repository.get_by_id(db, customer_id)
@@ -80,18 +99,88 @@ class CustomerService:
                     detail=f"{label} '{value}' is already used by another customer.",
                 )
 
+    @staticmethod
+    def sales_agents(db: Session, user_id: Optional[int] = None) -> List[schemas.CustomerAgent]:
+        """Active users who can be a customer's agent (or just that one user)."""
+        from sqlalchemy import and_, or_
+
+        from app.auth.models import Group, Permission, User
+
+        granted = or_(*(and_(Permission.resource == r, Permission.action == a) for r, a in SALES_AGENT_PERMISSIONS))
+        q = db.query(User).filter(
+            User.is_active.is_(True),
+            or_(User.permissions.any(granted), User.groups.any(Group.permissions.any(granted))),
+        )
+        if user_id is not None:
+            q = q.filter(User.id == user_id)
+        return [
+            schemas.CustomerAgent(id=u.id, name=f"{u.first_name or ''} {u.last_name or ''}".strip() or u.username)
+            for u in q.order_by(User.first_name, User.last_name, User.id)
+        ]
+
     def _check_references(self, db: Session, values: dict) -> None:
-        """Country ids must exist; currency must be a configured active currency."""
+        """Country ids must exist; currency must be a configured active currency; the agent must be a sales user."""
         from app.modules.common.models import Country
         from app.modules.settings.models import Currency
 
-        for field in ("country_id", "billing_country_id", "shipping_country_id"):
-            cid = values.get(field)
-            if cid and not db.query(Country.id).filter(Country.id == cid).first():
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown country ({field}={cid})")
+        for cid in {values.get("country_id"), *(a.get("country_id") for a in values.get("addresses") or [])} - {None}:
+            if not db.query(Country.id).filter(Country.id == cid).first():
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown country (id {cid})")
+        if values.get("agent_user_id") and not self.sales_agents(db, values["agent_user_id"]):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The agent must be an active user who can create quotations or sales orders.",
+            )
+        if values.get("shipping_agent_id") and not db.get(ShippingAgent, values["shipping_agent_id"]):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This shipping agent no longer exists. Refresh and pick again.")
         code = values.get("default_currency")
         if code and not db.query(Currency.id).filter(Currency.code == code, Currency.is_active.is_(True)).first():
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Currency '{code}' is not a configured, active currency.")
+
+    @staticmethod
+    def shipping_agents(db: Session) -> List[ShippingAgent]:
+        return db.query(ShippingAgent).order_by(func.lower(ShippingAgent.name), ShippingAgent.id).all()
+
+    def _save_shipping_agent(self, db: Session, customer: Customer, item: schemas.ShippingAgentInput, user_id: int) -> None:
+        """Create the entered shipping agent and link it, or correct the one only this customer uses."""
+        taken = db.query(ShippingAgent.id).filter(
+            func.lower(func.btrim(ShippingAgent.name)) == item.name.lower(),
+            func.lower(func.btrim(func.coalesce(ShippingAgent.company, ""))) == (item.company or "").lower(),
+            ShippingAgent.id != (item.id or 0),
+        ).first()
+        if taken:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Shipping agent '{item.name}' already exists. Turn on Select Existing Agent and pick it.",
+            )
+        if item.id:
+            agent = customer.shipping_agent
+            if agent is None or agent.id != item.id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This shipping agent is not linked to the customer. Refresh and try again.")
+            if db.query(Customer.id).filter(Customer.shipping_agent_id == agent.id, Customer.id != customer.id).first():
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Shipping agent '{agent.name}' is also used by other customers, so it cannot be changed here.")
+        else:
+            agent = ShippingAgent(created_by=user_id)
+            customer.shipping_agent = agent
+        self._set(agent, item.model_dump(exclude={"id"}), user_id)
+        db.flush()
+
+    @staticmethod
+    def _check_contact_details(values: dict) -> None:
+        """Every number of a customer is different; contact person details need the person's name."""
+        from app.common.validators import normalize_phone_number
+
+        def _norm(value):
+            try:
+                return normalize_phone_number(value)
+            except ValueError:  # legacy value in an old format: compare as typed
+                return str(value).strip() or None
+
+        numbers = [n for n in map(_norm, [values.get("mobile_contact_number"), *(values.get("extra_contact_numbers") or [])]) if n]
+        if len(numbers) != len(set(numbers)):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Each contact number can be entered only once")
+        if not values.get("contact_person_name") and any(values.get(f) for f in schemas.CONTACT_PERSON_FIELDS):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Enter the contact person's name")
 
     @staticmethod
     def _rules_for_type(values: dict) -> None:
@@ -111,14 +200,20 @@ class CustomerService:
         for _f, (label, idx) in self.UNIQUE_FIELDS.items():
             if idx in raw:
                 return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{label} is already used by another customer.")
+        if "uq_shipping_agents_name_company" in raw:
+            return HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This shipping agent already exists. Turn on Select Existing Agent and pick it.")
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=integrity_error_detail(exc))
 
     def create_customer(self, db: Session, customer: schemas.CustomerCreate, user_id: int) -> Customer:
         values = customer.model_dump()
+        self._check_contact_details(values)
         self._check_references(db, values)
         self._check_unique(db, values)
         try:
             created = repository.customer_repository.create(db, customer, user_id)
+            self._save_addresses(db, created, customer.addresses or [], user_id)
+            if customer.shipping_agent:
+                self._save_shipping_agent(db, created, customer.shipping_agent, user_id)
             log_audit(
                 db,
                 user_id=user_id or 0,
@@ -131,50 +226,182 @@ class CustomerService:
         except IntegrityError as exc:
             db.rollback()
             raise self._unique_violation(exc)
+        db.refresh(created)
         self._attach_user_names(db, [created])
         return created
+
+    @staticmethod
+    def _address_log(customer: Customer) -> dict:
+        """The addresses and their contacts as readable text, for the activity history."""
+        primary = customer.primary_address
+        log = {"primary_address": primary.address_type if primary else None}
+        for a in customer.addresses:
+            log[f"{a.address_type}_address"] = ", ".join([*a.lines, *([a.country.name] if a.country else [])])
+            c = a.contact
+            log[f"{a.address_type}_contact"] = " ".join(filter(None, [
+                c.title, c.full_name, f"({c.designation})" if c.designation else None, c.phone, c.email,
+            ])) if c else None
+        return log
+
+    @staticmethod
+    def _shipping_agent_log(customer: Customer) -> Optional[str]:
+        a = customer.shipping_agent
+        return ", ".join(filter(None, [a.label, a.phone, a.email, a.address])) if a else None
+
+    def _save_addresses(self, db: Session, customer: Customer, items: List[schemas.CustomerAddressInput], user_id: int) -> None:
+        """Make the customer's addresses and contacts equal to `items` (matched by address type).
+        The caller holds the customer's row lock."""
+        kinds = [item.address_type.value for item in items]
+        # The primary address stays the one it was unless another was chosen; without one it is the first.
+        before = next((a.address_type for a in customer.addresses if a.is_primary), None)
+        primary = next((item.address_type.value for item in items if item.is_primary), None) or (before if before in kinds else kinds[0] if kinds else None)
+        by_type = {a.address_type: a for a in customer.addresses}
+        for kind, address in by_type.items():
+            if kind not in kinds:
+                customer.addresses.remove(address)
+            elif address.is_primary and kind != primary:
+                address.is_primary = False
+        db.flush()  # one primary per customer is a unique index: free it before another row takes it
+
+        for item in items:
+            address = by_type.get(item.address_type.value)
+            if address is None:
+                address = CustomerAddress(address_type=item.address_type.value, created_by=user_id)
+                customer.addresses.append(address)
+            self._set(address, {**item.model_dump(exclude={"address_type", "contact"}), "is_primary": address.address_type == primary}, user_id)
+            if item.contact is None:
+                address.contact = None
+            else:
+                if address.contact is None:
+                    address.contact = CustomerContactPerson(created_by=user_id)
+                self._set(address.contact, item.contact.model_dump(), user_id)
+        db.flush()
+
+    @staticmethod
+    def _set(row, values: dict, user_id: int) -> None:
+        for field, value in values.items():
+            if getattr(row, field) != value:
+                setattr(row, field, value)
+                row.updated_by = user_id
+
+    @staticmethod
+    def _tab_names(missing: List[str]) -> str:
+        return f"{' and '.join(missing)} tab{'s' if len(missing) > 1 else ''}"
+
+    def _check_status_rules(self, before: Customer, merged: dict, submitted: dict) -> None:
+        """A draft becomes active only by approval. Once submitted, a customer must stay complete; ones saved
+        before drafts existed may still miss a tab, but cannot lose another."""
+        missing = missing_tabs(merged.get)
+        if before.pending_approval:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Customer '{before.customer_name}' is waiting for approval. It cannot be changed until it is approved or rejected.",
+            )
+        if before.is_draft:
+            if submitted.get("active"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Customer '{before.customer_name}' is still a draft. "
+                           + (f"Complete the {self._tab_names(missing)}, then submit it for approval." if missing else "Submit it for approval to activate it."),
+                )
+            if not before.submitted_at:
+                return
+        if merged["active"] and not before.active and missing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Complete the {self._tab_names(missing)} before activating customer '{before.customer_name}'.",
+            )
+        if set(missing) - set(before.missing_tabs):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"The required fields on the {self._tab_names(missing)} cannot be emptied.",
+            )
+
+    def _locked(self, db: Session, customer_id: int) -> Customer:
+        customer = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
+        if not customer:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Customer with id {customer_id} not found")
+        return customer
+
+    def _request_approval(self, db: Session, customer: Customer, user_id: int) -> None:
+        """Lock it until it is approved or rejected. It cannot be sold to meanwhile."""
+        from app.modules.common.approval_service import ApprovalType, approval_service
+
+        old = "Active" if customer.active else "Draft" if customer.is_draft and not customer.submitted_at else "Rejected" if customer.is_draft else "Inactive"
+        if not customer.is_draft:
+            customer.active_when_approved = customer.active
+        customer.is_draft, customer.active = True, False
+        customer.approval_id = approval_service.create_approval_request(
+            db, ApprovalType.CUSTOMER, customer.id, customer.customer_no, branch_code="", requested_by=user_id,
+            remarks=f"Pending approval for customer {customer.customer_name}",
+        ).id
+        customer.submitted_by = customer.updated_by = user_id
+        customer.submitted_at = tz.now()
+        customer.rejection_reason = None
+        self._log_status(db, user_id, customer.id, "submit", old, "Pending Approval")
+
+    def submit_for_approval(self, db: Session, customer_id: int, user_id: int, expected_version: Optional[str] = None) -> Customer:
+        customer = self._locked(db, customer_id)
+        if customer.pending_approval:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Customer '{customer.customer_name}' is already waiting for approval.")
+        if not customer.is_draft:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Customer '{customer.customer_name}' is already approved.")
+        ensure_not_stale(customer.updated_at, None, f"Customer '{customer.customer_name}'", expected_version)
+        if customer.missing_tabs:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Complete the {self._tab_names(customer.missing_tabs)} before submitting customer '{customer.customer_name}'.",
+            )
+        self._request_approval(db, customer, user_id)
+        db.commit()
+        self._attach_user_names(db, [customer])
+        return customer
+
+    def resolve_approval(self, db: Session, customer_id: int, approval_id: int, approve: bool, remarks: Optional[str], user_id: int) -> None:
+        """Approve -> active (inactive when it was before the edit); reject -> it stays blocked, with the reason, until corrected. Called only by the central approval
+        service, which has checked the permission and the maker-checker rule."""
+        from app.modules.common.approval_service import approval_service
+
+        customer = self._locked(db, customer_id)
+        if customer.approval_id != approval_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This customer is not waiting for this approval.")
+        customer.approval_id = None
+        customer.updated_by = user_id
+        if approve:
+            customer.is_draft, customer.active = False, customer.active_when_approved
+            approval_service.approve(db, approval_id, user_id, remarks)
+        else:
+            customer.rejection_reason = remarks
+            approval_service.reject(db, approval_id, user_id, remarks)
+        self._log_status(db, user_id, customer_id, "approve" if approve else "reject", "Pending Approval",
+                         "Rejected" if not approve else "Active" if customer.active else "Inactive",
+                         None if approve else remarks)
+        db.commit()
+
+    @staticmethod
+    def _log_status(db: Session, user_id: int, customer_id: int, action: str, old: str, new: str, reason: Optional[str] = None) -> None:
+        values = {"status": {"old": old, "new": new}}
+        if reason:
+            values["reason"] = {"old": None, "new": reason}
+        log_audit(db, user_id=user_id or 0, action=action, entity_type="customer", entity_id=customer_id,
+                  changes={"fields": list(values), "values": values})
 
     def update_customer(self, db: Session, customer_id: int, customer: schemas.CustomerUpdate, user_id: int) -> Customer:
         submitted_fields = customer.model_dump(exclude_unset=True, exclude={"expected_version"})
 
         # Row lock first: the stale check, the rules and the write must not interleave with another save.
-        before = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
-        if not before:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Customer with id {customer_id} not found"
-            )
+        before = self._locked(db, customer_id)
         ensure_not_stale(before.updated_at, None, f"Customer '{before.customer_name}'", customer.expected_version)
 
         merged = {c.name: getattr(before, c.name) for c in Customer.__table__.columns}
+        merged["addresses"] = before.addresses
         merged.update(submitted_fields)
-        self._check_references(db, submitted_fields)
-        if "customer_type" in submitted_fields:
-            new_type = str(getattr(submitted_fields["customer_type"], "value", submitted_fields["customer_type"]) or "")
-            if new_type != "business" and before.customer_type == "business" and db.query(CustomerContactPerson.id).filter(
-                CustomerContactPerson.customer_id == customer_id
-            ).first():
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Remove the contact persons first: only business customers can have contact persons.",
-                )
-        if {"mobile_contact_number", "home_contact_number"} & set(submitted_fields):
-            # Compare against the stored value of the field that was not sent.
-            from app.common.validators import normalize_phone_number
-
-            def _norm(value):
-                try:
-                    return normalize_phone_number(value)
-                except ValueError:  # legacy value in an old format: compare as typed
-                    return str(value).strip() or None
-
-            first = _norm(merged.get("mobile_contact_number"))
-            second = _norm(merged.get("home_contact_number"))
-            if first and second and first == second:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="Contact No 1 and Contact No 2 must be different",
-                )
+        to_check = dict(submitted_fields)
+        if to_check.get("agent_user_id") == before.agent_user_id:
+            to_check.pop("agent_user_id", None)  # an agent who left the sales department stays until changed
+        self._check_references(db, to_check)
+        if {"mobile_contact_number", "extra_contact_numbers", *schemas.CONTACT_PERSON_FIELDS} & set(submitted_fields):
+            self._check_contact_details(merged)
         if set(submitted_fields) & ({"customer_type", "company_name", "mobile_contact_number"} | set(schemas._INDIVIDUAL_REQUIRED)):
             # (legacy rows missing unrelated person fields can still be edited)
             self._rules_for_type(merged)
@@ -188,7 +415,18 @@ class CustomerService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Customer '{before.customer_name}' still has Rs. {owed:,.2f} outstanding on credit orders. Settle it before deactivating.",
                 )
+        self._check_status_rules(before, merged, submitted_fields)
+        # A new draft waits for Submit; after that every edit goes for approval by itself. The Active switch does not.
+        only_status = set(submitted_fields) <= {"active"}
+        reapprove = not only_status and (not before.is_draft or before.submitted_at is not None)
+        was_rejected = before.is_draft
+        submitted_fields.pop("addresses", None)
+        agent_sent = submitted_fields.pop("shipping_agent", None) is not None
+        agent_sent = "shipping_agent_id" in submitted_fields or agent_sent
+        submitted_fields.pop("shipping_agent_id", None)
         before_values = {field: getattr(before, field) for field in submitted_fields}
+        before_addresses = self._address_log(before)
+        before_agent = self._shipping_agent_log(before)
 
         try:
             updated_customer = repository.customer_repository.update(db, customer_id, customer, user_id)
@@ -200,10 +438,23 @@ class CustomerService:
             if "max_credit_limit" in submitted_fields:
                 # The balances follow the limit; they are never taken from the client.
                 updated_customer.initial_credit_amount = updated_customer.max_credit_limit
-            # payment/delivery address are rebuilt from the billing/shipping lines: log what was stored.
-            for derived in ("payment_address", "delivery_address"):
-                if derived in submitted_fields:
-                    submitted_fields[derived] = getattr(updated_customer, derived)
+            if customer.addresses is not None:
+                self._save_addresses(db, updated_customer, customer.addresses, user_id)
+                db.refresh(updated_customer)
+                updated_customer.updated_at = tz.now()  # an address is part of the customer: other open copies are now stale
+                after = self._address_log(updated_customer)
+                before_values.update(before_addresses)
+                submitted_fields.update({k: after.get(k) for k in {**before_addresses, **after}})
+            if agent_sent:
+                if customer.shipping_agent:
+                    self._save_shipping_agent(db, updated_customer, customer.shipping_agent, user_id)
+                db.refresh(updated_customer)
+                before_values["shipping_agent"], submitted_fields["shipping_agent"] = before_agent, self._shipping_agent_log(updated_customer)
+                if before_agent != submitted_fields["shipping_agent"]:
+                    updated_customer.updated_at = tz.now()
+            for values in (before_values, submitted_fields):
+                if "extra_contact_numbers" in values:
+                    values["extra_contact_numbers"] = ", ".join(values["extra_contact_numbers"]) or None
             changes = diff_changes(before_values, submitted_fields)
             if changes:
                 log_audit(
@@ -214,6 +465,8 @@ class CustomerService:
                     entity_id=updated_customer.id,
                     changes=changes,
                 )
+            if reapprove and (changes or was_rejected):
+                self._request_approval(db, updated_customer, user_id)
             db.commit()
         except IntegrityError as exc:
             db.rollback()
@@ -222,7 +475,7 @@ class CustomerService:
         if "max_credit_limit" in submitted_fields:
             from app.modules.customers.credit_service import customer_credit_service
             customer_credit_service.update_customer_credit_balance(db, customer_id)
-            db.refresh(updated_customer)
+        db.refresh(updated_customer)
 
         self._attach_user_names(db, [updated_customer])
         return updated_customer
@@ -1098,115 +1351,3 @@ class VoucherService:
 
 voucher_service = VoucherService()
 
-class CustomerContactPersonService:
-    """Contact persons of a business customer. At most one is primary."""
-
-    def _business_customer(self, db: Session, customer_id: int) -> Customer:
-        customer = repository.customer_repository.get_by_id(db, customer_id)
-        if not customer:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Customer with id {customer_id} not found",
-            )
-        if customer.customer_type != "business":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Contact persons can only be added to business customers",
-            )
-        return customer
-
-    def _owned(self, db: Session, customer_id: int, contact_id: int) -> CustomerContactPerson:
-        contact = db.query(CustomerContactPerson).filter(
-            CustomerContactPerson.id == contact_id,
-            CustomerContactPerson.customer_id == customer_id,
-        ).first()
-        if not contact:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Contact person with id {contact_id} not found for this customer",
-            )
-        return contact
-
-    @staticmethod
-    def _clear_primary(db: Session, customer_id: int, except_id: Optional[int] = None) -> None:
-        q = db.query(CustomerContactPerson).filter(
-            CustomerContactPerson.customer_id == customer_id,
-            CustomerContactPerson.is_primary == True,  # noqa: E712
-        )
-        if except_id is not None:
-            q = q.filter(CustomerContactPerson.id != except_id)
-        q.update({"is_primary": False}, synchronize_session=False)
-
-    def list_contacts(self, db: Session, customer_id: int) -> List[CustomerContactPerson]:
-        if not repository.customer_repository.get_by_id(db, customer_id):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Customer with id {customer_id} not found",
-            )
-        return (
-            db.query(CustomerContactPerson)
-            .filter(CustomerContactPerson.customer_id == customer_id)
-            .order_by(CustomerContactPerson.is_primary.desc(), CustomerContactPerson.id)
-            .all()
-        )
-
-    def create_contact(
-        self, db: Session, customer_id: int, data: schemas.CustomerContactPersonCreate, user_id: int
-    ) -> CustomerContactPerson:
-        self._business_customer(db, customer_id)
-        # Serialize concurrent contact changes for this customer (one primary at a time).
-        db.query(Customer.id).filter(Customer.id == customer_id).with_for_update().first()
-        existing = db.query(CustomerContactPerson).filter(
-            CustomerContactPerson.customer_id == customer_id
-        ).count()
-        values = data.model_dump()
-        # The first contact is primary by default.
-        is_primary = bool(values["is_primary"]) or existing == 0
-        if is_primary:
-            self._clear_primary(db, customer_id)
-        values["is_primary"] = is_primary
-        contact = CustomerContactPerson(
-            **values, customer_id=customer_id, created_by=user_id, updated_by=user_id
-        )
-        db.add(contact)
-        db.commit()
-        db.refresh(contact)
-        return contact
-
-    def update_contact(
-        self, db: Session, customer_id: int, contact_id: int,
-        data: schemas.CustomerContactPersonUpdate, user_id: int,
-    ) -> CustomerContactPerson:
-        contact = self._owned(db, customer_id, contact_id)
-        db.query(Customer.id).filter(Customer.id == customer_id).with_for_update().first()
-        values = data.model_dump(exclude_unset=True)
-        if values.get("is_primary") is False and contact.is_primary:
-            raise HTTPException(status_code=400, detail="A customer needs one primary contact; make another contact primary instead.")
-        if values.get("is_primary"):
-            self._clear_primary(db, customer_id, except_id=contact_id)
-        for field, value in values.items():
-            setattr(contact, field, value)
-        contact.updated_by = user_id
-        db.commit()
-        db.refresh(contact)
-        return contact
-
-    def delete_contact(self, db: Session, customer_id: int, contact_id: int) -> None:
-        contact = self._owned(db, customer_id, contact_id)
-        was_primary = contact.is_primary
-        db.delete(contact)
-        db.flush()
-        if was_primary:
-            # Promote the oldest remaining contact so a primary always exists.
-            nxt = (
-                db.query(CustomerContactPerson)
-                .filter(CustomerContactPerson.customer_id == customer_id)
-                .order_by(CustomerContactPerson.id)
-                .first()
-            )
-            if nxt:
-                nxt.is_primary = True
-        db.commit()
-
-
-contact_person_service = CustomerContactPersonService()

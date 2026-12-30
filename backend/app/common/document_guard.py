@@ -32,6 +32,8 @@ def is_printable_status(value: Optional[str], document_type: Optional[str] = Non
     allowed = APPROVED_OR_LATER
     if document_type in ("production-order", "job-card"):
         allowed = PRODUCTION_PRINTABLE
+    elif document_type == "quotation":
+        allowed = APPROVED_OR_LATER | {"created", "confirmed"}  # needs no approval: it is printed / emailed to send it
     elif document_type == "bom-structure":
         allowed = {"confirmed"}  # a BOM Structure's approved state
     return (value or "").strip().lower() in allowed

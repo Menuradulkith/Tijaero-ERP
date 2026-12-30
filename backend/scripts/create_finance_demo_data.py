@@ -36,7 +36,6 @@ def create_demo_bank_deposits(db: Session, count: int = 20):
     print(f"Creating {count} demo bank deposits...")
     
     banks = ["ABC Bank", "XYZ Bank", "National Bank", "City Bank", "Trust Bank"]
-    branches = ["BR001", "BR002", "BR003", "BR004"]
     payment_purposes = ["Customer Payment", "Supplier Refund", "Service Payment", "Product Sale"]
     
     deposits = []
@@ -46,7 +45,7 @@ def create_demo_bank_deposits(db: Session, count: int = 20):
             deposits_amount=Decimal(random.uniform(100, 10000)).quantize(Decimal('0.01')),
             remarks=f"Demo deposit {i+1} - {random.choice(['Regular payment', 'Bulk deposit', 'Monthly collection'])}",
             created_date=date,
-            branch_code=random.choice(branches),
+            branch_code="MAIN",
             bank_name=random.choice(banks),
             payment_for=random.choice(payment_purposes),
             invoice_no=f"INV{random.randint(1000, 9999)}" if random.random() > 0.3 else None,
@@ -91,7 +90,6 @@ def create_demo_cheque_payments(db: Session, count: int = 15):
     
     banks = ["ABC Bank", "XYZ Bank", "National Bank", "City Bank"]
     parties = ["John Doe", "ABC Company", "XYZ Corp", "Smith & Sons", "Global Trading"]
-    branches = [1001, 1002, 1003, 1004, 1005]
     
     payments = []
     for i in range(count):
@@ -100,7 +98,7 @@ def create_demo_cheque_payments(db: Session, count: int = 15):
         
         payment = ChequePayments(
             cheque_number=random.randint(100000, 999999),
-            branch_code=random.choice(branches),
+            branch_code="MAIN",
             from_party=random.choice(parties),
             bank=random.choice(banks),
             amount=Decimal(random.uniform(500, 15000)).quantize(Decimal('0.01')),
@@ -122,7 +120,6 @@ def create_demo_expenses(db: Session, count: int = 25):
     print(f"Creating {count} demo expenses...")
     
     expense_methods = ["cash", "card", "cheque", "bank_transfer"]
-    branches = ["BR001", "BR002", "BR003", "BR004"]
     expense_types = [
         "Office Supplies", "Utilities", "Rent", "Salaries", "Marketing",
         "Transportation", "Maintenance", "Insurance", "Professional Fees"
@@ -137,7 +134,7 @@ def create_demo_expenses(db: Session, count: int = 25):
             expense_amount=Decimal(random.uniform(50, 5000)).quantize(Decimal('0.01')),
             remarks=f"{random.choice(expense_types)} - Demo expense {i+1}",
             created_date=date.date(),
-            branch_code=random.choice(branches),
+            branch_code="MAIN",
             bill_reference=f"BILL{random.randint(1000, 9999)}" if random.random() > 0.4 else None
         )
         expenses.append(expense)
@@ -158,7 +155,6 @@ def create_demo_advance_payments(db: Session, count: int = 15):
         return
     
     payment_methods = ["cash", "card", "cheque", "bank_transfer"]
-    branches = ["BR001", "BR002", "BR003", "BR004"]
     
     payments = []
     for i in range(count):
@@ -166,7 +162,7 @@ def create_demo_advance_payments(db: Session, count: int = 15):
         payment = CustomerAdvancePayments(
             advance_payments_no=f"ADV{str(i+1).zfill(4)}",
             payment_method=random.choice(payment_methods),
-            branch_code=random.choice(branches),
+            branch_code="MAIN",
             payment_amount=Decimal(random.uniform(500, 10000)).quantize(Decimal('0.01')),
             remarks=f"Demo advance payment {i+1} - {random.choice(['Future order', 'Bulk purchase', 'Reservation'])}",
             created_date=date.date(),

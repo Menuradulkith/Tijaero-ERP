@@ -8,7 +8,6 @@ import app.models  # Ensures all relationships are resolving correctly
 from app.auth.models import Branch
 from app.core import timezone as tz
 from app.modules.common.models import Locations
-from app.modules.customers.commission_models import CustomerAgentCommission
 from app.modules.customers.models import Customer, CustomerGiftVoucher, VoucherUsage
 from app.modules.employees.models import (
     Employee,
@@ -163,9 +162,9 @@ class DocumentReportService:
                 "id": customer.id,
                 "customer_name": customer.customer_name,
                 "mobile_number": customer.mobile_contact_number or "",
-                "land_number": customer.home_contact_number or "",
+                "land_number": "  ".join(customer.extra_contact_numbers),
                 "email": customer.email or "",
-                "address": customer.payment_address or "",
+                "address": customer.billing_address.text if customer.billing_address else "",
             }
         return {
             "id": customer_id,
@@ -175,33 +174,6 @@ class DocumentReportService:
             "email": "",
             "address": "",
         }
-
-    def _generate_syscode_from_amount(self, amount: float) -> str:
-        """
-        Generate syscode from paid amount.
-        Rounds amount to nearest integer and converts each digit to alphabet (0-A, 1-B, etc).
-        
-        Example: 1234.56 -> 1235 -> "BCDE"
-        
-        Args:
-            amount: The paid amount as float
-            
-        Returns:
-            String with alphabet characters representing each digit
-        """
-        # Round to nearest integer
-        rounded_amount = round(amount)
-        
-        # Convert to string to get individual digits
-        amount_str = str(abs(int(rounded_amount)))
-        
-        # Convert each digit to alphabet (0=A, 1=B, 2=C, ..., 9=J)
-        cipher = "TMAKEPROFI"
-        digit_to_letter = {str(i): cipher[i] for i in range(10)}
-
-        syscode = ''.join(digit_to_letter.get(digit, 'T') for digit in amount_str)
-
-        return syscode if syscode else 'T'  # Return 'T' if amount is 0
 
     def generate_purchase_order_report(
         self,
@@ -597,7 +569,7 @@ class DocumentReportService:
                 "quote_no": quote.quote_no,
                 "created_date": str(quote.created_date) if quote.created_date else "",
                 "valid_until": str(quote.valid_until) if quote.valid_until else "",
-                "status": quote.status or "draft",
+                "status": quote.status or "created",
                 "branch_code": quote.branch_code,
                 "is_estimate": quote.is_estimate,
                 "remarks": quote.remarks,
@@ -643,12 +615,6 @@ class DocumentReportService:
         company = self._get_company_info()
         customer = self._get_customer_info(invoice.customer_id)
         branch = self._get_branch_info(invoice.branch_code)
-
-        # Fetch agent commission amount
-        commission = self.db.query(CustomerAgentCommission).filter(
-            CustomerAgentCommission.invoice_id == invoice.id
-        ).first()
-        agent_commission_amount = commission.commission_amount if commission else 0
 
         show_discount = self._layout_flag("invoice", invoice.branch_code, "show_discount", show_discount)
         item_arrangement = OrderedDict()
@@ -751,8 +717,7 @@ class DocumentReportService:
                 "terms":          '', 
                 "ourRefPoNo":     '', 
                 "ourRefPoDate":   '', 
-                "repCode":        invoice.customer_agent_id or invoice.sale_rep_id or '',
-                "sysCode":        self._generate_syscode_from_amount(agent_commission_amount),
+                "repCode":        invoice.sale_rep_id or '',
                 "customerCode":   invoice.customer_id or '',
                 "customerName":   customer.get("customer_name", ""),
                 "customerAddress": f"{customer.get('customer_address', '') + ' ' + customer.get('email', '')}".strip(),

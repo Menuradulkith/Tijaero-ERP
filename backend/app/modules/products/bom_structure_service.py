@@ -2,9 +2,9 @@
 
 * One structure per product, created on its first save. It is a tree: one root BOM (the finished product)
   with BOMs nested under it, each a stage made for the BOM above it; kept in the order sent (parents first).
-* Every save sends it for approval and locks it while pending: there is no separate submit step. Another user
-  with the bom_approvals permission approves it (locked for good) or rejects it with a reason; a rejected one
-  is edited and saved again. "Draft" is only left on structures saved before this rule.
+* Saved as a draft first; submitting it sends it for approval and locks it while pending. Another user with the
+  bom_approvals permission approves it (locked for good) or rejects it with a reason; saving a rejected one
+  sends it for approval again by itself.
 * Every BOM needs a work center: it becomes an operation of the production order, scheduled and costed there.
 * Materials can only be items of the product's confirmed Design Detail.
 * Every write takes the version token from the last read (no version + structure exists = stale).
@@ -297,9 +297,7 @@ class BomStructureService:
 
     # ── writes ─────────────────────────────────────────────────────────────
     def save(self, db: Session, product_id: int, data: BomStructureSave, user_id: int) -> dict:
-        """Save it and send it for approval, both or neither."""
-        from app.modules.common.approval_service import ApprovalType, approval_service
-
+        """Save it. A draft stays a draft (see submit); a rejected one goes for approval again, both or neither."""
         product = design_brief_service._lock_product(db, product_id, lock=True)
         structure = self._structure(db, product_id)
         self._ensure_fresh(structure, data.expected_version)
@@ -382,15 +380,37 @@ class BomStructureService:
         doc_history.log_save(db, user_id, "product_bom_structure", product_id, created, header_before,
                              {"notes": structure.notes}, lines_before, doc_history.bom_lines(structure), (),
                              "BOMs & materials")
-        db.flush()  # the approval needs its id
-        approval = approval_service.create_approval_request(
+        if old_status == "rejected":
+            self._request_approval(db, structure, product, user_id)
+        db.commit()
+        db.expire_all()
+        return self._result(db, product)
+
+    def _request_approval(self, db: Session, structure: ProductBomStructure, product, user_id: int) -> None:
+        from app.modules.common.approval_service import ApprovalType, approval_service
+
+        old_status = structure.status
+        db.flush()
+        structure.approval_id = approval_service.create_approval_request(
             db, ApprovalType.BOM_STRUCTURE, structure.id, product.item_code[:200], branch_code="", requested_by=user_id,
-        )  # products belong to no branch: approvers are found company-wide
+        ).id  # products belong to no branch: approvers are found company-wide
         structure.status = "pending"
-        structure.approval_id = approval.id
         structure.submitted_by = user_id
-        structure.submitted_at = now
-        doc_history.log_status(db, user_id, "product_bom_structure", product_id, old_status, "pending")
+        structure.submitted_at = tz.now()
+        doc_history.log_status(db, user_id, "product_bom_structure", structure.product_id, old_status, "pending")
+
+    def submit(self, db: Session, product_id: int, expected_version: Optional[str], user_id: int) -> dict:
+        """Send a draft for approval."""
+        product = design_brief_service._lock_product(db, product_id, lock=True)
+        structure = self._structure(db, product_id)
+        if structure is None:
+            raise _bad_request("Save the BOM structure first.")
+        self._ensure_fresh(structure, expected_version)
+        if structure.status != "draft":
+            raise _conflict(LOCKED.get(structure.status, "Only a draft can be submitted for approval."))
+        self._request_approval(db, structure, product, user_id)
+        structure.updated_by = user_id
+        structure.updated_at = tz.now()
         db.commit()
         db.expire_all()
         return self._result(db, product)

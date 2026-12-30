@@ -115,7 +115,7 @@ const isNotFound = (error: unknown) =>
   axios.isAxiosError(error) && error.response?.status === 404;
 
 const PRODUCT_DETAIL_TABS: TTabConfig[] = [
-  { id: "general", label: "General", icon: <InventoryIcon fontSize="small" /> },
+  { id: "general", label: "Basic Info", icon: <InventoryIcon fontSize="small" /> },
   { id: "suppliers", label: "Suppliers", icon: <SuppliersIcon fontSize="small" /> },
 ];
 
@@ -1373,7 +1373,7 @@ export default function ItemCatalogPage({
     brandState.setIsCreating(false);
   };
 
-  // Reset the detail panel's active tab back to "General" whenever a
+  // Reset the detail panel's active tab back to "Basic Info" whenever a
   // different product is selected or a new one is started — but not when
   // just toggling Edit/Cancel on the same record, so the user isn't yanked
   // away from what they're reviewing.

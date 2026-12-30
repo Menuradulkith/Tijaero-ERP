@@ -39,7 +39,6 @@ import {
   FormSection,
   MasterDetailLayout,
   TActivityHistoryPanel,
-  TBranchFilter,
   TChip,
   TConfirmDialog,
   TDataGrid,
@@ -54,7 +53,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { usePermission } from "@/auth/permissions";
 import { workCentersApi } from "@/modules/manufacturing/api";
 import { WorkCenter, WorkCenterInput } from "@/modules/manufacturing/types";
@@ -64,7 +62,6 @@ const INITIAL_FORM_DATA: WorkCenterInput = {
   code: "",
   name: "",
   description: "",
-  branch_code: null,
   capacity: 1,
   efficiency_pct: 100,
   working_hours_per_day: 8,
@@ -104,7 +101,6 @@ const resetFormFromWorkCenter = (wc: WorkCenter): WorkCenterInput => ({
   code: wc.code,
   name: wc.name,
   description: wc.description || "",
-  branch_code: wc.branch_code || null,
   capacity: wc.capacity,
   efficiency_pct: Number(wc.efficiency_pct),
   working_hours_per_day: Number(wc.working_hours_per_day),
@@ -122,7 +118,6 @@ const resetFormFromWorkCenter = (wc: WorkCenter): WorkCenterInput => ({
 // A browse-table row with display values precomputed so the grid's own
 // column-header sort orders by what is shown.
 type WorkCenterRow = WorkCenter & {
-  branch_display: string;
   efficiency_num: number;
   labor_num: number;
   overhead_num: number;
@@ -144,7 +139,6 @@ export default function WorkCentersPage() {
   const handleBlur = (field: string) => setTouched((prev) => ({ ...prev, [field]: true }));
 
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterKind, setFilterKind] = useState<string | null>(null);
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
@@ -176,9 +170,6 @@ export default function WorkCentersPage() {
     }),
   });
 
-  const { filteredBranches } = useReferenceData(["branches"]);
-  const branches = useMemo(() => filteredBranches || [], [filteredBranches]);
-
   const { data: workCenters, isLoading, isError: loadFailed } = useQuery({
     queryKey: ["mfg-work-centers"],
     queryFn: () => workCentersApi.getAll(),
@@ -202,16 +193,9 @@ export default function WorkCentersPage() {
   const canUpdate = usePermission("work_centers", "update");
   const canDelete = usePermission("work_centers", "delete");
 
-  const getBranchDisplay = useCallback((branchCode?: string | null) => {
-    if (!branchCode) return "All branches";
-    const branch = branches.find((b) => b.branch_code === branchCode);
-    return branch ? `${branch.branch_code} - ${branch.branch_name}` : branchCode;
-  }, [branches]);
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
     setFilterKind(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -226,10 +210,8 @@ export default function WorkCentersPage() {
       )
       .filter((wc) => !filterStatus || (filterStatus === "active") === wc.active)
       .filter((wc) => !filterKind || (filterKind === "outside") === !!wc.is_outside)
-      .filter((wc) => !filterBranch || !wc.branch_code || wc.branch_code === filterBranch)
       .map((wc) => ({
         ...wc,
-        branch_display: getBranchDisplay(wc.branch_code),
         efficiency_num: Number(wc.efficiency_pct),
         labor_num: Number(wc.labor_rate_per_hour),
         overhead_num: Number(wc.overhead_rate_per_hour),
@@ -237,7 +219,7 @@ export default function WorkCentersPage() {
         status_key: wc.active ? "active" : "inactive",
         supplier_display: wc.is_outside ? wc.supplier_name || "-" : "",
       }));
-  }, [workCenters, searchQuery, filterStatus, filterBranch, filterKind, getBranchDisplay]);
+  }, [workCenters, searchQuery, filterStatus, filterKind]);
 
   const afterSave = (saved: WorkCenter) => {
     setIsCreating(false);
@@ -295,7 +277,6 @@ export default function WorkCentersPage() {
       code: formData.code.trim(),
       name: formData.name.trim(),
       description: formData.description?.trim() || null,
-      branch_code: formData.branch_code || null,
       // A supplier only belongs to an outside work center
       supplier_id: formData.is_outside ? formData.supplier_id || null : null,
       default_outside_unit_cost: formData.is_outside ? formData.default_outside_unit_cost : null,
@@ -376,7 +357,6 @@ export default function WorkCentersPage() {
         ),
       },
       { field: "supplier_display", header: "Supplier", width: 170 },
-      { field: "branch_display", header: "Branch", width: 170 },
       { field: "capacity", header: "Capacity", width: 95, type: "number" },
       {
         field: "efficiency_num",
@@ -533,18 +513,6 @@ export default function WorkCentersPage() {
                 inputProps={{ maxLength: 150 }}
                 error={showError("name") && !formData.name.trim()}
                 helperText={showError("name") && !formData.name.trim() ? "Name is required" : undefined}
-              />
-              <Autocomplete
-                size="small"
-                options={branches}
-                getOptionLabel={(b) => `${b.branch_code} - ${b.branch_name}`}
-                value={branches.find((b) => b.branch_code === formData.branch_code) || null}
-                onChange={(_, b) => setFormData({ ...formData, branch_code: b?.branch_code || null })}
-                disabled={readOnly}
-                renderInput={(params) => (
-                  <TextField {...params} label="Branch" placeholder="All branches"
-                    helperText="Leave empty to share the center across branches" />
-                )}
               />
               <FormControlLabel
                 control={
@@ -798,11 +766,10 @@ export default function WorkCentersPage() {
               Back to Work Centers
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterKind)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterKind)} onClear={handleClearFilters}>
               <TSearchField label="Search work centers" value={searchQuery} onChange={setSearchQuery} />
               <TStatusFilter label="Status" options={ACTIVE_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
               <TStatusFilter label="Type" options={KIND_FILTER_OPTIONS} value={filterKind} onChange={setFilterKind} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             </TSearchBar>
           )
         }

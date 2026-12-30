@@ -148,7 +148,8 @@ def items_of(resp):
 TODAY = date(2026, 11, 7)
 START = date(2026, 10, 1)
 
-BRANCHES = [
+# Stock locations: goods arrive at the Colombo store and transfers move them out to the others.
+STORES = [
     ("CMB", "Colombo (Head Office)", "No. 145, Union Place", "Colombo 02", "Western", "00200", "0112 345 678"),
     ("KDY", "Kandy", "No. 22, Peradeniya Road", "Kandy", "Central", "20000", "0812 224 455"),
     ("GLE", "Galle", "No. 8, Wakwella Road", "Galle", "Southern", "80000", "0912 234 567"),
@@ -182,7 +183,7 @@ PRODUCTS = [
     ("PureHome Floor Cleaner 1L", 5, 5, "pcs", 450, 610, 18),
 ]
 
-# company, city, branch, mobile, product indexes supplied
+# company, city, nearest store, mobile, product indexes supplied
 SUPPLIERS = [
     ("Hill Country Tea Estates (Pvt) Ltd", "Nuwara Eliya", "0772 114 220", [0, 1, 2]),
     ("Western Dairy Farms (Pvt) Ltd", "Gampaha", "0773 225 331", [3, 4, 5]),
@@ -192,7 +193,7 @@ SUPPLIERS = [
     ("Island Home Care Products (Pvt) Ltd", "Ja-Ela", "0717 669 775", [16, 17, 18]),
 ]
 
-# name, city, branch, credit limit (LKR), credit days
+# name, city, nearest store, credit limit (LKR), credit days
 CUSTOMERS = [
     ("Lanka Fresh Traders", "Colombo 10", "CMB", 1500000, 30),
     ("Metro Super Center", "Colombo 05", "CMB", 2500000, 30),
@@ -214,7 +215,7 @@ CUSTOMERS = [
     ("Nallur Provision Stores", "Nallur", "JFN", 300000, 14),
 ]
 
-# first, last, title, department index, branch, basic salary
+# first, last, title, department index, store, basic salary
 STAFF = [
     ("Nimal", "Perera", "Finance Manager", 0, "CMB", 285000),
     ("Dilani", "Fernando", "Accountant", 0, "CMB", 165000),
@@ -223,12 +224,12 @@ STAFF = [
     ("Mohamed", "Rizwan", "Warehouse Supervisor", 3, "CMB", 120000),
     ("Lahiru", "Herath", "Production Supervisor", 4, "CMB", 140000),
     ("Tharindu", "Silva", "Sales Representative", 2, "KDY", 95000),
-    ("Sanduni", "Ekanayake", "Branch Manager", 2, "KDY", 175000),
+    ("Sanduni", "Ekanayake", "Store Manager", 2, "KDY", 175000),
     ("Ishara", "Wickramasinghe", "Sales Representative", 2, "GLE", 92000),
     ("Anusha", "Kumari", "Cashier", 0, "GLE", 78000),
     ("Ruwan", "Bandara", "Storekeeper", 3, "KUR", 85000),
     ("Sahan", "Gunawardena", "Van Sales Representative", 2, "KUR", 90000),
-    ("Priya", "Rajendran", "Branch Manager", 2, "JFN", 170000),
+    ("Priya", "Rajendran", "Store Manager", 2, "JFN", 170000),
     ("Kumaran", "Sivakumar", "Sales Representative", 2, "JFN", 90000),
 ]
 DEPARTMENTS = [("FIN", "Finance"), ("HR", "Human Resources"), ("SAL", "Sales"), ("WH", "Warehouse & Logistics"), ("PRD", "Production")]
@@ -249,14 +250,13 @@ class Seeder:
     def __init__(self, api: Api) -> None:
         self.api = api
         self.rng = random.Random(2026)
-        self.branch_ids: dict[str, int] = {}
         self.location_ids: dict[str, int] = {}
         self.product_ids: list[int] = []
         self.supplier_ids: list[int] = []
-        self.customers: list[tuple[int, str, str]] = []  # id, name, branch
+        self.customers: list[tuple[int, str, str]] = []  # id, name, nearest store
         self.vat_mismatch: list[tuple[str, float, float]] = []  # method, sent, app-expected
         self.open_credit: list[tuple[int, date, int, float]] = []  # invoice id, date, credit days, amount
-        self.payables: list[tuple[int, int, str, date, float]] = []  # purchase invoice id, supplier idx, branch, date, total
+        self.payables: list[tuple[int, int, str, date, float]] = []  # purchase invoice id, supplier idx, store, date, total
 
     # --- setup -------------------------------------------------------------------------------
     def setup(self) -> None:
@@ -283,13 +283,10 @@ class Seeder:
             print("  periods:", str(e)[:120])
         a.put("/settings/profile", {"first_name": "Nimal", "last_name": "Perera"}, ok=(200, 201, 422))
 
-        for code, name, addr, city, prov, post, tel in BRANCHES:
-            b = a.post("/branches/", {"branch_code": code, "branch_name": name, "address_line1": addr, "city": city,
-                                      "state": prov, "postal_code": post, "contact_number": tel, "address": f"{addr}, {city}"})
-            self.branch_ids[code] = b["id"]
-            loc = a.post("/common/locations", {"name": f"{name.split(' (')[0]} Main Store", "branch_code": code})
+        for code, name, *_ in STORES:
+            loc = a.post("/common/locations", {"name": f"{name.split(' (')[0]} Main Store"})
             self.location_ids[code] = loc["id"]
-        print("  branches", self.branch_ids)
+        print("  locations", self.location_ids)
 
         cat_ids = [a.post("/inventory/categories/", {"name": n})["id"] for n in CATEGORIES]
         brand_ids = [a.post("/inventory/brands/", {"brand_name": n})["id"] for n in BRANDS]
@@ -317,7 +314,7 @@ class Seeder:
             mob = f"07{self.rng.choice([0,1,2,5,6,7,8])} {self.rng.randint(100,999)} {self.rng.randint(1000,9999)}"
             c = a.post("/customers/", {
                 "customer_name": name, "company_name": name, "customer_type": "business",
-                "billing_address_line1": city, "billing_city": city, "mobile_contact_number": mob,
+                "addresses": [{"address_type": "billing", "address_line1": city, "city": city}], "mobile_contact_number": mob,
                 "email": "accounts@" + re.sub(r"[^a-z]", "", name.lower())[:20] + ".example.lk",
                 "max_credit_limit": limit, "credit_days": days,
             })
@@ -330,7 +327,7 @@ class Seeder:
         at(START - timedelta(days=9))
         groups = {g["name"]: g["id"] for g in items_of(a.get("/groups/"))}
         def group_for(title: str) -> int:
-            for key in ("Accountant", "HR", "Sales", "Warehouse", "Production", "Branch Manager"):
+            for key in ("Accountant", "HR", "Sales", "Warehouse", "Production", "Manager"):
                 if key.lower() in title.lower():
                     for gname, gid in groups.items():
                         if key.lower().split()[0] in gname.lower():
@@ -353,7 +350,6 @@ class Seeder:
             u = a.post("/users/", {
                 "username": uname, "first_name": first, "last_name": last, "email": f"{uname}@lankatrading.example",
                 "password": f"Demo-{self.rng.randint(10**7, 10**8)}!aA", "employee_id": emp_code,
-                "branch_ids": [self.branch_ids[br]], "primary_branch_id": self.branch_ids[br],
                 "group_ids": [group_for(title)], "date_joined": "2024-03-01",
             })
             joined = date(2022 + i % 4, 1 + (i * 3) % 12, 1 + (i * 7) % 27)
@@ -361,10 +357,10 @@ class Seeder:
             emp = next(e for e in items_of(a.get("/employees/")) if e.get("user_id") == u["id"] or e.get("employee_id") == emp_code)
             a.put(f"/employees/{emp['id']}", {
                 "name_with_initials": f"{first[0]}. {last}",
-                "department_id": dept_ids[di], "designation_id": desig_ids[title], "branch_code": br,
+                "department_id": dept_ids[di], "designation_id": desig_ids[title],
                 "employment_type_id": permanent, "date_of_joining": joined.isoformat(),
                 "gender": "female" if first in ("Dilani", "Chamari", "Sanduni", "Ishara", "Anusha", "Priya") else "male",
-                "nationality": "Sri Lankan", "city": dict((b[0], b[3]) for b in BRANCHES)[br],
+                "nationality": "Sri Lankan", "city": dict((b[0], b[3]) for b in STORES)[br],
                 "epf_no": f"EPF{1000 + i}", "etf_no": f"ETF{1000 + i}", "bank_name": "Commercial Bank",
                 "bank_account_no": f"80{self.rng.randint(10**8, 10**9)}",
             })
@@ -389,14 +385,14 @@ class Seeder:
             n += 1
         return n
 
-    def purchase(self, d: date, branch: str, supplier_idx: int, qty_scale: float = 1.0) -> None:
+    def purchase(self, d: date, store: str, supplier_idx: int, qty_scale: float = 1.0) -> None:
         a = self.api
         at(d, 9, 30)
         _, _, _, prod_idx = SUPPLIERS[supplier_idx]
         items = [{"product_id": self.product_ids[i], "quantity": int(self.rng.randint(80, 160) * qty_scale),
                   "unit_price": PRODUCTS[i][4], "warrenty_month": "0"} for i in prod_idx]
         po = a.post("/purchasing/orders", {
-            "branch_code": branch, "payment_method": "credit", "purchasing_order_date": d.isoformat(),
+            "payment_method": "credit", "purchasing_order_date": d.isoformat(),
             "good_received_note_date": d.isoformat(), "first_suppliers_id": self.supplier_ids[supplier_idx],
             "credit_date": 30, "items": items,
         })
@@ -408,8 +404,8 @@ class Seeder:
         sinv = f"SINV-{d:%y%m}-{po['id']:05d}"
         grn = a.post("/purchasing/grn/receive", {
             "good_received_date": d.isoformat(), "supplier_invoice_no": sinv,
-            "supplier_invoice_date": d.isoformat(), "branch_code": branch,
-            "good_received_locations_id": self.location_ids[branch], "purchasingorders_id": po["id"], "lines": lines,
+            "supplier_invoice_date": d.isoformat(),
+            "good_received_locations_id": self.location_ids[store], "purchasingorders_id": po["id"], "lines": lines,
         })
         grn_id = grn.get("id") or (grn.get("grn") or {}).get("id") or grn.get("grn_id")
         # Supplier's tax invoice: input VAT on the VAT-able lines (spices, biscuits, household care).
@@ -426,11 +422,11 @@ class Seeder:
         try:
             pi = a.post("/purchasing/invoices", {
                 "supplier_invoice_no": sinv, "supplier_invoice_date": d.isoformat(), "supplier_id": self.supplier_ids[supplier_idx],
-                "branch_code": branch, "received_date": d.isoformat(), "due_date": (d + timedelta(days=30)).isoformat(),
+                "received_date": d.isoformat(), "due_date": (d + timedelta(days=30)).isoformat(),
                 "payment_type": "credit", "subtotal": round(sub, 2), "tax_amount": round(vat, 2),
                 "total_amount": round(sub + vat, 2), "items": inv_items,
             })
-            self.payables.append((pi["id"], supplier_idx, branch, d, round(sub + vat, 2)))
+            self.payables.append((pi["id"], supplier_idx, store, d, round(sub + vat, 2)))
         except RuntimeError as e:
             print("   supplier invoice skipped:", str(e)[:200])
 
@@ -448,7 +444,7 @@ class Seeder:
                 self.api.post("/purchasing/invoices/pay", {
                     "supplier_id": self.supplier_ids[si], "payment_date": d.isoformat(), "payment_method": "bank_transfer",
                     "payment_amount": total, "reference_number": f"PAY-{d:%y%m%d}-{si}{br}", "bank_name": "Bank of Ceylon",
-                    "branch_code": br, "allocations": [{"purchase_invoice_id": b[0], "allocated_amount": b[4]} for b in bills],
+                    "allocations": [{"purchase_invoice_id": b[0], "allocated_amount": b[4]} for b in bills],
                 })
             except RuntimeError as e:
                 print("   supplier payment skipped:", str(e)[:200])
@@ -456,12 +452,10 @@ class Seeder:
         self.verify_supplier_payments(d)
 
     def opening_stock(self) -> None:
-        # The app allows 5 POs per branch per day, so opening stock arrives over two days.
-        for br in self.branch_ids:
-            for si in range(len(SUPPLIERS)):
-                d = START - timedelta(days=4 if si < 3 else 3)
-                self.purchase(d, br, si, qty_scale=1.5 if br == "CMB" else 1.0)
-            print("  opening stock", br)
+        # The app allows 5 POs per day, so opening stock arrives over two days.
+        for si in range(len(SUPPLIERS)):
+            self.purchase(START - timedelta(days=4 if si < 3 else 3), "CMB", si, qty_scale=5.5)
+        print("  opening stock done")
 
     # --- sales ---------------------------------------------------------------------------------
     def sale(self, d: date, hour: int) -> None:
@@ -478,7 +472,7 @@ class Seeder:
             subtotal += q * price
         subtotal = round(subtotal, 2)
         method = self.rng.choices(["credit", "cash", "bank_transfer", "card_visa"], [55, 20, 15, 10])[0]
-        body = {"branch_code": br, "customer_id": cid, "payment_method": method, "items": items}
+        body = {"customer_id": cid, "payment_method": method, "items": items}
         if self.rng.random() < 0.6:  # VAT-registered buyers ask for a tax invoice
             body.update(is_tax_invoice=True, tax_rate=18)
         at(d, hour, self.rng.randint(0, 59))
@@ -625,9 +619,9 @@ class Seeder:
             try:
                 a.post("/warehouse/transfer-notes", {
                     "created_date": d.isoformat(), "from_location_id": self.location_ids["CMB"],
-                    "to_location_id": self.location_ids[to_br], "branch_code": "CMB",
+                    "to_location_id": self.location_ids[to_br],
                     "remark": f"Stock top-up for {to_br}",
-                    "items": [{"product_id": self.product_ids[i], "quantity": self.rng.choice([24, 36, 48]), "branch_code": "CMB"} for i in picks],
+                    "items": [{"product_id": self.product_ids[i], "quantity": self.rng.choice([24, 36, 48])} for i in picks],
                 })
             except RuntimeError as e:
                 print("   transfer skipped:", str(e)[:160])
@@ -643,7 +637,7 @@ class Seeder:
             picks = self.rng.sample(range(len(PRODUCTS)), 4)
             try:
                 a.post("/sales/quotes/", {
-                    "branch_code": br, "customer_id": cid, "valid_until": (d + timedelta(days=14)).isoformat(),
+                    "customer_id": cid, "valid_until": (d + timedelta(days=14)).isoformat(),
                     "payment_terms": "30 days credit", "delivery_terms": "Delivered to store",
                     "items": [{"product_id": self.product_ids[i], "quantity": self.rng.choice([48, 96, 120]),
                                "selling_price": PRODUCTS[i][5], "minimum_selling_price": round(PRODUCTS[i][5] * 0.92),
@@ -672,9 +666,8 @@ class Seeder:
             for _ in range(int(self.rng.randint(4, 8) * busy)):
                 self.sale(d, self.rng.randint(9, 17))
             if d.weekday() in (0, 1) and n:  # weekly restock: half the suppliers Monday, half Tuesday
-                for br in self.branch_ids:
-                    for si in (range(0, 3) if d.weekday() == 0 else range(3, 6)):
-                        self.purchase(d, br, si, qty_scale=0.65 if br == "CMB" else 0.45)
+                for si in (range(0, 3) if d.weekday() == 0 else range(3, 6)):
+                    self.purchase(d, "CMB", si, qty_scale=2.45)
             print(f"  {d}  done", flush=True)
 
 

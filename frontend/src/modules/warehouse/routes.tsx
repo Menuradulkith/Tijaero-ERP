@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "@/auth/components/ProtectedRoute";
 import StockPage from "./pages/StockPage";
 import StockMovementsPage from "./pages/StockMovementsPage";
+import LocationsPage from "./pages/LocationsPage";
 import StockCountsPage from "./pages/StockCountsPage";
 import StockCountDetailPage from "./pages/StockCountDetailPage";
 import SalesTrackPage from "./pages/SalesTrackPage";
@@ -21,6 +22,7 @@ export default function WarehouseRoutes() {
       <Route path="movements" element={<ProtectedRoute resource="sales_stock" action="view"><StockMovementsPage /></ProtectedRoute>} />
       <Route path="stock-counts" element={<ProtectedRoute resource="stock_count" action="view"><StockCountsPage /></ProtectedRoute>} />
       <Route path="stock-counts/:id" element={<ProtectedRoute resource="stock_count" action="view"><StockCountDetailPage /></ProtectedRoute>} />
+      <Route path="locations" element={<ProtectedRoute resource="sales_stock" action="view"><LocationsPage /></ProtectedRoute>} />
       <Route path="company-assets" element={<ProtectedRoute resource="company_assets" action="view"><CompanyAssetsDashboard /></ProtectedRoute>} />
       <Route path="sales-track" element={<ProtectedRoute resource="warehouse_sales_track" action="view"><SalesTrackPage /></ProtectedRoute>} />
       <Route path="transfer-notes" element={<ProtectedRoute resource="item_transfer_notes" action="view"><StockTransferNotesPage /></ProtectedRoute>} />

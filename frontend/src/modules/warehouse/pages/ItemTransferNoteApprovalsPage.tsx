@@ -4,7 +4,7 @@
  * Following PO Approvals page pattern for consistency
  */
 
-import { useMemo, useCallback, useState, useEffect } from "react";
+import { useMemo, useCallback, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -40,7 +40,7 @@ import {
   DetailPanelHeader,
   FormSection,
   EmptyState,
-  TBranchFilter,
+  TSearchableSelect,
   TStatusFilter,
   getStatusProps,
   TDataGrid,
@@ -61,7 +61,6 @@ import { usePermission } from "@/auth/permissions";
 import { approvalsApi, locationsApi, Location } from "@/modules/common/api";
 import ApproverAuthDialog from "../../purchasing/components/ApproverAuthDialog";
 import { useReferenceData, ProductRef } from "@/hooks";
-// OPTIMIZED: Removed branchApi, productsApi imports - using aggregated endpoint
 import {
   ItemTransferNote, 
   ItemTransferNoteItem,
@@ -88,7 +87,7 @@ export default function ItemTransferNoteApprovalsPage() {
   // Filter states - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
   const [filterStatus, setFilterStatus] = useState<string | null>("pending");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
+  const [filterFromLocation, setFilterFromLocation] = useState<number | null>(null);
 
   // Dialogs
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
@@ -96,38 +95,19 @@ export default function ItemTransferNoteApprovalsPage() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
 
-  // OPTIMIZED: Single API call for branches and products (was 2 separate calls)
-  const { data: refData, filteredBranches, defaultBranchCode } = useReferenceData(["branches", "products"]);
-  const branches = filteredBranches || [];
+  const { data: refData } = useReferenceData(["products"]);
   const products = refData?.products || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
+    setFilterFromLocation(null);
   }, []);
 
   // Fetch transfer notes with approval status
   const { data: transferNotes = [], isLoading, isError: loadFailed, refetch } = useQuery({
-    queryKey: ["transfer-notes", filterBranch, filterStatus],
-    queryFn: () => {
-      // "All Branches" (no filter) lists every note the user may see; the server limits it to their branches.
-      const params: Record<string, any> = { limit: 5000 };
-      if (filterBranch) params.branch_code = filterBranch;
-      // Filter by approval status by checking the ITN status field
-      return transferNotesApi.getAll(params);
-    },
-    enabled: branchResolved,
+    queryKey: ["transfer-notes"],
+    queryFn: () => transferNotesApi.getAll({ limit: 5000 }),
   });
 
   // Fetch locations
@@ -165,9 +145,9 @@ export default function ItemTransferNoteApprovalsPage() {
       filtered = filtered.filter(itn => (itn.status || "pending") === filterStatus);
     }
     
-    // Filter by branch
-    if (filterBranch) {
-      filtered = filtered.filter(itn => itn.branch_code === filterBranch);
+    // Filter by source location
+    if (filterFromLocation) {
+      filtered = filtered.filter(itn => itn.from_location_id === filterFromLocation);
     }
 
     // Search filter
@@ -190,7 +170,7 @@ export default function ItemTransferNoteApprovalsPage() {
     });
 
     return filtered;
-  }, [transferNotes, searchQuery, filterBranch, filterStatus, locationMap]);
+  }, [transferNotes, searchQuery, filterFromLocation, filterStatus, locationMap]);
 
   // Handle selection
   const handleSelectITN = useCallback(async (itn: ItemTransferNote) => {
@@ -321,7 +301,6 @@ export default function ItemTransferNoteApprovalsPage() {
         renderCell: (params: GridRenderCellParams<ItemTransferNote>) =>
           params.row.to_location_name || getLocationName(params.row.to_location_id),
       },
-      { field: "branch_code", header: "Branch", width: 110 },
       { field: "total_units", header: "Units", width: 90, type: "number" },
       { field: "created_by_name", header: "Created By", width: 150, valueGetter: (_v: unknown, row: ItemTransferNote) => row.created_by_name || "-" },
       { field: "created_date", header: "Date", width: 130, type: "date" },
@@ -448,7 +427,6 @@ export default function ItemTransferNoteApprovalsPage() {
                 value={new Date(selectedITN.created_date).toLocaleDateString()}
                 disabled
               />
-              <TextField label="Branch" size="small" value={selectedITN.branch_code} disabled />
               <TextField
                 label="From Location"
                 size="small"
@@ -569,10 +547,15 @@ export default function ItemTransferNoteApprovalsPage() {
               Back to ITN Approvals
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterFromLocation)} onClear={handleClearFilters}>
               <TSearchField label="Search transfer notes" value={searchQuery} onChange={setSearchQuery} />
               <TStatusFilter label="Status" options={STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TSearchableSelect
+                label="From Location"
+                value={filterFromLocation}
+                onChange={(v) => setFilterFromLocation(v as number | null)}
+                options={locations.map((l) => ({ value: l.id, label: l.name }))}
+              />
             </TSearchBar>
           )
         }

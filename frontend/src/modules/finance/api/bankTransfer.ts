@@ -20,7 +20,6 @@ export interface PendingBankTransfer {
   invoice_no: string;
   customer_name: string;
   customer_id: number;
-  branch_code: string;
   bank_transfer_amount: number;
   bank_transfer_ref?: string;
   bank_name?: string;
@@ -55,12 +54,9 @@ export const bankTransferApi = {
   /**
    * Get all pending bank transfers awaiting confirmation
    */
-  getPending: async (branchCode?: string): Promise<PendingBankTransfer[]> => {
-    const params = new URLSearchParams();
-    if (branchCode) params.append("branch_code", branchCode);
-    
+  getPending: async (): Promise<PendingBankTransfer[]> => {
     const response = await apiClient.get<PendingBankTransfer[]>(
-      `/sales/bank-transfers/pending${params.toString() ? `?${params.toString()}` : ""}`
+      "/sales/bank-transfers/pending"
     );
     return response.data;
   },

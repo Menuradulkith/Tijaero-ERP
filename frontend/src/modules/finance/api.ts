@@ -63,7 +63,6 @@ import {
 // Bank Deposits API
 export const bankDepositsApi = {
   getAll: async (params?: {
-    branch_code?: string;
     verified?: boolean;
     date_from?: string;
     date_to?: string;
@@ -103,7 +102,6 @@ export const bankDepositsApi = {
 // Card Payments API
 export const cardPaymentsApi = {
   getAll: async (params?: {
-    branch_code?: string;
     date_from?: string;
     date_to?: string;
     skip?: number;
@@ -135,7 +133,6 @@ export const cardPaymentsApi = {
 // Cheque Payments API
 export const chequePaymentsApi = {
   getAll: async (params?: {
-    branch_code?: string;
     date_from?: string;
     date_to?: string;
     skip?: number;
@@ -167,7 +164,6 @@ export const chequePaymentsApi = {
 // Expenses API
 export const expensesApi = {
   getAll: async (params?: {
-    branch_code?: string;
     status?: string;
     expense_category?: string;
     payment_status?: string;
@@ -230,7 +226,6 @@ export const expensesApi = {
 // Customer Advance Payments API
 export const advancePaymentsApi = {
   getAll: async (params?: {
-    branch_code?: string;
     customer_id?: number;
   }) => {
     const response = await apiClient.get<CustomerAdvancePayment[]>(
@@ -301,7 +296,6 @@ export const creditNotesApi = {
 // Credit Payments API
 export const creditPaymentsApi = {
   getAll: async (params?: {
-    branch_code?: string;
     date_from?: string;
     date_to?: string;
     skip?: number;
@@ -325,7 +319,6 @@ export const creditPaymentsApi = {
 // Cash Payments API
 export const cashPaymentsApi = {
   getAll: async (params?: {
-    branch_code?: string;
     date_from?: string;
     date_to?: string;
     skip?: number;
@@ -752,7 +745,7 @@ export const cashFlowStatementsApi = {
 
 // Day-End Reconciliation API
 export const reconciliationApi = {
-  dayEnd: async (params?: { date?: string; branch_code?: string }) => {
+  dayEnd: async (params?: { date?: string }) => {
     const response = await apiClient.get<DayEndReconciliation>(
       `${ACCT_BASE}/reports/day-end-reconciliation`,
       { params }
@@ -766,7 +759,6 @@ export const postingFailuresApi = {
   getAll: async (params?: {
     status?: string;
     source_module?: string;
-    branch_code?: string;
     skip?: number;
     limit?: number;
   }) => {
@@ -812,7 +804,6 @@ export const pettyCashApi = {
    * List all petty cash funds with optional filters
    */
   listFunds: async (params?: {
-    branch_code?: string;
     status?: "active" | "closed";
     date_from?: string;
     date_to?: string;
@@ -923,7 +914,6 @@ export const paymentVoucherApi = {
    * List all payment vouchers with optional filters
    */
   listVouchers: async (params?: {
-    branch_code?: string;
     status?: string;
     date_from?: string;
     date_to?: string;
@@ -1041,7 +1031,7 @@ export const taxCodesApi = {
 };
 
 export const vatReturnApi = {
-  get: async (params: { date_from: string; date_to: string; branch_code?: string }) => {
+  get: async (params: { date_from: string; date_to: string }) => {
     const response = await apiClient.get<VatReturn>(`${ACCT_BASE}/reports/vat-return`, { params });
     return response.data;
   },
@@ -1052,7 +1042,6 @@ export const vatReturnApi = {
     direction?: string;
     tax_code?: string;
     tax_rate?: number;
-    branch_code?: string;
     limit?: number;
   }) => {
     const response = await apiClient.get<{ total: number; items: TaxTransaction[] }>(

@@ -41,7 +41,7 @@ class TestEmployeeWithoutLogin:
         r = superclient.post(f"{EMP}/", json={"user_id": user.id, "employee_id": f"E{_uid()}"})
         assert r.status_code == 201 and r.json()["has_login"] is True
 
-    @pytest.mark.parametrize("drop", ["first_name", "last_name", "branch_code"])
+    @pytest.mark.parametrize("drop", ["first_name", "last_name"])
     def test_required_fields(self, superclient, make_branch, drop):
         body = {"first_name": "A", "last_name": "B", "branch_code": make_branch().branch_code}
         body.pop(drop)

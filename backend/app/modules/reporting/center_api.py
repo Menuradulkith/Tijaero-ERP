@@ -19,7 +19,7 @@ from sqlalchemy import literal, or_
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_active_user, validate_branch_access
-from app.auth.models import Branch, User
+from app.auth.models import User
 from app.auth.rbac import Permissions, user_has_permission
 from app.core import timezone as tz
 from app.core.simple_rate_limit import rate_limit
@@ -242,15 +242,6 @@ def recent_runs(user: User = Depends(get_current_active_user), db: Session = Dep
         if len(out) == 10:
             break
     return out
-
-
-@router.get("/branches")
-def branch_options(user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
-    """Branches the user may pick in a report's branch filter."""
-    q = db.query(Branch).filter(Branch.active.is_(True))
-    if not user.is_superuser:
-        q = q.filter(Branch.branch_code.in_([b.branch_code for b in user.branches]))
-    return [{"value": b.branch_code, "label": b.branch_name or b.branch_code} for b in q.order_by(Branch.branch_name).all()]
 
 
 @router.get("/lookup/{kind}")

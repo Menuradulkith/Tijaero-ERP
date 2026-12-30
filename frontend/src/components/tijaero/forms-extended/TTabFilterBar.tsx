@@ -10,7 +10,7 @@
  * ```tsx
  * <TTabFilterBar
  *   tabs={[
- *     { key: "branch", label: "Branch", hasValue: !!draftBranch, render: () => <TBranchFilter ... /> },
+ *     { key: "supplier", label: "Supplier", hasValue: !!draftSupplier, render: () => <TSupplierFilter ... /> },
  *     { key: "status", label: "Status", hasValue: !!draftStatus, render: () => <TStatusFilter ... /> },
  *   ]}
  *   onSearch={handleApplyFilters}

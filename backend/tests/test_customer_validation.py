@@ -25,6 +25,10 @@ def _business(**kw):
                  civil_status=None, no_of_kids=None, **kw)
 
 
+def _addr(**kw):
+    return {"address_type": "billing", "address_line1": "1 Main St", "city": "Colombo", **kw}
+
+
 @pytest.fixture
 def customer(superclient):
     r = superclient.post(f"{C}/", json=_body())
@@ -39,8 +43,12 @@ class TestCreateValidation:
         ("birthdate", "2999-01-01"), ("birthdate", "1800-01-01"), ("birthdate", "2026-02-30"),
         ("id_card_number", "1" * 13), ("id_card_number", "<b>"), ("passport_no", "P" * 51),
         ("gender", "alien"), ("civil_status", "x" * 31), ("civil_status", "complicated"), ("no_of_kids", "lots"), ("no_of_kids", "-3"),
-        ("commission_rate", 101), ("country_id", 2 ** 40), ("country_id", 0),
-        ("billing_city", "C" * 121), ("billing_postal_code", "1" * 21), ("payment_address", "A" * 1001),
+        ("country_id", 2 ** 40), ("country_id", 0), ("agent_user_id", 2 ** 40), ("agent_user_id", 0),
+        ("addresses", [_addr(city="C" * 121)]), ("addresses", [_addr(postal_code="1" * 21)]), ("addresses", [_addr(address_line1="A" * 1001)]),
+        ("addresses", [_addr(address_type="home")]), ("addresses", [_addr(), _addr()]), ("addresses", [_addr(is_primary=True), _addr(address_type="shipping", is_primary=True)]),
+        ("extra_contact_numbers", ["abc"]), ("extra_contact_numbers", ["0771234567"]), ("extra_contact_numbers", ["0711111111", "+94711111111"]), ("extra_contact_numbers", [f"+9471{n:07d}" for n in range(21)]),
+        ("contact_person_email", "x"), ("contact_person_phone", "abc"), ("contact_person_designation", "Buyer"), ("incoterm", "DAT"), ("shipment_method", "road"),
+        ("shipping_agent", {"name": " "}), ("shipping_agent", {"name": "A", "email": "x"}), ("shipping_agent", {"name": "A", "phone": "abc"}),
         ("bank_name", "B" * 256), ("bank_account_no", "9" * 51), ("customer_type", "alien"),
         ("title", "King"), ("title", "<b>Mr</b>"), ("bank_swift_code", "!!"), ("bank_swift_code", "ABC123"),
     ])
@@ -62,14 +70,14 @@ class TestCreateValidation:
 
     def test_unknown_country_and_currency_are_400(self, superclient):
         assert superclient.post(f"{C}/", json=_body(country_id=99999999)).status_code == 400
-        assert superclient.post(f"{C}/", json=_body(billing_country_id=99999999)).status_code == 400
+        assert superclient.post(f"{C}/", json=_body(addresses=[_addr(country_id=99999999)])).status_code == 400
         assert superclient.post(f"{C}/", json=_body(default_currency="ZZZ")).status_code == 400
 
     def test_trim_and_blank_optionals(self, superclient):
-        r = superclient.post(f"{C}/", json=_body(customer_name=f"  Trim {_u()} ", occupation="", birthdate="", billing_city="  "))
+        r = superclient.post(f"{C}/", json=_body(customer_name=f"  Trim {_u()} ", occupation="", birthdate="", addresses=[_addr(city="  ")]))
         assert r.status_code == 201, r.text
         j = r.json()
-        assert j["customer_name"] == j["customer_name"].strip() and j["occupation"] is None and j["birthdate"] is None and j["billing_city"] is None
+        assert j["customer_name"] == j["customer_name"].strip() and j["occupation"] is None and j["birthdate"] is None and j["addresses"][0]["city"] is None
 
     def test_business_requires_company(self, superclient):
         b = _business()
@@ -153,7 +161,6 @@ class TestUpdateRules:
     def test_ids_are_bounded(self, superclient):
         assert superclient.get(f"{C}/{2 ** 31}").status_code == 422
         assert superclient.put(f"{C}/{2 ** 40}", json={}).status_code == 422
-        assert superclient.patch(f"{C}/1/contact-persons/{2 ** 40}", json={"title": "x"}).status_code == 422
 
     def test_stale_version_is_409(self, superclient, customer):
         cid = customer["id"]
@@ -198,33 +205,176 @@ class TestListPagingExport:
         assert ",Other," in row
 
 
-class TestContactPersons:
-    @pytest.fixture
-    def company(self, superclient):
-        r = superclient.post(f"{C}/", json=_business())
-        assert r.status_code == 201, r.text
-        return r.json()
+class TestAddressesAndContacts:
+    """One address per type, one of them primary; each has at most one contact person."""
 
     def cp(self, **kw):
         return {"title": "Mr", "full_name": f"Person {_u()}", "phone": "+94771234500", **kw}
 
-    @pytest.mark.parametrize("body", [{"full_name": "  "}, {"full_name": "N" * 256}, {"title": " "}, {"email": "x"}, {"phone": "abc"}, {"phone": ""}, {"designation": "d" * 256}])
-    def test_rejected(self, superclient, company, body):
-        assert superclient.post(f"{C}/{company['id']}/contact-persons", json=self.cp(**body)).status_code == 422
+    def save(self, client, customer, *addresses):
+        return client.put(f"{C}/{customer['id']}", json={"addresses": list(addresses)})
 
-    def test_update_cannot_blank_required_fields(self, superclient, company):
-        c = superclient.post(f"{C}/{company['id']}/contact-persons", json=self.cp()).json()
-        url = f"{C}/{company['id']}/contact-persons/{c['id']}"
-        for body in ({"full_name": " "}, {"full_name": None}, {"phone": ""}, {"title": ""}):
-            assert superclient.patch(url, json=body).status_code == 422, body
+    @pytest.mark.parametrize("body", [{"full_name": "  "}, {"full_name": "N" * 256}, {"title": " "}, {"email": "x"}, {"phone": "abc"},
+                                      {"phone": ""}, {"designation": "d" * 256}])
+    def test_bad_contact_is_rejected(self, superclient, customer, body):
+        assert self.save(superclient, customer, _addr(contact=self.cp(**body))).status_code == 422
 
-    def test_only_one_primary(self, superclient, company):
-        for _ in range(3):
-            assert superclient.post(f"{C}/{company['id']}/contact-persons", json=self.cp(is_primary=True)).status_code == 201
-        items = superclient.get(f"{C}/{company['id']}/contact-persons").json()
-        assert sum(1 for x in items if x["is_primary"]) == 1
-        prim = next(x for x in items if x["is_primary"])
-        assert superclient.patch(f"{C}/{company['id']}/contact-persons/{prim['id']}", json={"is_primary": False}).status_code == 400
+    def test_each_address_keeps_its_own_contact(self, superclient, customer):
+        r = self.save(superclient, customer, _addr(contact=self.cp(full_name="Bill")),
+                      _addr(address_type="warehouse", address_line1="Dock 4", contact=self.cp(full_name="Wes")))
+        assert r.status_code == 200, r.text
+        saved = {a["address_type"]: a for a in superclient.get(f"{C}/{customer['id']}").json()["addresses"]}
+        assert {k: a["contact"]["full_name"] for k, a in saved.items()} == {"billing": "Bill", "warehouse": "Wes"}
+        assert saved["warehouse"]["address_line1"] == "Dock 4"
+
+    def test_a_contact_can_be_changed_and_removed(self, superclient, db, customer):
+        from app.modules.customers.models import CustomerContactPerson
+
+        self.save(superclient, customer, _addr(contact=self.cp(full_name="One")))
+        (a,) = self.save(superclient, customer, _addr(contact=self.cp(full_name="Two"))).json()["addresses"]
+        assert a["contact"]["full_name"] == "Two"
+        (a,) = self.save(superclient, customer, _addr()).json()["addresses"]
+        assert a["contact"] is None
+        assert not db.query(CustomerContactPerson).filter(CustomerContactPerson.full_name.in_(["One", "Two"])).count()
+
+    def primary(self, r):
+        assert r.status_code == 200, r.text
+        return [a["address_type"] for a in r.json()["addresses"] if a["is_primary"]]
+
+    def test_there_is_always_exactly_one_primary_address(self, superclient, customer):
+        ship, wh = _addr(address_type="shipping"), _addr(address_type="warehouse")
+        assert self.primary(self.save(superclient, customer, ship)) == ["shipping"]  # the first one added
+        assert self.primary(self.save(superclient, customer, _addr(), ship)) == ["shipping"]  # stays when none is chosen
+        assert self.primary(self.save(superclient, customer, _addr(is_primary=True), ship)) == ["billing"]
+        assert self.primary(self.save(superclient, customer, _addr(), ship, {**wh, "is_primary": True})) == ["warehouse"]
+        assert self.primary(self.save(superclient, customer, {**ship, "is_primary": True}, wh)) == ["shipping"]
+        assert self.primary(self.save(superclient, customer, wh, _addr())) == ["warehouse"]  # the primary one was removed
+
+    def test_changing_the_type_of_the_primary_address(self, superclient, customer):
+        (a,) = self.save(superclient, customer, _addr(contact=self.cp(full_name="Stay"))).json()["addresses"]
+        r = self.save(superclient, customer, {**a, "address_type": "shipping"})
+        assert self.primary(r) == ["shipping"]
+        assert [x["contact"]["full_name"] for x in r.json()["addresses"]] == ["Stay"]
+
+    def test_documents_fall_back_to_the_primary_address_and_general_contact(self, superclient, db, customer):
+        from app.modules.customers.models import Customer
+        from app.reporting.documents import customer_party
+
+        superclient.put(f"{C}/{customer['id']}", json={"contact_person_name": "Gina", "contact_person_phone": "+94770000001", "addresses": [
+            _addr(), _addr(address_type="warehouse", address_line1="Dock 4", is_primary=True)]})
+        c = db.get(Customer, customer["id"])
+        db.refresh(c)
+        assert (c.billing_address.address_type, c.shipping_address.address_type) == ("billing", "warehouse")
+        party = customer_party(c, "Ship to", shipping=True)
+        assert (party["attention"], party["phone"], party["lines"][0]) == ("Gina", "+94770000001", "Dock 4")
+        self.save(superclient, customer, _addr(address_type="shipping", contact=self.cp(full_name="Sue", phone="+94770000002")))
+        db.refresh(c)
+        party = customer_party(c, "Ship to", shipping=True)
+        assert (party["attention"], party["phone"]) == ("Sue", "+94770000002")
+        assert c.billing_address.address_type == "shipping"
+
+    def test_other_edits_leave_the_addresses_alone(self, superclient, customer):
+        self.save(superclient, customer, _addr(contact=self.cp()))
+        (a,) = superclient.put(f"{C}/{customer['id']}", json={"occupation": "x"}).json()["addresses"]
+        assert a["contact"] and a["is_primary"]
+
+
+class TestContactInformation:
+    """One primary number plus any number of extra ones, and an optional general contact person."""
+
+    def test_extra_numbers_are_normalised_replaced_and_logged(self, superclient, customer):
+        r = superclient.put(f"{C}/{customer['id']}", json={"extra_contact_numbers": ["071 111 1111", "", "+94712222222"]})
+        assert r.status_code == 200 and r.json()["extra_contact_numbers"] == ["+94711111111", "+94712222222"], r.text
+        assert r.json()["mobile_contact_number"] == customer["mobile_contact_number"]
+        log = superclient.get("/api/v1/activity-history/", params={"entity_type": "customer", "entity_id": customer["id"]})
+        if log.status_code == 200:
+            assert "+94711111111, +94712222222" in log.text
+        assert superclient.put(f"{C}/{customer['id']}", json={"mobile_contact_number": "0711111111"}).status_code == 422
+        assert superclient.put(f"{C}/{customer['id']}", json={"extra_contact_numbers": None}).status_code == 422
+        assert superclient.put(f"{C}/{customer['id']}", json={"extra_contact_numbers": []}).json()["extra_contact_numbers"] == []
+
+    def test_general_contact_is_optional_but_needs_a_name(self, superclient, customer):
+        assert customer["contact_person_name"] is None and "Basic Info" not in customer["missing_tabs"]
+        url = f"{C}/{customer['id']}"
+        assert superclient.put(url, json={"contact_person_phone": "0711111111"}).status_code == 422
+        r = superclient.put(url, json={"contact_person_name": "Gina", "contact_person_phone": "0711111111", "contact_person_title": "Mrs"})
+        assert r.status_code == 200 and r.json()["contact_person_phone"] == "+94711111111", r.text
+        assert superclient.put(url, json={"contact_person_name": None}).status_code == 422
+        assert superclient.put(url, json={f"contact_person_{f}": None for f in ("name", "phone", "title")}).status_code == 200
+
+
+class TestShippingInfo:
+    """Incoterm, shipment method and a shipping agent record shared by all customers."""
+
+    def agent(self, **kw):
+        return {"name": f"Agent {_u()}", "company": "QA Freight", "phone": "0112345678", "email": "ops@example.com", "address": "Port Rd", **kw}
+
+    def test_saved_optional_and_clearable(self, superclient, customer):
+        assert "Shipping Info" not in customer["missing_tabs"]
+        url = f"{C}/{customer['id']}"
+        c = superclient.put(url, json={"incoterm": "FOB", "shipment_method": "air"}).json()
+        assert (c["incoterm"], c["shipment_method"]) == ("FOB", "air")
+        c = superclient.put(url, json={"incoterm": None, "shipment_method": ""}).json()
+        assert (c["incoterm"], c["shipment_method"]) == (None, None)
+
+    def test_new_agent_can_be_picked_for_another_customer_without_a_copy(self, superclient, customer):
+        new = self.agent()
+        first = superclient.post(f"{C}/", json=_body(shipping_agent=new)).json()
+        agent = first["shipping_agent"]
+        assert agent["phone"] == "+94112345678" and not first["shipping_agent_shared"]
+        assert [a["id"] for a in superclient.get(f"{C}/shipping-agents").json() if a["name"] == new["name"]] == [agent["id"]]
+        # the same one again is refused, also in another case
+        assert superclient.put(f"{C}/{customer['id']}", json={"shipping_agent": {**new, "name": new["name"].upper()}}).status_code == 409
+        second = superclient.put(f"{C}/{customer['id']}", json={"shipping_agent_id": agent["id"]}).json()
+        assert second["shipping_agent"] == agent and second["shipping_agent_shared"]
+        # its details are now used by two customers: neither can change them
+        r = superclient.put(f"{C}/{first['id']}", json={"shipping_agent": {**agent, "phone": "0110000000"}})
+        assert r.status_code == 400 and "other customers" in r.json()["detail"], r.text
+        assert superclient.put(f"{C}/{customer['id']}", json={"shipping_agent_id": None}).json()["shipping_agent"] is None
+        fixed = superclient.put(f"{C}/{first['id']}", json={"shipping_agent": {**agent, "phone": "0110000000"}}).json()["shipping_agent"]
+        assert (fixed["id"], fixed["phone"]) == (agent["id"], "+94110000000")
+
+    def test_wrong_agents_are_refused(self, superclient, customer):
+        other = superclient.post(f"{C}/", json=_body(shipping_agent=self.agent())).json()["shipping_agent"]
+        url = f"{C}/{customer['id']}"
+        assert superclient.put(url, json={"shipping_agent_id": 2_000_000_000}).status_code == 400
+        assert superclient.put(url, json={"shipping_agent": {**other, "name": f"Other {_u()}"}}).status_code == 400
+        assert superclient.put(url, json={"shipping_agent": self.agent(), "shipping_agent_id": other["id"]}).status_code == 422
+
+    def test_agent_list_needs_customer_view(self, api, make_user):
+        _, token = make_user(permissions=[("expenses", "view")])
+        assert api(token).get(f"{C}/shipping-agents").status_code == 403
+
+
+class TestAgent:
+    """The agent of a customer is an active ERP user who can make quotations or sales orders."""
+
+    def test_only_sales_users_can_be_picked(self, superclient, db, make_user):
+        sales, _ = make_user(permissions=[("sales_orders", "create")])
+        looker, _ = make_user(permissions=[("sales_orders", "view"), ("quotations", "view")])
+        gone, _ = make_user(permissions=[("quotations", "create")])
+        gone.is_active = False
+        db.flush()
+        ids = {u["id"] for u in superclient.get(f"{C}/agents").json()}
+        assert sales.id in ids and not {looker.id, gone.id} & ids
+        assert superclient.post(f"{C}/", json=_body(agent_user_id=looker.id)).status_code == 400
+        c = superclient.post(f"{C}/", json=_body(agent_user_id=sales.id)).json()
+        assert c["agent_user_id"] == sales.id and c["agent_name"]
+        found = superclient.get(f"{C}/paged", params={"agent_user_id": sales.id}).json()
+        assert [x["id"] for x in found["items"]] == [c["id"]]
+
+    def test_a_former_sales_user_stays_until_changed(self, superclient, db, make_user):
+        sales, _ = make_user(permissions=[("quotations", "create")])
+        c = superclient.post(f"{C}/", json=_body(agent_user_id=sales.id)).json()
+        sales.is_active = False
+        db.flush()
+        r = superclient.put(f"{C}/{c['id']}", json={"occupation": "x", "agent_user_id": sales.id})
+        assert r.status_code == 200, r.text
+        assert superclient.put(f"{C}/{c['id']}", json={"agent_user_id": None}).json()["agent_user_id"] is None
+
+    def test_agent_commissions_are_gone(self, superclient):
+        paths = superclient.get("/api/v1/openapi.json").json()["paths"]
+        assert not [p for p in paths if "commission" in p and "/hr/sales-commissions" not in p]
 
 
 class TestCorrespondentBank:
@@ -247,13 +397,23 @@ class TestCorrespondentBank:
 
 
 class TestTaxAndCategory:
-    """General section: tax area, accounting group, VAT reg no and category are mandatory."""
+    """Category is mandatory on create; the tax and accounting fields are on the Payment tab, which can be filled in later."""
 
-    @pytest.mark.parametrize("field", ["tax_area", "accounting_group", "vat_registration_number", "customer_category"])
-    def test_mandatory_on_create(self, superclient, field):
+    def test_category_is_mandatory_on_create(self, superclient):
         body = _body()
-        body.pop(field)
+        body.pop("customer_category")
         assert superclient.post(f"{C}/", json=body).status_code == 422
+
+    @pytest.mark.parametrize("field", ["tax_area", "accounting_group", "vat_registration_number"])
+    def test_payment_tab_is_incomplete_without_it(self, superclient, field):
+        body = _body()
+        value = body.pop(field)
+        r = superclient.post(f"{C}/", json=body)
+        assert r.status_code == 201, r.text
+        c = r.json()
+        assert "Payment" in c["missing_tabs"]
+        r = superclient.put(f"{C}/{c['id']}", json={field: value})
+        assert r.status_code == 200 and "Payment" not in r.json()["missing_tabs"], r.text
 
     @pytest.mark.parametrize("field", ["tax_area", "accounting_group", "vat_registration_number", "customer_category"])
     def test_cannot_be_cleared(self, superclient, customer, field):

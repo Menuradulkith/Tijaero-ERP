@@ -29,7 +29,7 @@ from app.modules.sales.quotation_schemas import (
     SalesQuoteItemCreate,
 )
 from app.modules.sales.quotation_service import SalesQuoteService
-from tests.conftest import item_id_for
+from tests.conftest import allow_orders, item_id_for
 
 
 SALES_SERVICE = SalesQuoteService()
@@ -49,8 +49,7 @@ def _quote_item(product_id, *, qty=10, price=200.0, minimum=100.0):
 
 
 def _make_quote(db, branch, customer, items):
-    """Create a quote and immediately approve it — POs can only be created
-    from an approved quotation (see PurchasingOrderService._validate_order_group)."""
+    """A sent quotation of the older kind, which POs can still be made from (see allow_orders)."""
     payload = SalesQuoteCreate(
         quote_type=QuoteTypeEnum.QUOTATION,
         branch_code=branch.branch_code,
@@ -59,7 +58,8 @@ def _make_quote(db, branch, customer, items):
         items=items,
     )
     quote = SALES_SERVICE.create_quote(db, payload)
-    return SALES_SERVICE.resolve_quote_approval(db, quote.id, approve=True, user_id=1)
+    allow_orders(quote.id)
+    return SALES_SERVICE.mark_as_sent(db, quote.id, user_id=1)
 
 
 def _po_group_for_quote_item(branch_code, supplier_id, quote_item, *, qty=None, unit_price="100.00"):

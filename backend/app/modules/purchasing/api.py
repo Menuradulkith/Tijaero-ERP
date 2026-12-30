@@ -1,6 +1,7 @@
 from datetime import date
 from typing import Any, Dict, List, Optional
 
+from app.common.site import MAIN_SITE
 from app.auth.dependencies import (
     get_current_user,
     get_user_branch_codes,
@@ -779,7 +780,7 @@ def _ids_param(product_ids: Optional[List[str]], material_ids: Optional[List[str
     dependencies=[Depends(require_permission(*Permissions.PURCHASE_ORDER_VIEW))],
 )
 def get_available_stock_for_products(
-    branch_code: Annotated[str, Query(min_length=1, max_length=200)],
+    branch_code: Annotated[str, Query(min_length=1, max_length=200)] = MAIN_SITE,
     product_ids: Annotated[Optional[List[str]], Query()] = None,
     material_ids: Annotated[Optional[List[str]], Query()] = None,
     db: Session = Depends(get_db),
@@ -803,7 +804,7 @@ def get_available_stock_for_products(
     dependencies=[Depends(require_permission(*Permissions.PURCHASE_ORDER_VIEW))],
 )
 def get_in_transit_for_products(
-    branch_code: Annotated[str, Query(min_length=1, max_length=200)],
+    branch_code: Annotated[str, Query(min_length=1, max_length=200)] = MAIN_SITE,
     product_ids: Annotated[Optional[List[str]], Query()] = None,
     material_ids: Annotated[Optional[List[str]], Query()] = None,
     db: Session = Depends(get_db),
@@ -1071,6 +1072,20 @@ def update_purchase_order(
 
 
 @router.post(
+    "/orders/{order_id}/submit",
+    response_model=schemas.PurchasingOrder,
+    summary="Submit a draft purchase order for approval",
+)
+def submit_purchase_order(
+    order_id: RowId,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_permission(Permissions.PURCHASE_ORDER_CREATE, Permissions.PURCHASE_ORDER_UPDATE)),
+):
+    _ensure_order_branch(db, current_user, order_id)
+    return service.PurchasingOrderService(db).submit_order(order_id, user_id=current_user.id)
+
+
+@router.post(
     "/orders/{order_id}/cancel",
     response_model=schemas.PurchasingOrder,
 )
@@ -1228,6 +1243,22 @@ def create_purchase_return(
     payload = _enrich_purchase_returns(db, [created])[0]
     payload["items"] = [schemas.PurchasingReturnItem.model_validate(i).model_dump() for i in created.items]
     return payload
+
+
+@router.post(
+    "/returns/{return_id}/submit",
+    response_model=schemas.PurchasingReturn,
+    summary="Submit a draft purchase return for approval",
+)
+def submit_purchase_return(
+    return_id: RowId,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission(*Permissions.PURCHASE_RETURN_CREATE)),
+):
+    from .models import PurchasingReturn
+
+    _ensure_row_branch(db, current_user, PurchasingReturn, return_id)
+    return service.PurchasingReturnService(db).submit_return(return_id, user_id=current_user.id)
 
 
 # NOTE: Purchase return approvals are handled through the centralized Approval Dashboard
@@ -2550,7 +2581,6 @@ def export_po_csv(
         [
             "PO Number",
             "Date",
-            "Branch",
             "Payment Method",
             "Status",
             "Remarks",
@@ -2569,7 +2599,6 @@ def export_po_csv(
             [
                 csv_safe(order.purchasing_order_no or ""),
                 order.purchasing_order_date or "",
-                csv_safe(order.branch_code or ""),
                 csv_safe(order.payment_method or ""),
                 csv_safe(order.status or ""),
                 csv_safe(order.remarks or ""),

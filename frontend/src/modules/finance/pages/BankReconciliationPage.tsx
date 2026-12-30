@@ -581,7 +581,6 @@ function AddBankAccountPanel({
     name: "",
     bank_name: "",
     account_number: "",
-    branch_code: "",
     reconcile_from: "",
     notes: "",
   });
@@ -604,7 +603,6 @@ function AddBankAccountPanel({
         name: form.name.trim(),
         bank_name: form.bank_name?.trim() || null,
         account_number: form.account_number?.trim() || null,
-        branch_code: form.branch_code?.trim() || null,
         reconcile_from: form.reconcile_from || null,
         notes: form.notes?.trim() || null,
         ...(createLedger ? {} : { account_id: accountId }),
@@ -656,7 +654,6 @@ function AddBankAccountPanel({
         />
         <TextField label="Account number" size="small" value={form.account_number} onChange={set("account_number")} inputProps={{ maxLength: 50 }} />
         <TextField label="Bank" size="small" value={form.bank_name} onChange={set("bank_name")} inputProps={{ maxLength: 100 }} />
-        <TextField label="Bank branch" size="small" value={form.branch_code} onChange={set("branch_code")} />
         <TDatePicker
           label="Check from"
           size="small"
@@ -756,7 +753,6 @@ function BankAccountDetailPanel({
       <FormSection title="Bank Account" columns={3}>
         <TextField label="Name" size="small" value={account.name} disabled />
         <TextField label="Bank" size="small" value={account.bank_name ?? ""} disabled />
-        <TextField label="Bank branch" size="small" value={account.branch_code ?? ""} disabled />
         <TextField label="Account number" size="small" value={account.account_number ?? ""} disabled />
         <TextField label="Currency" size="small" value={account.currency} disabled />
         <TextField label="Check from" size="small" value={account.reconcile_from ?? ""} disabled />

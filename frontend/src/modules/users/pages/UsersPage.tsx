@@ -60,8 +60,6 @@ import {
 import { usePermission } from "@/auth/components/PermissionGuard";
 import { PERMISSIONS } from "@/auth/permissions";
 import { useAuthStore } from "@/state/authStore";
-import type { Branch } from "../../../api/types";
-import { branchApi } from "../../branches/api";
 import { Group, groupsApi } from "../../groups/api";
 import { UserCreate, UserList, usersApi, UserUpdate } from "../api";
 import UserAvatarUploader from "../components/UserAvatarUploader";
@@ -89,8 +87,6 @@ const INITIAL_FORM_DATA: Partial<UserCreate> = {
   phone_number: "",
   is_active: true,
   is_staff: false,
-  branch_ids: [],
-  primary_branch_id: undefined,
   group_ids: [],
 };
 
@@ -107,8 +103,6 @@ const resetFormFromUser = (user: UserList): Partial<UserCreate> => ({
   phone_number: normalizePhone(user.phone_number),
   is_active: user.is_active,
   is_staff: user.is_staff,
-  branch_ids: user.branches.map((b) => b.id),
-  primary_branch_id: user.primary_branch?.id,
   group_ids: user.groups?.map((g) => g.id) || [],
 });
 
@@ -151,7 +145,6 @@ export default function UsersPage() {
   const currentUser = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
   const [usernameError, setUsernameError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -166,7 +159,6 @@ export default function UsersPage() {
   // Filter state - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
-  const [filterBranch, setFilterBranch] = useState<Branch | null>(null);
   const [filterRole, setFilterRole] = useState<Group | null>(null);
 
   // Permissions
@@ -212,7 +204,6 @@ export default function UsersPage() {
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
     setFilterRole(null);
   }, [setSearchQuery]);
 
@@ -231,26 +222,17 @@ export default function UsersPage() {
       setLoading(true);
       setError(null);
 
-      const failed: string[] = [];
-      const [groupsData, branchesData] = await Promise.all([
-        groupsApi.getGroups().catch(() => {
-          failed.push("roles");
-          return [];
-        }),
-        branchApi.getAll(1, 1000, true).catch(() => {
-          failed.push("branches");
-          return { items: [] };
-        }),
-      ]);
-      if (failed.length && seq === loadDataSeqRef.current) {
-        showErrorToast(`Could not load ${failed.join(" and ")}; the pickers may be incomplete.`);
-      }
+      const groupsData = await groupsApi.getGroups().catch(() => {
+        if (seq === loadDataSeqRef.current) {
+          showErrorToast("Could not load roles; the picker may be incomplete.");
+        }
+        return [];
+      });
 
       // A newer loadData() call has since started — this response is stale.
       if (seq !== loadDataSeqRef.current) return;
 
       setGroups(groupsData);
-      setBranches(branchesData.items || []);
 
       // The grid refetches itself (its query key starts with "users");
       // refresh the open user's form from the server.
@@ -272,19 +254,8 @@ export default function UsersPage() {
     }
   };
 
-  // Filter users (hide superusers)
-  // Pickers offer active branches only, plus any branch the selected user already
-  // holds (so an assignment to a since-deactivated branch stays visible and removable).
-  const branchOptions = useMemo(() => {
-    const byId = new Map<number, Branch>(branches.map((b) => [b.id, b]));
-    for (const b of selectedUser?.branches ?? []) {
-      if (!byId.has(b.id)) byId.set(b.id, b as unknown as Branch);
-    }
-    return [...byId.values()];
-  }, [branches, selectedUser]);
-
   // Server-side paging: the grid fetches only the visible page; search, the
-  // status / branch / role filters and column sorting run in the database and
+  // status / role filters and column sorting run in the database and
   // the API returns the total for the footer ("1-25 of N").
   const [paging, setPaging] = useState<GridPaginationModel>({ page: 0, pageSize: 25 });
   const [sort, setSort] = useState<{ field: string; sort: "asc" | "desc" } | null>(null);
@@ -293,14 +264,13 @@ export default function UsersPage() {
   // Any change to the search, a filter or the sort starts again from page 1.
   useEffect(() => {
     setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 }));
-  }, [debouncedSearch, filterStatus, filterBranch, filterRole, sort]);
+  }, [debouncedSearch, filterStatus, filterRole, sort]);
 
   const pageParams = (page: number, size: number) => ({
     page,
     size,
     q: debouncedSearch.trim(),
     active: filterStatus ? filterStatus === "active" : undefined,
-    branch_id: filterBranch?.id,
     group_id: filterRole?.id,
     sort_by: sort?.field,
     order: sort?.sort,
@@ -309,7 +279,7 @@ export default function UsersPage() {
   const { data: usersPage, isFetching: usersFetching } = useQuery({
     queryKey: [
       "users", "paged", paging.page, paging.pageSize, debouncedSearch.trim(), filterStatus,
-      filterBranch?.id, filterRole?.id, sort?.field, sort?.sort,
+      filterRole?.id, sort?.field, sort?.sort,
     ],
     queryFn: () => usersApi.getPage(pageParams(paging.page, paging.pageSize)),
     placeholderData: keepPreviousData,
@@ -482,8 +452,6 @@ export default function UsersPage() {
       if (!formData.username?.trim()) validationErrors.push("Username is required");
       if (!formData.first_name?.trim()) validationErrors.push("First name is required");
       if (!formData.last_name?.trim()) validationErrors.push("Last name is required");
-      if (!formData.branch_ids || formData.branch_ids.length === 0) validationErrors.push("At least one branch is required");
-      if (formData.branch_ids?.length && !formData.primary_branch_id) validationErrors.push("Primary branch is required");
       if (!formData.group_ids || formData.group_ids.length === 0) validationErrors.push("At least one role is required");
 
       // Validate email format
@@ -640,7 +608,7 @@ export default function UsersPage() {
   const isFormValid = formData.username && formData.first_name && formData.last_name &&
     formData.employee_id &&
     isValidPhone(formData.phone_number) &&
-    !!formData.branch_ids?.length && !!formData.primary_branch_id && !!formData.group_ids?.length &&
+    !!formData.group_ids?.length &&
     (isCreating ? !passwordError && formData.password : true);
   const isDisabled = !isEditing && !isCreating;
   // A picked-but-unsaved picture belongs to one "New User" session only.
@@ -652,10 +620,10 @@ export default function UsersPage() {
   // created) instead of the browse table.
   const isUserDetailMode = !!selectedUser || isCreating;
 
-  // Browse mode: a full-width table of every user, with the country/role/
-  // branch names looked up and attached directly so the table's own
+  // Browse mode: a full-width table of every user, with the role
+  // names looked up and attached directly so the table's own
   // column-header sort orders by the displayed text rather than the raw ids.
-  type UserRow = UserList & { full_name: string; role_names: string; branch_names: string };
+  type UserRow = UserList & { full_name: string; role_names: string };
 
   const userRows: UserRow[] = useMemo(
     () =>
@@ -663,7 +631,6 @@ export default function UsersPage() {
         ...user,
         full_name: `${user.first_name} ${user.last_name}`.trim(),
         role_names: (user.groups || []).map((g) => g.name).join(", "),
-        branch_names: user.primary_branch?.branch_name || (user.branches || []).map((b) => b.branch_name).join(", "),
       })),
     [filteredUsers]
   );
@@ -674,7 +641,6 @@ export default function UsersPage() {
       { field: "full_name", header: "Full Name", flex: 1, minWidth: 170 },
       { field: "email", header: "Email", flex: 1, minWidth: 190 },
       { field: "role_names", header: "Role", flex: 1, minWidth: 150, sortable: false },
-      { field: "branch_names", header: "Branch", flex: 1, minWidth: 150, sortable: false },
       {
         field: "is_active",
         header: "Status",
@@ -729,14 +695,13 @@ export default function UsersPage() {
                 ...user,
                 full_name: `${user.first_name} ${user.last_name}`.trim(),
                 role_names: (user.groups || []).map((g) => g.name).join(", "),
-                branch_names: user.primary_branch?.branch_name || (user.branches || []).map((b) => b.branch_name).join(", "),
               }))
             )
           }
           onRowClick={(row) => handleSelectUser(row)}
           pageSizeOptions={[10, 25, 50, 100]}
           pageSize={25}
-          emptyMessage={searchQuery || filterStatus || filterBranch || filterRole ? "No users match the current filters" : "No users yet. Superuser accounts are not listed here; click Add User to create one."}
+          emptyMessage={searchQuery || filterStatus || filterRole ? "No users match the current filters" : "No users yet. Superuser accounts are not listed here; click Add User to create one."}
           autoHeight={false}
           height="100%"
         />
@@ -947,45 +912,7 @@ export default function UsersPage() {
             </FormSection>
 
             {/* Access & Permissions */}
-            <FormSection title="Access & Permissions" columns={2}>
-              <Autocomplete
-                multiple
-                options={branchOptions}
-                getOptionLabel={(option) => option.branch_name}
-                value={branchOptions.filter((b) => formData.branch_ids?.includes(b.id))}
-                onChange={(_, newValue) => {
-                  const newBranchIds = newValue.map((b) => b.id);
-                  const primaryStillAssigned = !!formData.primary_branch_id && newBranchIds.includes(formData.primary_branch_id);
-                  setFormData({
-                    ...formData,
-                    branch_ids: newBranchIds,
-                    primary_branch_id: primaryStillAssigned ? formData.primary_branch_id : newBranchIds[0],
-                  });
-                }}
-                disabled={isDisabled}
-                renderInput={(params) => (
-                  <TextField {...params} label="Branches" placeholder="Search branches..." size="small" required={!formData.branch_ids?.length} />
-                )}
-                renderOption={({ key, ...props }, option, { selected }) => (
-                  <li key={key} {...props}>
-                    <Checkbox checked={selected} sx={{ mr: 1 }} size="small" />
-                    {option.branch_name}
-                  </li>
-                )}
-                disableCloseOnSelect
-                fullWidth
-              />
-              <Autocomplete
-                options={branchOptions.filter((b) => formData.branch_ids?.includes(b.id))}
-                getOptionLabel={(option) => option.branch_name}
-                value={branchOptions.find((b) => b.id === formData.primary_branch_id) || null}
-                onChange={(_, newValue) => setFormData({ ...formData, primary_branch_id: newValue?.id })}
-                disabled={isDisabled || !formData.branch_ids?.length}
-                renderInput={(params) => (
-                  <TextField {...params} label="Primary Branch" placeholder="Select primary branch..." size="small" required={!!formData.branch_ids?.length} />
-                )}
-                fullWidth
-              />
+            <FormSection title="Access & Permissions" columns={1}>
               <Autocomplete
                 multiple
                 options={groups}
@@ -1043,26 +970,6 @@ export default function UsersPage() {
                     }
                   }}
                 />
-              </FormSection>
-            )}
-
-            {/* Assigned Branches (View Mode) */}
-            {selectedUser && !isEditing && !isCreating && selectedUser.branches.length > 0 && (
-              <FormSection title="Assigned Branches" columns={1}>
-                <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-                  {selectedUser.branches.map((branch) => {
-                    const isPrimary = selectedUser.primary_branch?.id === branch.id;
-                    return (
-                      <TChip
-                        key={branch.id}
-                        label={isPrimary ? `${branch.branch_name} (${branch.branch_code}) · Primary` : `${branch.branch_name} (${branch.branch_code})`}
-                        size="small"
-                        variant={isPrimary ? "filled" : "outlined"}
-                        color="primary"
-                      />
-                    );
-                  })}
-                </Box>
               </FormSection>
             )}
 
@@ -1198,16 +1105,9 @@ export default function UsersPage() {
             Back to Users
           </Button>
           ) : (
-          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterRole)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterStatus || filterRole)} onClear={handleClearFilters}>
             <TSearchField label="Search username, name or email" value={searchQuery} onChange={setSearchQuery} />
             <TStatusFilter label="Status" options={USER_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
-            <TAutocomplete<Branch>
-              label="Branch"
-              options={branches}
-              value={filterBranch}
-              onChange={(value) => setFilterBranch(value as Branch | null)}
-              getOptionLabel={(b) => b.branch_name}
-            />
             <TAutocomplete<Group>
               label="Role"
               options={groups}

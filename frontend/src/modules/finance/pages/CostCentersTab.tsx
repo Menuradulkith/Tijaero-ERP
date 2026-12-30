@@ -1,6 +1,6 @@
 /**
  * Accounting Setup → Cost Centers: the departments whose income and costs are
- * tracked separately, and each branch's default.
+ * tracked separately.
  *
  * Same layout as the other setup tabs: full-height list with search and status
  * filter; a row opens a full-page detail (Edit → Save/Cancel, Activate /
@@ -12,7 +12,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import BlockIcon from "@mui/icons-material/Block";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import HubIcon from "@mui/icons-material/Hub";
-import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, TextField } from "@mui/material";
+import { Alert, Box, Button, TextField } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
@@ -24,7 +24,6 @@ import {
   handleApiError,
   MasterDetailLayout,
   showSuccessToast,
-  TChip,
   TDataGrid,
   type TDataGridColumn,
   TSearchableSelect,
@@ -33,17 +32,11 @@ import {
   TSearchField,
   TSearchBar,
 } from "@/components/tijaero";
-import { useReferenceData } from "@/hooks";
 import { costCentersApi, type CostCenter, type CostCenterInput } from "@/modules/finance/api/costCenters";
 import { submitOnce } from "@/modules/finance/submitOnce";
 import type { SetupTabLayout } from "./AccountingSetupPage";
 
-interface BranchOption {
-  branch_code: string;
-  branch_name: string;
-}
-
-const EMPTY: CostCenterInput = { code: "", name: "", branch_code: "", is_branch_default: false, description: "" };
+const EMPTY: CostCenterInput = { code: "", name: "", description: "" };
 
 const BREADCRUMBS = [
   { label: "Finance", href: "/finance" },
@@ -58,8 +51,6 @@ const STATUS_OPTIONS = [
 
 const toForm = (c: CostCenter): CostCenterInput => ({
   name: c.name,
-  branch_code: c.branch_code ?? "",
-  is_branch_default: c.is_branch_default,
   is_active: c.is_active,
   description: c.description ?? "",
 });
@@ -72,9 +63,6 @@ export default function CostCentersTab({ canEdit, layout }: { canEdit: boolean; 
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<CostCenterInput>(EMPTY);
-  const { filteredBranches } = useReferenceData(["branches"]);
-  const branches = (filteredBranches || []) as BranchOption[];
-  const branchName = (code?: string | null) => branches.find((b) => b.branch_code === code)?.branch_name ?? code ?? "—";
 
   const { data: centers, isLoading, refetch } = useQuery({ queryKey: ["cost-centers"], queryFn: () => costCentersApi.getAll() });
 
@@ -109,7 +97,7 @@ export default function CostCentersTab({ canEdit, layout }: { canEdit: boolean; 
     return (centers ?? []).filter(
       (c) =>
         (!status || (status === "active") === c.is_active) &&
-        (!q || [c.code, c.name, c.description, c.branch_code].some((v) => v?.toLowerCase().includes(q)))
+        (!q || [c.code, c.name, c.description].some((v) => v?.toLowerCase().includes(q)))
     );
   }, [centers, search, status]);
 
@@ -117,18 +105,6 @@ export default function CostCentersTab({ canEdit, layout }: { canEdit: boolean; 
     { field: "code", header: "Code", width: 130 },
     { field: "name", header: "Name", minWidth: 180, flex: 1.2 },
     { field: "description", header: "Description", minWidth: 200, flex: 1.5 },
-    {
-      field: "branch_code",
-      header: "Branch",
-      minWidth: 200,
-      flex: 1,
-      renderCell: (p) => (
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, height: "100%" }}>
-          {p.row.branch_code ? branchName(p.row.branch_code) : "Any branch"}
-          {p.row.is_branch_default && <TChip size="small" color="primary" label="Branch default" />}
-        </Box>
-      ),
-    },
     {
       field: "is_active",
       header: "Status",
@@ -219,33 +195,6 @@ export default function CostCentersTab({ canEdit, layout }: { canEdit: boolean; 
           />
           <TextField label="Name" size="small" required disabled={ro} value={form.name ?? ""} onChange={(e) => setForm({ ...form, name: e.target.value })} inputProps={{ maxLength: 100 }} />
         </FormSection>
-        <FormSection title="Branch" columns={2}>
-          <TextField
-            select
-            label="Branch"
-            size="small"
-            disabled={ro}
-            value={form.branch_code ?? ""}
-            onChange={(e) => setForm({ ...form, branch_code: e.target.value, is_branch_default: e.target.value ? form.is_branch_default : false })}
-          >
-            <MenuItem value="">Any branch</MenuItem>
-            {branches.map((b) => (
-              <MenuItem key={b.branch_code} value={b.branch_code}>
-                {b.branch_name}
-              </MenuItem>
-            ))}
-          </TextField>
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={!!form.is_branch_default}
-                disabled={ro || !form.branch_code}
-                onChange={(e) => setForm({ ...form, is_branch_default: e.target.checked })}
-              />
-            }
-            label="Use for this branch's automatic entries (sales, expenses…)"
-          />
-        </FormSection>
         <FormSection title="Description" columns={1}>
           <TextField
             label="Description"
@@ -259,8 +208,8 @@ export default function CostCentersTab({ canEdit, layout }: { canEdit: boolean; 
         </FormSection>
         <Alert severity="info" variant="outlined">
           A cost center is a department or activity whose income and costs you want to see separately (for example Retail,
-          Wholesale, Service). Income and expense lines carry one; a branch&apos;s default is used for automatic entries such as
-          sales and expenses. See the results under Profit by Cost Center.
+          Wholesale, Service). Choose one on income and expense lines, then see the results
+          under Profit by Cost Center.
         </Alert>
       </Box>
     </Box>

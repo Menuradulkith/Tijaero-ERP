@@ -216,25 +216,6 @@ export function formatCreditNotesForExport(data: any[]): ExportOptions {
 }
 
 /**
- * Commission Payments export formatter
- */
-export function formatCommissionPaymentsForExport(data: any[]): ExportOptions {
-  return prepareFinancialTableForExport(
-    data,
-    [
-      { key: "commission_no", label: "Commission No" },
-      { key: "date", label: "Date", format: (v) => formatDate(v) },
-      { key: "recipient", label: "Recipient" },
-      { key: "amount", label: "Amount", format: (v) => formatCurrency(v) },
-      { key: "rate", label: "Rate (%)", format: (v) => `${v.toFixed(2)}%` },
-      { key: "status", label: "Status" },
-      { key: "notes", label: "Notes" },
-    ],
-    "Commission_Payments"
-  );
-}
-
-/**
  * Advance Payments export formatter
  */
 export function formatAdvancePaymentsForExport(data: any[]): ExportOptions {

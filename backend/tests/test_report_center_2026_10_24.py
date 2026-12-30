@@ -92,28 +92,21 @@ class TestBranchScope:
         _, token = make_user(permissions=[("reporting_sales", "view")], branches=[mine])
         r = _run(api(token), "sales.summary")
         assert r.status_code == 200
-        assert all(row["branch_code"] == mine.branch_code for row in r.json()["tables"][2]["rows"])
+        assert "branch" not in str(r.json()["tables"]).lower()
 
     def test_multi_branch_user_must_pick_one_for_single_branch_reports(self, api, make_user, make_branch):
         _, token = make_user(permissions=[("reporting_sales", "view")], branches=[make_branch(), make_branch()])
         assert _run(api(token), "sales.summary").status_code == 422
 
-    def test_branch_options_are_the_users_branches(self, api, make_user, make_branch):
-        mine = make_branch()
-        make_branch()
-        _, token = make_user(permissions=[("reporting_sales", "view")], branches=[mine])
-        options = api(token).get(f"{BASE}/branches").json()
-        assert [o["value"] for o in options] == [mine.branch_code]
-
 
 class TestExports:
     def test_csv_applies_the_view_and_blocks_formulas(self, superclient):
-        view = {"tables": {"by_branch": {"hidden": ["orders"], "sort": {"key": "revenue", "dir": "desc"}}}}
+        view = {"tables": {"by_date": {"hidden": ["orders"], "sort": {"key": "revenue", "dir": "desc"}}}}
         r = superclient.post(f"{BASE}/reports/sales.summary/export",
-                             json={"format": "csv", "table": "by_branch", "view": view,
+                             json={"format": "csv", "table": "by_date", "view": view,
                                    "params": {"date_from": "2026-01-01"}})
         rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
-        assert rows[0] == ["Branch", "Revenue"]
+        assert rows[0][0] == "Date" and "Orders" not in rows[0] and "Revenue" in rows[0]
 
     def test_xlsx_is_a_workbook(self, superclient):
         r = superclient.post(f"{BASE}/reports/finance.trial_balance/export", json={"format": "xlsx"})

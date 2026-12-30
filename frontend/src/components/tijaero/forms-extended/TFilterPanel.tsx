@@ -8,11 +8,6 @@
  * ```tsx
  * // Composable approach
  * <TFilterPanel>
- *   <TBranchFilter
- *     branches={branches}
- *     value={branchCode}
- *     onChange={setBranchCode}
- *   />
  *   <TStatusFilter
  *     options={statusOptions}
  *     value={status}
@@ -78,12 +73,6 @@ export const TFilterPanel: React.FC<TFilterPanelProps> = ({
 // Common types
 // =============================================================================
 
-/** Branch entity for filter */
-export interface TFilterBranch {
-  branch_code: string;
-  branch_name: string;
-}
-
 /** Supplier entity for filter */
 export interface TFilterSupplier {
   id: number;
@@ -95,61 +84,6 @@ export interface TFilterStatusOption {
   value: string | null;
   label: string;
 }
-
-// =============================================================================
-// TBranchFilter - Branch autocomplete filter
-// =============================================================================
-
-export interface TBranchFilterProps {
-  /** Available branches */
-  branches: TFilterBranch[];
-  /** Currently selected branch code */
-  value: string | null;
-  /** Change handler */
-  onChange: (branchCode: string | null) => void;
-  /** Label text */
-  label?: string;
-  /** Placeholder text */
-  placeholder?: string;
-  /** Component size */
-  size?: "small" | "medium";
-  /** Full width */
-  fullWidth?: boolean;
-}
-
-/**
- * Branch autocomplete filter component
- */
-export const TBranchFilter: React.FC<TBranchFilterProps> = ({
-  branches,
-  value: appliedValue,
-  onChange: applyValue,
-  label = "Branch",
-  placeholder = "All Branches",
-  size = "small",
-  fullWidth = true,
-}) => {
-  const [value, onChange] = useFilterDraft(appliedValue, applyValue);
-  return (
-    <Autocomplete
-      size={size}
-      fullWidth={fullWidth}
-      options={branches}
-      getOptionLabel={(option) => `${option.branch_code} - ${option.branch_name}`}
-      value={branches.find((b) => b.branch_code === value) || null}
-      onChange={(_, newValue) => onChange(newValue?.branch_code || null)}
-      renderInput={(params) => (
-        <TextField
-          {...params}
-          label={label}
-          placeholder={placeholder}
-          size={size}
-          sx={{ "& .MuiOutlinedInput-root": { borderRadius: "24px" } }}
-        />
-      )}
-    />
-  );
-};
 
 // =============================================================================
 // TSupplierFilter - Supplier autocomplete filter
@@ -342,6 +276,7 @@ export const SERVICE_JOB_STATUS_FILTER_OPTIONS: TFilterStatusOption[] = [
 /** Reimbursement status filter options */
 export const REIMBURSEMENT_STATUS_FILTER_OPTIONS: TFilterStatusOption[] = [
   { value: null, label: "All Statuses" },
+  { value: "draft", label: "Draft" },
   { value: "pending", label: "Pending" },
   { value: "approved", label: "Approved" },
   { value: "partial_approved", label: "Partial Approved" },
@@ -350,19 +285,14 @@ export const REIMBURSEMENT_STATUS_FILTER_OPTIONS: TFilterStatusOption[] = [
   { value: "completed", label: "Completed" },
 ];
 
-/** Quotation status filter options — trimmed to the statuses that can
- * actually occur today (every other value in QuoteStatus is only reachable
- * through backend functions with no frontend caller: submit_to_customer,
- * mark_under_review, mark_as_accepted, mark_expired_quotes, or a "cancel"
- * button that was never wired up — see QuotationsPage's handleCancel). */
+/** Quotation statuses: created -> sent -> confirmed / rejected, or expired. */
 export const QUOTATION_STATUS_FILTER_OPTIONS: TFilterStatusOption[] = [
   { value: null, label: "All Statuses" },
-  { value: "draft", label: "Draft" },
-  { value: "pending_approval", label: "Pending Approval" },
-  { value: "approved", label: "Approved" },
-  { value: "partially_processed", label: "Partially Processed" },
-  { value: "completed", label: "Completed" },
+  { value: "created", label: "Created" },
+  { value: "sent", label: "Sent" },
+  { value: "confirmed", label: "Confirmed" },
   { value: "rejected", label: "Rejected" },
+  { value: "expired", label: "Expired" },
 ];
 
 export default TFilterPanel;

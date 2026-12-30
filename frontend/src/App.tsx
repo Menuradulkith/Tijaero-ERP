@@ -18,7 +18,6 @@ const HRRoutes = lazy(() => import("./modules/hr/routes"));
 const WarehouseRoutes = lazy(() => import("./modules/warehouse/routes"));
 const SupportRoutes = lazy(() => import("./modules/support/routes"));
 const ReportingRoutes = lazy(() => import("./modules/reporting/routes"));
-const BranchesRoutes = lazy(() => import("./modules/branches/routes"));
 const UsersPage = lazy(() => import("./modules/users/pages/UsersPage"));
 const SettingsPage = lazy(
   () => import("./modules/settings/pages/SettingsPage"),
@@ -161,16 +160,6 @@ function App() {
               <ProtectedRoute>
                 <Suspense fallback={<RouteLoadingFallback />}>
                   <ReportingRoutes />
-                </Suspense>
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/branches/*"
-            element={
-              <ProtectedRoute resource="branches" action="view">
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  <BranchesRoutes />
                 </Suspense>
               </ProtectedRoute>
             }

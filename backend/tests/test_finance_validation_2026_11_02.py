@@ -1,6 +1,6 @@
 """Validation fixes from the API audit (2026-11-02).
 
-Commissions, supplier payments / advances / credit settlements, fixed assets and
+Supplier payments / advances / credit settlements, fixed assets and
 recurring journals: bad input is refused with a 4xx and a plain message instead
 of being saved (or crashing with a 500).
 """
@@ -14,76 +14,13 @@ from decimal import Decimal
 import pytest
 from fastapi import HTTPException
 
-from app.modules.customers import commission_schemas as cs
-from app.modules.customers.commission_service import commission_service
 from app.modules.finance.accounting_models import AssetClass, ChartOfAccounts
-from tests.integration.test_workflows.test_commission_flow import _invoice, _pay
 from tests.integration.test_workflows.test_grn_receive_cancel import P, _uid, world  # noqa: F401
 from tests.test_finance_period_end_2026_11_01 import _asset
 
 A = "/api/v1/finance/accounting"
 TODAY = date.today()
 TOMORROW = TODAY + timedelta(days=1)
-
-
-# ═══════════════════════════════════ commissions ═══════════════════════════════════
-@pytest.fixture
-def com(db, make_branch, make_customer):
-    branch = make_branch()
-    agent = make_customer(is_customer_agent=True)
-    customer = make_customer()
-    inv = _invoice(db, branch, customer, subtotal="600.00")
-    return branch, agent, customer, inv
-
-
-def _create(db, com, **over):
-    _, agent, customer, inv = com
-    body = dict(invoice_id=inv.id, customer_agent_id=agent.id, represented_customer_id=customer.id,
-                invoice_amount=Decimal("600"), commission_type="PERCENT", commission_rate=Decimal("5"),
-                commission_amount=Decimal("30"))
-    body.update(over)
-    return commission_service.create_commission(db, cs.CustomerAgentCommissionCreate(**body))
-
-
-def _err(fn, *a, **k) -> HTTPException:
-    with pytest.raises(HTTPException) as e:
-        fn(*a, **k)
-    return e.value
-
-
-class TestCommissionValidation:
-    def test_invoice_amount_comes_from_the_invoice(self, db, com):
-        c = _create(db, com, invoice_amount=Decimal("99999"))
-        assert Decimal(str(c.invoice_amount)) == Decimal("600.00")
-
-    def test_amount_cannot_exceed_the_invoice(self, db, com):
-        e = _err(_create, db, com, commission_type="AMOUNT", commission_rate=None, commission_amount=Decimal("700"))
-        assert e.status_code == 400 and "more than the invoice amount" in e.detail
-
-    def test_percent_and_amount_must_agree(self, db, com):
-        e = _err(_create, db, com, commission_rate=Decimal("10"), commission_amount=Decimal("30"))
-        assert e.status_code == 400 and "should be 60.00" in e.detail
-
-    def test_only_one_live_commission_per_invoice_and_agent(self, db, com):
-        first = _create(db, com)
-        e = _err(_create, db, com)
-        assert e.status_code == 400 and "already has a commission" in e.detail
-        commission_service.decline_commission(db, first.id, declined_by=0)
-        assert _create(db, com).id != first.id  # a cancelled one doesn't count
-
-    def test_update_rechecks_the_amount(self, db, com):
-        c = _create(db, com)
-        e = _err(commission_service.update_commission, db, c.id,
-                 cs.CustomerAgentCommissionUpdate(commission_amount=Decimal("45")))
-        assert e.status_code == 400
-
-    def test_decline_with_a_payment_is_refused(self, db, com):
-        branch, agent, _, _ = com
-        c = _create(db, com)
-        commission_service.approve_commission(db, c.id, approved_by=0)
-        commission_service.create_payment(db, _pay(agent, c, amount="30.00", branch_code=branch.branch_code), created_by=0)
-        e = _err(commission_service.decline_commission, db, c.id, declined_by=0)
-        assert e.status_code == 400 and "Cancel that payment" in e.detail
 
 
 # ═══════════════════════════════════ supplier payments ═══════════════════════════════════

@@ -45,7 +45,6 @@ export interface FixedAsset {
   name: string;
   asset_class_id: number;
   asset_class_name?: string | null;
-  branch_code?: string | null;
   cost_center_id?: number | null;
   serial_no?: string | null;
   location?: string | null;
@@ -68,7 +67,6 @@ export interface FixedAsset {
 export interface FixedAssetCreate {
   name: string;
   asset_class_id: number;
-  branch_code?: string;
   cost_center_id?: number;
   serial_no?: string;
   location?: string;
@@ -107,7 +105,6 @@ export interface DepreciationPreviewLine {
   asset_id: number;
   asset_no: string;
   name: string;
-  branch_code?: string | null;
   amount: Decimal;
 }
 

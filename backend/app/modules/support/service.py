@@ -7,6 +7,7 @@ from app.auth.dependencies import validate_branch_access
 from app.core import timezone as tz
 from . import schemas
 from .models import CustomerSupport, CSJobItem, CustomerCallLog, WarrantyClaims
+from app.common.site import MAIN_SITE, doc_prefix
 
 
 def _branch_codes(user) -> Optional[List[str]]:
@@ -33,9 +34,9 @@ class CustomerSupportService:
         year_yy = str(tz.year())[-2:]
 
         # Extract branch code with default
-        branch_code = branch_code or "HQ"
+        branch_code = branch_code or MAIN_SITE
 
-        prefix = f"TKT-{branch_code}-{year_yy}"
+        prefix = f"{doc_prefix('TKT', branch_code)}-{year_yy}"
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:prefix))"), {"prefix": prefix})
         last = (
             self.db.query(CustomerSupport)

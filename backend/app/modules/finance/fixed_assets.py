@@ -23,6 +23,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+from app.common.site import MAIN_SITE
 from app.core import timezone as tz
 
 from . import accounting_schemas as schemas
@@ -310,7 +311,7 @@ class FixedAssetService:
                               "description": f"Depreciation {year}-{month:02d} - {a.asset_no}"})
             # A run's id is not an asset id: its own reference type keeps the two apart.
             je = self._post(reference_type="DepreciationRun", reference_id=run.id, reference_no=f"DEP-{year}-{month:02d}", lines=lines, on=min(end, tz.today()),
-                            description=f"Depreciation {year}-{month:02d}" + (f" | {branch}" if branch else ""),
+                            description=f"Depreciation {year}-{month:02d}" + (f" | {branch}" if branch and branch != MAIN_SITE else ""),
                             branch_code=branch, user_id=user_id, marker=f"FA Depreciation run {run.id} {branch or '-'}")
             for a, amount in items:
                 run.lines.append(DepreciationLine(asset_id=a.id, amount=amount, journal_entry_id=je.id, created_by=user_id))

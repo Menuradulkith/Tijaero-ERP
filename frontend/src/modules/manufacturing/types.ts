@@ -42,7 +42,6 @@ export interface WorkCenter {
   code: string;
   name: string;
   description?: string | null;
-  branch_code?: string | null;
   capacity: number;
   efficiency_pct: Dec;
   working_hours_per_day: Dec;
@@ -68,7 +67,6 @@ export interface WorkCenterInput {
   code: string;
   name: string;
   description?: string | null;
-  branch_code?: string | null;
   capacity: number;
   efficiency_pct: number;
   working_hours_per_day: number;
@@ -230,7 +228,6 @@ export interface ProductionOrder extends MfgItemRef {
   bom_id: number;
   bom_no?: string | null;
   bom_version?: string | null;
-  branch_code: string;
   location_id?: number | null;
   location_name?: string | null;
   planned_quantity: number;
@@ -294,7 +291,6 @@ export interface ProductionOrderPage {
 
 export interface ProductionOrderInput extends MadePart {
   bom_id?: number | null;
-  branch_code: string;
   location_id?: number | null;
   planned_quantity: number;
   planned_start_date: string;
@@ -304,7 +300,7 @@ export interface ProductionOrderInput extends MadePart {
   remark?: string | null;
 }
 
-export type ProductionOrderUpdateInput = Partial<Omit<ProductionOrderInput, keyof MadePart | "branch_code">>;
+export type ProductionOrderUpdateInput = Partial<Omit<ProductionOrderInput, keyof MadePart>>;
 
 export interface MaterialMoveInput {
   lines: { material_id: number; quantity: number }[];
@@ -466,7 +462,6 @@ export interface TraceLot extends MfgItemRef {
 export interface TraceOrder {
   order_id: number;
   order_no: string;
-  branch_code: string;
   material_id?: number | null;
   material_item_code?: string | null;
   material_name?: string | null;
@@ -490,7 +485,6 @@ export interface JobCard {
   order_no: string;
   order_status: ProductionOrderStatus;
   priority: Priority;
-  branch_code: string;
   material_id?: number | null;
   material_item_code?: string | null;
   material_name?: string | null;
@@ -530,9 +524,8 @@ export interface MrpDemandSource {
   need_date?: string | null;
 }
 
-/** MRP plans per item and branch. */
+/** MRP plans per item. */
 export interface MrpLine extends MfgItemRef {
-  branch_code: string;
   is_manufactured: boolean;
   bom_id?: number | null;
   low_level_code: number;
@@ -559,14 +552,12 @@ export interface MrpLine extends MfgItemRef {
 }
 
 export interface MrpPurchaseInput {
-  branch_code: string;
   expected_date?: string | null;
   /** material_id = the item to buy; product_id only for an old product-only row */
   lines: { material_id?: number; product_id?: number; quantity: number; supplier_id: number; unit_price?: number | null }[];
 }
 
 export interface MrpProduceInput {
-  branch_code: string;
   priority: Priority;
   /** material_id = the item to make; product_id for a product made without an item */
   lines: { material_id?: number; product_id?: number; quantity: number; bom_id?: number | null; planned_start_date: string; planned_end_date: string }[];
@@ -579,7 +570,6 @@ export interface MrpFirmResult {
 export interface ReorderRule extends MfgItemRef {
   id: number;
   is_manufactured: boolean;
-  branch_code: string;
   min_quantity: number;
   max_quantity?: number | null;
   multiple_quantity: number;
@@ -594,7 +584,6 @@ export interface ReorderRule extends MfgItemRef {
 
 export interface ReorderRuleInput {
   material_id: number;
-  branch_code: string;
   min_quantity: number;
   max_quantity?: number | null;
   multiple_quantity: number;
@@ -608,7 +597,6 @@ export interface QuoteDemandLine {
   quote_no: string;
   quote_status: string;
   customer_name?: string | null;
-  branch_code: string;
   product_id: number;
   product_name?: string | null;
   product_code?: string | null;

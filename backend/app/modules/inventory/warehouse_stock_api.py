@@ -436,13 +436,13 @@ def export_warehouse_movements(
     show_cost = user_has_permission(current_user, *Permissions.COST_PRICE_VIEW)
     rows = [_movement_out(r, show_cost) for r in _movement_query(db, user_branches, **filters).limit(EXPORT_LIMIT)]
     headers = ["Date", "Movement", "Item Code", "Item", "Quantity", "On-hand Change", "From Status", "To Status",
-               "Branch", "From Location", "To Location", "Batch", "Barcode", "Unit Cost", "Value",
+               "From Location", "To Location", "Batch", "Barcode", "Unit Cost", "Value",
                "Reference Type", "Reference No", "User"]
     return build_csv_response(
         filename="stock_movements",
         headers=headers,
         rows=[[m["created_at"], m["movement_type"], m["item_code"], m["item_name"], m["quantity"],
-               m["on_hand_change"], m["from_status"], m["to_status"], m["branch_code"], m["from_location_name"],
+               m["on_hand_change"], m["from_status"], m["to_status"], m["from_location_name"],
                m["to_location_name"], m["batch_no"], m["barcode"], m["unit_cost"], m["value"],
                m["reference_type"], m["reference_no"], m["user_name"]] for m in rows],
     )

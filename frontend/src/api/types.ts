@@ -49,54 +49,6 @@ export interface User {
   last_login?: string;
   groups: Group[];
   permissions?: Permission[];
-  branches?: Branch[]; // User's assigned branches for access control
-  primary_branch?: Branch; // User's designated home branch, used as the default
-}
-
-// Branch types
-export interface Branch {
-  id: number;
-  branch_name: string;
-  branch_code: string;
-  /** Legacy single-line address; derived server-side from the structured fields. */
-  address?: string;
-  address_line1?: string;
-  address_line2?: string;
-  city?: string;
-  state?: string;
-  postal_code?: string;
-  email?: string;
-  contact_number?: string;
-  active: boolean;
-  created_at: string;
-  updated_at: string;
-  created_by_name?: string;
-  updated_by_name?: string;
-}
-
-export interface BranchCreate {
-  branch_name: string;
-  branch_code: string;
-  address_line1?: string;
-  address_line2?: string;
-  city?: string;
-  state?: string;
-  postal_code?: string;
-  email?: string;
-  contact_number?: string;
-  active?: boolean;
-}
-
-export interface BranchUpdate {
-  branch_name?: string;
-  address_line1?: string;
-  address_line2?: string;
-  city?: string;
-  state?: string;
-  postal_code?: string;
-  email?: string;
-  contact_number?: string;
-  active?: boolean;
 }
 
 // Pagination

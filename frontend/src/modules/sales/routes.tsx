@@ -1,8 +1,5 @@
-import AgentCommissionsPage from "@/modules/sales/pages/AgentCommissionsPage";
-import CommissionApprovalsPage from "@/modules/sales/pages/CommissionApprovalsPage";
 import CustomersPage from "@/modules/sales/pages/CustomersPage";
 import QuotationsPage from "@/modules/sales/pages/QuotationsPage";
-import QuotationApprovalsPage from "@/modules/sales/pages/QuotationApprovalsPage";
 import SalesApprovalsPage from "@/modules/sales/pages/SalesApprovalsPage";
 import SalesDashboard from "@/modules/sales/pages/SalesDashboard";
 import SalesOrderApprovalsPage from "@/modules/sales/pages/SalesOrderApprovalsPage";
@@ -19,15 +16,12 @@ export default function SalesRoutes() {
       <Route path="quotations" element={<ProtectedRoute resource="quotations" action="view"><QuotationsPage /></ProtectedRoute>} />
       <Route path="track" element={<ProtectedRoute resource="sales_track" action="view"><SalesTrackPage /></ProtectedRoute>} />
       <Route path="dashboard" element={<ProtectedRoute resource="sales_dashboard" action="view"><SalesDashboard /></ProtectedRoute>} />
-      <Route path="customers" element={<ProtectedRoute resource="customers" action="view"><CustomersPage /></ProtectedRoute>} />
-      <Route path="agent-commissions" element={<ProtectedRoute resource="agent_commissions" action="view"><AgentCommissionsPage /></ProtectedRoute>} />
+      <Route path="customers" element={<ProtectedRoute resource="customers" action="view"><CustomersPage key="customers" /></ProtectedRoute>} />
       {/* Approvals - parent hub and sub-routes */}
       <Route path="approvals" element={<SalesApprovalsPage />} />
-      <Route path="approvals/quotation-approvals" element={<ProtectedRoute resource="quotation_approvals" action="view"><QuotationApprovalsPage /></ProtectedRoute>} />
+      <Route path="approvals/customer-approvals" element={<ProtectedRoute resource="customer_approvals" action="view"><CustomersPage key="approvals" approvals /></ProtectedRoute>} />
       <Route path="approvals/so-approvals" element={<ProtectedRoute resource="so_approvals" action="view"><SalesOrderApprovalsPage /></ProtectedRoute>} />
-      <Route path="approvals/commission-approvals" element={<ProtectedRoute resource="commission_approvals" action="view"><CommissionApprovalsPage /></ProtectedRoute>} />
       {/* Legacy routes for backward compatibility */}
-      <Route path="commission-approvals" element={<ProtectedRoute resource="commission_approvals" action="view"><CommissionApprovalsPage /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="." replace />} />
     </Routes>
   );

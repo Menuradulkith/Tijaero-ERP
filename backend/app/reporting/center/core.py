@@ -103,6 +103,7 @@ class ReportResult:
 
 
 REGISTRY: dict[str, ReportDef] = {}
+BRANCH_KEYS = {"branch", "branch_code", "branch_name"}
 
 
 def register(report: ReportDef) -> ReportDef:
@@ -272,7 +273,11 @@ def execute(ctx: RunContext, report: ReportDef, raw_params: Optional[dict]) -> t
     with localcontext() as dctx:
         dctx.prec = DECIMAL_PRECISION
         result = report.run(ctx, params)
+    # The company is one site: reports still read branch_code, but nobody sees it.
+    result.tables = [t for t in result.tables if t.key != "by_branch"]
     for table in result.tables:
+        table.columns = [c for c in table.columns if c.key not in BRANCH_KEYS]
+        table.rows = [{k: v for k, v in r.items() if k not in BRANCH_KEYS} for r in table.rows]
         if len(table.rows) > MAX_ROWS:
             table.rows = table.rows[:MAX_ROWS]
             table.truncated = True
@@ -439,7 +444,7 @@ def report_json(r: ReportDef) -> dict:
         "title": r.title,
         "module": r.module,
         "description": r.description,
-        "params": [param_json(p) for p in r.params],
+        "params": [param_json(p) for p in r.params if p.type != "branch"],
         "company_wide": r.company_wide,
         "tags": list(r.tags),
     }

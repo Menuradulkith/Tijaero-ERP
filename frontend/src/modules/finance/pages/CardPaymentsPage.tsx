@@ -3,7 +3,7 @@
  * Follows the Purchasing/Sales UI pattern with Tijaero components.
  */
 
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Autocomplete,
@@ -31,7 +31,6 @@ import {
   useMasterDetailState,
   useRecordParam,
   TDetailSkeleton,
-  TBranchFilter,
   CARD_TYPE,
   fmtLKR,
   TActivityHistoryPanel,
@@ -44,14 +43,8 @@ import {
 
 import { cardPaymentsApi } from "@/modules/finance/api";
 import { CardPayment, CardPaymentCreate } from "@/modules/finance/types";
-import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { displayDate, formatDateTimeReadable } from "@/utils/formatters";
-
-interface Branch {
-  branch_code: string;
-  branch_name: string;
-}
 
 const INITIAL_FORM_DATA: Partial<CardPaymentCreate> = {
   card_type: "",
@@ -82,10 +75,6 @@ const getCardColor = (type: string): "primary" | "secondary" | "info" | "default
 
 export default function CardPaymentsPage() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
-  // Filter state - all filters apply live as the user types/selects, no
-  // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
-
   const {
     searchQuery,
     setSearchQuery,
@@ -105,30 +94,14 @@ export default function CardPaymentsPage() {
   // Date section title, rather than shown inline.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches: Branch[] = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const { data: payments = [], isLoading, refetch } = useQuery({
-    queryKey: ["card-payments", filterBranch],
+    queryKey: ["card-payments"],
     queryFn: () =>
-      cardPaymentsApi.getAll({
-        branch_code: filterBranch || undefined,
-      }),
-    enabled: branchResolved,
+      cardPaymentsApi.getAll(),
     placeholderData: (prev) => prev,
   });
 
@@ -393,9 +366,8 @@ export default function CardPaymentsPage() {
             Back to Card Payments
           </Button>
           ) : (
-          <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!searchQuery} onClear={handleClearFilters}>
             <TSearchField label="Search card payments" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
           </TSearchBar>
         )
       }

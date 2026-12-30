@@ -1,7 +1,7 @@
 /**
  * MaterialRequirementsPage - demand-driven MRP.
  *
- * Per Item Catalog item and branch (an order can only draw stock of its own branch):
+ * Per Item Catalog item:
  *   demand  = open quotation lines + components of open production orders
  *             + components of planned production (BOM explosion)
  *   supply  = free stock + open purchase orders + open production orders
@@ -38,7 +38,6 @@ import {
   MasterDetailLayout,
   showErrorToast,
   showSuccessToast,
-  TBranchFilter,
   TChip,
   TDataGrid,
   type TDataGridColumn,
@@ -48,7 +47,6 @@ import {
   TFilterDraft,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
-import { useReferenceData } from "@/hooks";
 import { planningApi, errorAlreadyToasted } from "@/modules/manufacturing/api";
 import { ProduceFirmDialog, PurchaseFirmDialog } from "@/modules/manufacturing/components/MrpFirmDialogs";
 import { ItemLink } from "@/modules/manufacturing/components/ItemFields";
@@ -71,12 +69,6 @@ const SOURCE_LABELS: Record<MrpDemandSource["source_type"], string> = {
   reorder: "Reordering rule",
 };
 
-const groupByBranch = <T extends { line: MrpLine }>(rows: T[]) =>
-  rows.reduce<Record<string, T[]>>((acc, r) => {
-    (acc[r.line.branch_code] ||= []).push(r);
-    return acc;
-  }, {});
-
 export default function MaterialRequirementsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -86,28 +78,17 @@ export default function MaterialRequirementsPage() {
   const canCreateMO = usePermission("production_orders", "create");
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [shortagesOnly, setShortagesOnly] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sourcesFor, setSourcesFor] = useState<MrpRow | null>(null);
   const [dialog, setDialog] = useState<"purchase" | "produce" | null>(null);
   const [saving, setSaving] = useState(false);
-  // In-flight guard: firming runs several requests, so a double click must never start a second run
+  // In-flight guard: a double click must never start a second run
   const firmBusyRef = useRef(false);
 
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) setFilterBranch(defaultBranchCode);
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const { data: lines = [], isLoading } = useQuery({
-    queryKey: ["mrp", filterBranch, shortagesOnly],
-    queryFn: () => planningApi.getMrp({ branch_code: filterBranch || undefined, shortages_only: shortagesOnly }),
-    enabled: branchResolved,
+    queryKey: ["mrp", shortagesOnly],
+    queryFn: () => planningApi.getMrp({ shortages_only: shortagesOnly }),
   });
 
   const rows = useMemo(() => {
@@ -171,44 +152,23 @@ export default function MaterialRequirementsPage() {
     refreshAfterFirm();
   };
 
-  // Firming runs one request per branch. When a later branch fails, the earlier ones are already
-  // created: close the dialog and drop those lines, so a retry (on the refreshed MRP) cannot repeat them.
-  const afterPartialFirm = (kind: string, numbers: string[], doneBranches: string[], error: unknown) => {
-    const reason = handleApiError(error, `Failed to create ${kind}`);
-    if (!numbers.length) {
-      if (!errorAlreadyToasted(error)) showErrorToast(reason);
-      return;
-    }
-    showErrorToast(`${numbers.length} ${kind} created (${numbers.join(", ")}), then: ${reason}`);
-    setDialog(null);
-    setSelected((prev) => new Set([...prev].filter((k) => !doneBranches.some((b) => k.endsWith(`:${b}`)))));
-    refreshAfterFirm();
-  };
-
   const handlePurchase: React.ComponentProps<typeof PurchaseFirmDialog>["onSubmit"] = async (data) => {
     if (firmBusyRef.current) return;
     firmBusyRef.current = true;
     setSaving(true);
-    const numbers: string[] = [];
-    const doneBranches: string[] = [];
     try {
-      for (const [branch, rowsOfBranch] of Object.entries(groupByBranch(data.rows))) {
-        const res = await planningApi.createPurchaseOrders({
-          branch_code: branch,
-          expected_date: data.expected_date,
-          lines: rowsOfBranch.map((r) => ({
-            ...mrpLineRef(r.line),
-            quantity: r.quantity,
-            supplier_id: r.supplier_id,
-            unit_price: r.unit_price,
-          })),
-        });
-        numbers.push(...res.documents.map((d) => d.number));
-        doneBranches.push(branch);
-      }
-      afterFirm("purchase order(s)", numbers);
+      const res = await planningApi.createPurchaseOrders({
+        expected_date: data.expected_date,
+        lines: data.rows.map((r) => ({
+          ...mrpLineRef(r.line),
+          quantity: r.quantity,
+          supplier_id: r.supplier_id,
+          unit_price: r.unit_price,
+        })),
+      });
+      afterFirm("purchase order(s)", res.documents.map((d) => d.number));
     } catch (error) {
-      afterPartialFirm("purchase order(s)", numbers, doneBranches, error);
+      if (!errorAlreadyToasted(error)) showErrorToast(handleApiError(error, "Failed to create purchase order(s)"));
     } finally {
       firmBusyRef.current = false;
       setSaving(false);
@@ -219,27 +179,20 @@ export default function MaterialRequirementsPage() {
     if (firmBusyRef.current) return;
     firmBusyRef.current = true;
     setSaving(true);
-    const numbers: string[] = [];
-    const doneBranches: string[] = [];
     try {
-      for (const [branch, rowsOfBranch] of Object.entries(groupByBranch(data.rows))) {
-        const res = await planningApi.createProductionOrders({
-          branch_code: branch,
-          priority: data.priority,
-          lines: rowsOfBranch.map((r) => ({
-            ...mrpLineRef(r.line),
-            quantity: r.quantity,
-            bom_id: r.line.bom_id,
-            planned_start_date: r.planned_start_date,
-            planned_end_date: r.planned_end_date,
-          })),
-        });
-        numbers.push(...res.documents.map((d) => d.number));
-        doneBranches.push(branch);
-      }
-      afterFirm("production order(s)", numbers);
+      const res = await planningApi.createProductionOrders({
+        priority: data.priority,
+        lines: data.rows.map((r) => ({
+          ...mrpLineRef(r.line),
+          quantity: r.quantity,
+          bom_id: r.line.bom_id,
+          planned_start_date: r.planned_start_date,
+          planned_end_date: r.planned_end_date,
+        })),
+      });
+      afterFirm("production order(s)", res.documents.map((d) => d.number));
     } catch (error) {
-      afterPartialFirm("production order(s)", numbers, doneBranches, error);
+      if (!errorAlreadyToasted(error)) showErrorToast(handleApiError(error, "Failed to create production order(s)"));
     } finally {
       firmBusyRef.current = false;
       setSaving(false);
@@ -298,7 +251,6 @@ export default function MaterialRequirementsPage() {
         </Box>
       ),
     },
-    { field: "branch_code", header: "Branch", width: 100 },
     {
       field: "total_demand",
       header: "Demand",
@@ -409,7 +361,7 @@ export default function MaterialRequirementsPage() {
     },
   ];
 
-  const filtersSet = !!searchQuery || !!filterBranch || !shortagesOnly;
+  const filtersSet = !!searchQuery || !shortagesOnly;
 
   return (
     <>
@@ -417,9 +369,8 @@ export default function MaterialRequirementsPage() {
         title="Material Requirements"
         icon={<PlaylistAddCheckIcon />}
         titleSlot={
-          <TSearchBar canClear={!!(filtersSet)} onClear={() => { setSearchQuery(""); setFilterBranch(null); setShortagesOnly(true); }}>
+          <TSearchBar canClear={!!(filtersSet)} onClear={() => { setSearchQuery(""); setShortagesOnly(true); }}>
             <TSearchField label="Search items" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             <TFilterDraft value={shortagesOnly} onChange={setShortagesOnly}>
               {(draft, setDraft) => (
                 <FormControlLabel
@@ -504,7 +455,7 @@ export default function MaterialRequirementsPage() {
             <Box>
               <Typography variant="subtitle2" fontWeight={600}><ItemLink row={sourcesFor} /></Typography>
               <Typography variant="caption" color="text.secondary">
-                {mfgItemCode(sourcesFor)}{sourcesFor.unit_of_measure ? ` · ${sourcesFor.unit_of_measure}` : ""} · {sourcesFor.branch_code}
+                {mfgItemCode(sourcesFor)}{sourcesFor.unit_of_measure ? ` · ${sourcesFor.unit_of_measure}` : ""}
               </Typography>
             </Box>
             <FormSection title="Demand" columns={1} isLast>

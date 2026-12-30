@@ -76,6 +76,7 @@ from app.modules.products.price_tier_models import ProductPriceTier
 from app.modules.finance.gl_posting_service import GLPostingService
 from app.modules.finance.posting_rules import posting_ref
 from app.modules.finance.tax_service import sales_tax_code_for_rate, vat_line
+from app.common.site import MAIN_SITE
 
 logger = logging.getLogger(__name__)
 
@@ -1002,7 +1003,7 @@ class SalesAccountingIntegration:
             entry_date=getattr(voucher, "date", None) or tz.today(),
             description=description,
             lines=lines,
-            branch_code=getattr(voucher, "branch_code", None) or "HQ",
+            branch_code=getattr(voucher, "branch_code", None) or MAIN_SITE,
             user_id=user_id,
             reference_type="GiftVoucherSale",
             reference_id=voucher.id,
@@ -1058,7 +1059,7 @@ class SalesAccountingIntegration:
             entry_date=tz.today(),
             description=description,
             lines=lines,
-            branch_code=getattr(voucher, "branch_code", None) or "HQ",
+            branch_code=getattr(voucher, "branch_code", None) or MAIN_SITE,
             user_id=user_id,
             reference_type="GiftVoucherRefund",
             reference_id=voucher.id,
@@ -1104,7 +1105,7 @@ class SalesAccountingIntegration:
             entry_date=tz.today(),
             description=description,
             lines=lines,
-            branch_code=getattr(voucher, "branch_code", None) or "HQ",
+            branch_code=getattr(voucher, "branch_code", None) or MAIN_SITE,
             user_id=user_id,
             reference_type="GiftVoucherForfeit",
             reference_id=voucher.id,
@@ -1151,7 +1152,7 @@ class SalesAccountingIntegration:
             entry_date=tz.today(),
             description=description,
             lines=lines,
-            branch_code=getattr(voucher, "branch_code", None) or "HQ",
+            branch_code=getattr(voucher, "branch_code", None) or MAIN_SITE,
             user_id=user_id,
             reference_type="GiftVoucherExpiry",
             reference_id=voucher.id,

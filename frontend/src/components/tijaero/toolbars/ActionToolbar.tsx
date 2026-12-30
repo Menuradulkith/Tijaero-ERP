@@ -6,7 +6,7 @@
  * - Duplicate button
  * - Delete button
  * - Save/Cancel buttons (when editing)
- * - Edit button (when viewing)
+ * - Edit icon (when viewing), at the right edge
  * - Custom actions
  */
 
@@ -23,7 +23,7 @@ import NextIcon from "@mui/icons-material/NavigateNext";
 import BackIcon from "@mui/icons-material/NavigateBefore";
 import SaveIcon from "@mui/icons-material/Save";
 import CancelIcon from "@mui/icons-material/Cancel";
-import EditIcon from "@mui/icons-material/Edit";
+import { TEditButton } from "../base/TEditButton";
 import { ActionToolbarProps } from "../types";
 import { clearRequiredHighlight, revealRequiredFields } from "./revealRequiredFields";
 
@@ -78,6 +78,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
   }, [isCreating, isEditing]);
   // Support both endActions and customActions
   const customEnd = endActions ?? customActions;
+  const showEdit = !isEditing && !isCreating && hasItem && canUpdate && !!onEdit;
   // While a save is in flight, every action that would change or discard the
   // form is disabled too — otherwise e.g. Cancel resets the form, then the
   // save's success handler lands on top of the reset (or on another record).
@@ -139,23 +140,12 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
         </Tooltip>
       )}
 
-      {/* Edit Button (View Mode) — sits on the left with Add/Delete, not
-          pushed to the right edge. */}
-      {!isEditing && !isCreating && hasItem && canUpdate && onEdit && (
-        <Button
-          size="small"
-          variant="outlined"
-          startIcon={<EditIcon />}
-          onClick={onEdit}
-        >
-          Edit
-        </Button>
-      )}
-
-      {/* Save/Cancel (Edit/Create Mode) — pushed to the right edge of the
-          toolbar. */}
-      {(isEditing || isCreating || onNext) && (
-        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 0.5 }}>
+      {/* Right edge of the toolbar. View mode: custom actions, then the Edit
+          icon. Edit/create mode: Save/Cancel, then custom actions. */}
+      {(isEditing || isCreating || onNext || showEdit || customEnd) && (
+        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.5 }}>
+          {!isEditing && !isCreating && customEnd}
+          {showEdit && <TEditButton onClick={onEdit} />}
           {/* Save / Cancel are icon-only (green save, solid red cancel), as requested. */}
           {(isEditing || isCreating) && onSave && (
             <Tooltip title={isSaving ? "Saving..." : "Save"}>
@@ -202,13 +192,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
               Next
             </Button>
           )}
-        </Box>
-      )}
-
-      {/* Custom End Actions */}
-      {customEnd && (
-        <Box sx={isEditing || isCreating ? { ml: 0.5 } : { ml: "auto" }}>
-          {customEnd}
+          {(isEditing || isCreating) && customEnd}
         </Box>
       )}
     </Box>

@@ -31,7 +31,6 @@ import {
   MasterDetailLayout,
   showErrorToast,
   showSuccessToast,
-  TBranchFilter,
   TChip,
   TConfirmDialog,
   TDataGrid,
@@ -43,7 +42,6 @@ import {
   TSearchField,
   TSearchBar,
 } from "@/components/tijaero";
-import { useReferenceData } from "@/hooks";
 import { usePermission } from "@/auth/permissions";
 import { postingFailuresApi } from "@/modules/finance/api";
 import { invalidateLedgerQueries } from "@/modules/finance/ledgerQueries";
@@ -71,11 +69,9 @@ const refLabel = (r: GLPostingFailure) => `${r.reference_type} #${r.reference_id
 export default function PostingFailuresPage() {
   const queryClient = useQueryClient();
   const confirmDialog = useConfirmDialog();
-  const { filteredBranches } = useReferenceData();
 
   const [status, setStatus] = useState<StatusFilter>("pending");
   const [search, setSearch] = useState("");
-  const [branch, setBranch] = useState<string | null>(null);
   const [selected, setSelected] = useState<GLPostingFailure | null>(null);
 
   const { data, isFetching, refetch } = useQuery({
@@ -149,13 +145,12 @@ export default function PostingFailuresPage() {
     const q = search.trim().toLowerCase();
     return (data?.items ?? []).filter(
       (r) =>
-        (!branch || r.branch_code === branch) &&
         (!q ||
           [refLabel(r), r.reference_no, r.source_module, r.transaction_type, r.error_code, r.error_message].some((v) =>
             v?.toLowerCase().includes(q)
           )),
     );
-  }, [data?.items, search, branch]);
+  }, [data?.items, search]);
 
   const columns: TDataGridColumn<GLPostingFailure>[] = [
     {
@@ -169,7 +164,6 @@ export default function PostingFailuresPage() {
     { field: "source_module", header: "Module", minWidth: 130, flex: 0.8 },
     { field: "error_code", header: "Error Code", minWidth: 150, flex: 0.8 },
     { field: "error_message", header: "Error", minWidth: 240, flex: 2 },
-    { field: "branch_code", header: "Branch", width: 110 },
     { field: "attempts", header: "Attempts", width: 100, type: "number", align: "center", headerAlign: "center" },
     { field: "last_attempt_at", header: "Last Attempt", width: 170, type: "datetime" },
     {
@@ -189,7 +183,6 @@ export default function PostingFailuresPage() {
         <TextField label="Module" size="small" value={selected.source_module} disabled />
         <TextField label="Transaction Type" size="small" value={selected.transaction_type ?? ""} disabled />
         <TextField label="Entry Date" size="small" value={selected.entry_date ?? ""} disabled />
-        <TextField label="Branch" size="small" value={selected.branch_code || "—"} disabled />
         <TextField label="Description" size="small" value={selected.description ?? ""} disabled />
       </FormSection>
       <FormSection title="Error" columns={1}>
@@ -280,7 +273,7 @@ export default function PostingFailuresPage() {
     </Box>
   );
 
-  const filterSet = !!search || !!branch || status !== "pending";
+  const filterSet = !!search || status !== "pending";
 
   // Open record lives in the URL (?id= / ?new=1): browser Back returns to the list.
   useRecordParam({
@@ -308,11 +301,9 @@ export default function PostingFailuresPage() {
           ) : (
             <TSearchBar canClear={!!(filterSet)} onClear={() => {
               setSearch("");
-              setBranch(null);
               setStatus("pending");
             }}>
               <TSearchField label="Search failures" value={search} onChange={setSearch} />
-              <TBranchFilter label="Branch" branches={filteredBranches} value={branch} onChange={setBranch} />
               <TSearchableSelect
                 label="Status"
                 value={status === "all" ? null : status}

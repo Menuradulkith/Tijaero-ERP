@@ -5,19 +5,19 @@ from app.auth.dependencies import get_current_active_user, get_user_branch_filte
 from app.auth.models import User
 from app.auth.rbac import Permissions, require_permission
 from app.db.session import get_db
+from app.modules.sales.quotation_costs import quote_unit_costs
 from app.modules.sales.quotation_schemas import (
     CancelQuoteItemRequest,
     MarkSoCreatedRequest,
     ConvertToInvoiceRequest,
     ConvertToInvoiceResponse,
     CreatePartialSORequest,
-    CreateRevisionRequest,
-    CreateRevisionResponse,
     CustomerApprovalRequest,
     MarkQuoteItemsRequest,
     ProcurementSummaryResponse,
     QuoteStatusEnum,
     QuoteTypeEnum,
+    QuoteUnitCost,
     RejectQuoteRequest,
     ReleaseReservationRequest,
     ReleaseReservationResponse,
@@ -189,6 +189,39 @@ def get_expiring_quotes(
     return [q for q in quotes if user_branches is None or q.branch_code in user_branches]
 
 
+# ==================== Cost (cost_price:view only) ====================
+
+@router.get(
+    "/pre-costs",
+    response_model=List[QuoteUnitCost],
+    summary="Get Product Pre-Costs",
+    dependencies=[Depends(require_permission(*Permissions.QUOTATION_VIEW)),
+                  Depends(require_permission(*Permissions.COST_PRICE_VIEW))]
+)
+def get_pre_costs(
+    product_ids: List[Annotated[int, Query(ge=1, le=2_147_483_647)]] = Query(..., min_length=1, max_length=500),
+    db: Session = Depends(get_db),
+):
+    """Today's pre-cost of products (BOM cost, else standard cost), to price a quotation line on."""
+    return [QuoteUnitCost(product_id=pid, unit_cost=cost) for pid, cost in quote_unit_costs(db, product_ids).items()]
+
+
+@router.get(
+    "/{quote_id}/costs",
+    response_model=List[QuoteUnitCost],
+    summary="Get Quote Line Costs",
+    dependencies=[Depends(require_permission(*Permissions.QUOTATION_VIEW)),
+                  Depends(require_permission(*Permissions.COST_PRICE_VIEW))]
+)
+def get_quote_costs(quote_id: RowId, db: Session = Depends(get_db)):
+    """The cost each product of the quotation was priced on. None on quotations made before costs were kept."""
+    quote = sales_quote_service.repository.get_by_id_with_items(db, quote_id)
+    if not quote:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Quote with ID {quote_id} not found")
+    costs = {i.product_id: i.unit_cost for i in quote.items}
+    return [QuoteUnitCost(product_id=pid, unit_cost=cost) for pid, cost in costs.items()]
+
+
 # ==================== CRUD Operations ====================
 
 @router.get(
@@ -295,26 +328,6 @@ def update_quote_status(
 
 
 @router.post(
-    "/{quote_id}/submit",
-    response_model=SalesQuote,
-    summary="Submit for Approval",
-    dependencies=[Depends(require_permission(*Permissions.QUOTATION_UPDATE))]
-)
-def submit_for_approval(
-    quote_id: RowId,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission(*Permissions.QUOTATION_UPDATE))
-):
-    """Submit quote for approval."""
-    return sales_quote_service.submit_for_approval(db, quote_id, user_id=current_user.id)
-
-
-# Approving/rejecting a quotation flows only through the generic
-# /common/approvals/{id}/approve|reject dashboard (same as Purchase Orders)
-# — see approval_service._dispatch_approve/_dispatch_reject.
-
-
-@router.post(
     "/{quote_id}/send",
     response_model=SalesQuote,
     summary="Mark as Sent",
@@ -326,7 +339,7 @@ def mark_as_sent(
     current_user: User = Depends(require_permission(*Permissions.QUOTATION_UPDATE))
 ):
     """Mark quote as sent to customer."""
-    return sales_quote_service.mark_as_sent(db, quote_id)
+    return sales_quote_service.mark_as_sent(db, quote_id, user_id=current_user.id)
 
 
 @router.post(
@@ -430,24 +443,6 @@ def reject_quote_with_options(
     cancel_po = data.cancel_linked_po
     return sales_quote_service.reject_quote(db, quote_id, reason, cancel_po, user_id=current_user.id)
 
-
-@router.post(
-    "/{quote_id}/cancel",
-    response_model=SalesQuote,
-    summary="Cancel Quote",
-    dependencies=[Depends(require_permission(*Permissions.QUOTATION_DELETE))]
-)
-def cancel_quote(
-    quote_id: RowId,
-    reason: str = Query(..., min_length=1, max_length=500, description="Cancellation reason"),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission(*Permissions.QUOTATION_DELETE))
-):
-    """Cancel a quote."""
-    reason = reason.strip()
-    if not reason:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="A cancellation reason is required")
-    return sales_quote_service.cancel_quote(db, quote_id, reason)
 
 
 # ==================== Conversion ====================
@@ -555,45 +550,6 @@ def release_reservation(
         quote_id=quote_id,
         units_released=result["units_released"],
         message=f"Released {result['units_released']} reserved unit(s).",
-    )
-
-
-# ==================== Revision ====================
-
-@router.post(
-    "/{quote_id}/revise",
-    response_model=CreateRevisionResponse,
-    summary="Create Revision",
-    dependencies=[Depends(require_permission(*Permissions.QUOTATION_CREATE))]
-)
-def create_revision(
-    quote_id: RowId,
-    revision_data: Optional[CreateRevisionRequest] = None,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission(*Permissions.QUOTATION_CREATE))
-):
-    """
-    Create a new revision of a quotation.
-    
-    The original quote will be marked as 'revised'.
-    """
-    original_quote = sales_quote_service.get_quote_by_id(db, quote_id)
-    if not original_quote:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Quote with ID {quote_id} not found"
-        )
-    
-    reason = revision_data.remarks if revision_data else None
-    new_quote = sales_quote_service.create_revision(db, quote_id, reason)
-    
-    return CreateRevisionResponse(
-        original_quote_id=quote_id,
-        original_quote_no=original_quote.quote_no,
-        new_quote_id=new_quote.id,
-        new_quote_no=new_quote.quote_no,
-        revision_number=new_quote.revision_number,
-        message=f"Created revision {new_quote.revision_number} of {original_quote.quote_no}"
     )
 
 

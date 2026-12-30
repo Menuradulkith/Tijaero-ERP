@@ -1,12 +1,11 @@
 /**
  * Warehouse > Stock Counts: list of stock count documents. A count snapshots the
- * system quantities of a branch (optionally one location / item category); the
+ * system quantities of all stock (or one location / item category); the
  * count sheet (StockCountDetailPage) records counted quantities and posts the
  * differences to stock and the GL.
  */
 import { PERMISSIONS, usePermission } from "@/auth/permissions";
-import { TChip, TDataGrid, fmtLKR, type TDataGridColumn, TSearchBar, TSearchField, TSearchableSelect, TBranchFilter } from "@/components/tijaero";
-import { useReferenceData } from "@/hooks";
+import { TChip, TDataGrid, fmtLKR, type TDataGridColumn, TSearchBar, TSearchField, TSearchableSelect } from "@/components/tijaero";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { Add as AddIcon,} from "@mui/icons-material";
 import {
@@ -30,8 +29,7 @@ import {
   type StockCountListParams,
 } from "../stockCountApi";
 
-const FILTER_KEYS = ["search", "branch_code", "status"] as const;
-const ALL = "all";
+const FILTER_KEYS = ["search", "status"] as const;
 
 type P = GridRenderCellParams<StockCount>;
 
@@ -43,11 +41,6 @@ export default function StockCountsPage() {
   const canCreate = usePermission(PERMISSIONS.STOCK_COUNT_CREATE.resource, PERMISSIONS.STOCK_COUNT_CREATE.action);
   const { filters, setFilters } = useUrlFilters(FILTER_KEYS);
 
-  const { isLoading: isLoadingRef, filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-  // Default to the user's own branch like the other warehouse pages; "all" = every branch.
-  const branch = filters.branch_code === ALL ? "" : filters.branch_code || defaultBranchCode || "";
-
   const [paging, setPaging] = useState({ page: 0, pageSize: 25 });
   const filterSig = FILTER_KEYS.map((k) => filters[k]).join("|");
   useEffect(() => {
@@ -55,7 +48,6 @@ export default function StockCountsPage() {
   }, [filterSig]);
 
   const params: StockCountListParams = {
-    branch_code: branch || undefined,
     status: filters.status || undefined,
     search: filters.search || undefined,
   };
@@ -81,13 +73,6 @@ export default function StockCountsPage() {
             {p.row.count_no}
           </Typography>
         ),
-      },
-      {
-        field: "branch_name",
-        header: "Branch",
-        width: 150,
-        sortable: false,
-        renderCell: (p: P) => p.row.branch_name || p.row.branch_code || "-",
       },
       {
         field: "location_name",
@@ -208,11 +193,6 @@ export default function StockCountsPage() {
             value={filters.search}
             onChange={(v) => setFilters({ search: v.trim() })}
           />
-          <TBranchFilter
-            branches={branches}
-            value={branch || null}
-            onChange={(v) => setFilters({ branch_code: v ?? ALL })}
-          />
           <TSearchableSelect
             label="Status"
             value={filters.status}
@@ -247,7 +227,6 @@ export default function StockCountsPage() {
       <NewStockCountDialog
         open={newOpen}
         onClose={() => setNewOpen(false)}
-        defaultBranchCode={branch || defaultBranchCode || ""}
         onCreated={(count) => {
           setNewOpen(false);
           queryClient.setQueryData(["stockCounts", "detail", count.id], count);

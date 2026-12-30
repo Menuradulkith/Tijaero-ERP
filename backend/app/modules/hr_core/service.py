@@ -885,7 +885,7 @@ PAY_FIELDS = ("designation_id", "department_id", "employment_type_id", "branch_c
 
 ONBOARDING_TEMPLATE = [
     ("Collect signed appointment letter and contract", "HR"), ("Collect NIC, birth certificate and education certificates", "HR"),
-    ("Collect bank details and EPF/ETF declaration", "HR / Payroll"), ("Create system user and assign role and branch", "IT"),
+    ("Collect bank details and EPF/ETF declaration", "HR / Payroll"), ("Create system user and assign role", "IT"),
     ("Issue company email, phone and access cards", "IT"), ("Assign company assets (laptop, mobile, uniform)", "Admin"),
     ("Orientation and policy briefing", "HR"), ("Introduce to team and reporting manager", "Manager"),
 ]

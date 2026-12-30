@@ -2,7 +2,7 @@
 import apiClient from "@/api/client";
 
 export type ParamType =
-  | "date" | "int" | "year" | "text" | "select" | "bool" | "branch"
+  | "date" | "int" | "year" | "text" | "select" | "bool"
   | "customer" | "supplier" | "product" | "account";
 export type LookupKind = "customer" | "supplier" | "product" | "account";
 export type ColumnType = "text" | "int" | "number" | "money" | "percent" | "date" | "datetime" | "bool";
@@ -107,8 +107,6 @@ export const reportCenterApi = {
   catalog: async () => (await apiClient.get<ReportCatalog>(`${BASE}/catalog`)).data,
 
   recent: async () => (await apiClient.get<RecentRun[]>(`${BASE}/recent`)).data,
-
-  branches: async () => (await apiClient.get<Option[]>(`${BASE}/branches`)).data,
 
   lookup: async (kind: LookupKind, q: string, ids?: (number | string)[]) =>
     (

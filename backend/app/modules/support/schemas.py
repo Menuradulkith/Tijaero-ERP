@@ -4,6 +4,7 @@ from typing import Annotated, Optional, List
 
 from app.common.base_schemas import TijaeroBaseSchema
 from app.core import timezone as tz
+from app.common.site import MAIN_SITE
 
 
 def _text(max_length: int, required: bool = True):
@@ -21,7 +22,7 @@ class CustomerSupportBase(BaseModel):
     date: date
     job_description: Optional[Annotated[str, StringConstraints(max_length=5000)]] = None
     contact_person: _text(100)
-    branch_code: _text(200)
+    branch_code: _text(200) = MAIN_SITE
     assigned_user_id: Id
     customer_id: Optional[Id] = None
     invoice_id: Optional[Id] = None
@@ -44,7 +45,7 @@ class CustomerSupport(CustomerSupportBase, TijaeroBaseSchema):
     job_number: str
     job_type: str
     contact_person: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     assigned_user_id: int
     customer_id: Optional[int] = None
     invoice_id: Optional[int] = None

@@ -67,7 +67,6 @@ export const productionOrdersApi = {
   getAll: async (params?: {
     q?: string;
     status?: string[];
-    branch_code?: string;
     product_id?: number;
     material_id?: number;
     late_only?: boolean;
@@ -109,12 +108,12 @@ export const productionOrdersApi = {
     (await apiClient.get(`${BASE}/trace`, { params: { batch_no: batchNo } })).data,
   createFromQuote: async (data: FromQuoteInput): Promise<ProductionOrder> =>
     (await apiClient.post(`${BASE}/orders/from-quote`, data)).data,
-  getQuoteDemand: async (params?: { q?: string; branch_code?: string; manufactured_only?: boolean }): Promise<QuoteDemandLine[]> =>
+  getQuoteDemand: async (params?: { q?: string; manufactured_only?: boolean }): Promise<QuoteDemandLine[]> =>
     (await apiClient.get(`${BASE}/quote-demand`, { params })).data,
 };
 
 export const reorderRulesApi = {
-  getAll: async (params?: { q?: string; branch_code?: string; active?: boolean }): Promise<ReorderRule[]> =>
+  getAll: async (params?: { q?: string; active?: boolean }): Promise<ReorderRule[]> =>
     (await apiClient.get(`${BASE}/reorder-rules`, { params })).data,
   create: async (data: ReorderRuleInput): Promise<ReorderRule> => (await apiClient.post(`${BASE}/reorder-rules`, data)).data,
   update: async ({ id, data }: { id: number; data: Partial<ReorderRuleInput> }): Promise<ReorderRule> =>
@@ -125,18 +124,18 @@ export const reorderRulesApi = {
 };
 
 export const shopFloorApi = {
-  getJobCards: async (params?: { work_center_id?: number; branch_code?: string; include_completed?: boolean }): Promise<JobCard[]> =>
+  getJobCards: async (params?: { work_center_id?: number; include_completed?: boolean }): Promise<JobCard[]> =>
     (await apiClient.get(`${BASE}/job-cards`, { params })).data,
   getOperators: async (): Promise<Operator[]> => (await apiClient.get(`${BASE}/operators`)).data,
 };
 
 export const planningApi = {
-  getMrp: async (params?: { branch_code?: string; shortages_only?: boolean }): Promise<MrpLine[]> =>
+  getMrp: async (params?: { shortages_only?: boolean }): Promise<MrpLine[]> =>
     (await apiClient.get(`${BASE}/mrp`, { params })).data,
   createPurchaseOrders: async (data: MrpPurchaseInput): Promise<MrpFirmResult> =>
     (await apiClient.post(`${BASE}/mrp/purchase-orders`, data)).data,
   createProductionOrders: async (data: MrpProduceInput): Promise<MrpFirmResult> =>
     (await apiClient.post(`${BASE}/mrp/production-orders`, data)).data,
-  getDashboard: async (branch_code?: string): Promise<ManufacturingDashboard> =>
-    (await apiClient.get(`${BASE}/dashboard`, { params: branch_code ? { branch_code } : undefined })).data,
+  getDashboard: async (): Promise<ManufacturingDashboard> =>
+    (await apiClient.get(`${BASE}/dashboard`)).data,
 };

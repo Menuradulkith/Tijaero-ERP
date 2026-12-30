@@ -26,7 +26,6 @@ import {
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import { salesApi } from "../api";
-import { commissionsApi } from "../commission-api";
 import { Invoice } from "../types";
 import { getPaymentMethodsDisplay } from "../pages/SalesPage";
 // OPTIMIZED: Removed customersApi, productsApi imports - using aggregated endpoint
@@ -54,17 +53,6 @@ export default function InvoiceDetailsDialog({
     queryFn: () => salesApi.getById(invoice!.id),
     enabled: !!invoice?.id && open,
   });
-
-  // Load agent commission for this invoice if applicable
-  const { data: invoiceCommissions } = useQuery({
-    queryKey: ["invoice-commissions", invoiceDetails?.invoice_no],
-    queryFn: () => commissionsApi.getAll({ search: invoiceDetails?.invoice_no }),
-    enabled: !!invoiceDetails?.invoice_no && !!invoiceDetails?.customer_agent_id && open,
-  });
-
-  const invoiceCommission = invoiceCommissions?.items?.find(
-    (c: any) => c.invoice_id === invoiceDetails?.id
-  );
 
   // OPTIMIZED: Single API call for customers and products (was 2 calls)
   const { data: refData } = useReferenceData(["customers", "products"], { enabled: open });
@@ -196,9 +184,6 @@ export default function InvoiceDetailsDialog({
                 <Paper variant="outlined" sx={{ p: 2 }}>
                   <Typography variant="body1" fontWeight={500} sx={{ textTransform: "capitalize" }}>
                     {getPaymentMethodsDisplay(invoiceDetails)}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Branch: {invoiceDetails.branch_code}
                   </Typography>
                 </Paper>
               </Grid>
@@ -438,61 +423,6 @@ export default function InvoiceDetailsDialog({
                 </Paper>
               </Grid>
             </Grid>
-
-            {/* Agent Commission */}
-            {invoiceDetails.customer_agent_id && (
-              <Box sx={{ mt: 3 }}>
-                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                  Agent Commission
-                </Typography>
-                <Paper variant="outlined" sx={{ p: 2, borderColor: "primary.main", borderWidth: 1, borderRadius: 2 }}>
-                  {(() => {
-                    const agent = customers?.find((c) => c.id === invoiceDetails.customer_agent_id);
-                    return (
-                      <Grid container spacing={2}>
-                        <Grid item xs={12} sm={6}>
-                          <Typography variant="body2" color="text.secondary">Agent Name</Typography>
-                          <Typography variant="body1" fontWeight={500}>{agent?.customer_name || `Agent #${invoiceDetails.customer_agent_id}`}</Typography>
-                        </Grid>
-                        <Grid item xs={6} sm={3}>
-                          <Typography variant="body2" color="text.secondary">Commission Rate</Typography>
-                          <Typography variant="body1" fontWeight={500}>
-                            {invoiceCommission ? `${Number(invoiceCommission.commission_rate).toFixed(1)}%` : `${Number(agent?.commission_rate || 0).toFixed(1)}%`}
-                          </Typography>
-                        </Grid>
-                        <Grid item xs={6} sm={3}>
-                          <Typography variant="body2" color="text.secondary">Status</Typography>
-                          <Box sx={{ mt: 0.5 }}>
-                            <TChip
-                              size="small"
-                              label={invoiceCommission?.status ? invoiceCommission.status.toUpperCase() : "PENDING"}
-                              color={
-                                invoiceCommission?.status === "paid"
-                                  ? "success"
-                                  : invoiceCommission?.status === "approved"
-                                  ? "info"
-                                  : invoiceCommission?.status === "cancelled"
-                                  ? "error"
-                                  : "warning"
-                              }
-                            />
-                          </Box>
-                        </Grid>
-                        <Grid item xs={12}>
-                          <Divider sx={{ my: 1 }} />
-                          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                            <Typography variant="subtitle2" fontWeight="bold">Commission Amount</Typography>
-                            <Typography variant="subtitle1" fontWeight="bold" color="primary.main">
-                              {currencySymbol} {fmtLKR(invoiceCommission ? Number(invoiceCommission.commission_amount) : (invoiceDetails.grand_total * ((agent?.commission_rate || 0) / 100)))}
-                            </Typography>
-                          </Box>
-                        </Grid>
-                      </Grid>
-                    );
-                  })()}
-                </Paper>
-              </Box>
-            )}
 
             {/* Remarks */}
             {invoiceDetails.remarks && (

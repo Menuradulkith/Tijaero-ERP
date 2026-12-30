@@ -7,6 +7,7 @@ from app.common.base_schemas import TijaeroBaseSchema
 from app.modules.hr.inputs import (  # noqa: F401  strict input schemas live in inputs.py
     SalaryDeductionCreate, ReimbursementItemCreate, ReimbursementCreate, ReimbursementUpdate, ReimbursementApprove, ReimbursementReject, ReimbursementVerify, ReimbursementPayment, EmployeePayrollCreate, PayrollRunRequest, PayrollBatchApprove, PayrollBatchReject, PayrollBatchProcessPayment, PayrollBatchProcessStatutory, EmployeeSalaryProfileCreate, PayrollSettingsIn, LoanIn, LoanUpdate, LoanRepaymentIn, EmployeePromotionCreate, EmployeeAssetCreate,
 )
+from app.common.site import MAIN_SITE
 
 # Salary Deduction Schemas
 class SalaryDeductionBase(BaseModel):
@@ -46,7 +47,7 @@ class ReimbursementItemResponse(ReimbursementItemBase, TijaeroBaseSchema):
 # Reimbursement Schemas
 class ReimbursementBase(BaseModel):
     employee_id: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     claim_date: date
     description: Optional[str] = None
     reimbursement_type: str = "general"
@@ -56,7 +57,7 @@ class Reimbursement(TijaeroBaseSchema):
     id: int
     reimbursement_no: str
     employee_id: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     claim_date: date
     description: Optional[str] = None
     reimbursement_type: str

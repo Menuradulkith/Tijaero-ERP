@@ -6,7 +6,6 @@ export interface ItemTransferNote {
   created_date: string;
   from_location_id: number;
   to_location_id: number;
-  branch_code: string;
   added_date: string;
   approval_id?: number;
   status: string;  // pending, approved, dispatched, in_transit, partially_received, received, rejected, cancelled
@@ -23,7 +22,6 @@ export interface ItemTransferNoteCreate {
   created_date: string;
   from_location_id: number;
   to_location_id: number;
-  branch_code: string;
   approval_id?: number;
   status?: string;
   sales_quote_id?: number;
@@ -43,7 +41,6 @@ export interface ItemTransferNoteItem {
   id: number;
   product_id: number;
   barcode?: string;
-  branch_code: string;
   remark?: string;
   item_recieved: boolean;
   itemtransfernote_id: number;
@@ -61,7 +58,6 @@ export interface ItemTransferNoteItemCreate {
   product_id: number;
   barcode?: string;
   quantity?: number;  // batch/none lots: units to transfer (no barcode)
-  branch_code: string;
   remark?: string;
   itemtransfernote_id: number;
 }
@@ -110,7 +106,6 @@ export interface ItemReceiveNoteCreate {
 export interface BarcodeValidationRequest {
   barcode: string;
   from_location_id: number;
-  branch_code?: string;
 }
 
 export interface BarcodeValidationResponse {

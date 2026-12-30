@@ -32,7 +32,7 @@ import {
     Typography,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 // Tijaero components
 import {
@@ -50,7 +50,7 @@ import {
     REIMBURSEMENT_TYPES,
     showErrorToast,
     showSuccessToast,
-    TBranchFilter,
+  TSubmitForApprovalButton,
     TConfirmDialog,
     TCurrency,
     TDataGrid,
@@ -66,7 +66,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { reimbursementsApi } from "@/modules/hr/api";
 import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
 import { usePermission } from "@/auth/permissions";
@@ -94,7 +93,6 @@ interface ReimbursementFormData extends ReimbursementCreate {
 
 const INITIAL_FORM_DATA: ReimbursementFormData = {
   employee_id: "",
-  branch_code: "",
   claim_date: formatDate(new Date()),   // local date (toISOString is UTC: yesterday before 05:30 in Sri Lanka)
   description: "",
   reimbursement_type: "general",
@@ -108,7 +106,6 @@ interface LineItem extends ReimbursementItemCreate {
 
 const resetFormFromItem = (item: Reimbursement): ReimbursementFormData => ({
   employee_id: item.employee_id,
-  branch_code: item.branch_code,
   claim_date: item.claim_date?.split("T")[0] || "",
   description: item.description || "",
   reimbursement_type: item.reimbursement_type || "general",
@@ -123,6 +120,16 @@ const resetFormFromItem = (item: Reimbursement): ReimbursementFormData => ({
     })) || [],
 });
 
+const linesOf = (item: Reimbursement): LineItem[] =>
+  (item.items || []).map((i, idx) => ({
+    _id: `existing-${idx}`,
+    expense_type: i.expense_type,
+    item_description: i.item_description || "",
+    amount: i.amount,
+    receipt_date: i.receipt_date || "",
+    receipt_number: i.receipt_number || "",
+  }));
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -131,17 +138,17 @@ export default function ReimbursementsPage() {
   // approve / verify / pay need reimbursement_approvals:approve on the server; delete needs reimbursements:delete
   const canResolve = usePermission("reimbursement_approvals", "approve");
   const canRemove = usePermission("reimbursements", "delete");
+  const mayCreate = usePermission("reimbursements", "create");
+  const mayUpdate = usePermission("reimbursements", "update");
   const confirmDialog = useConfirmDialog();
   const currencySymbol = useCurrencyStore((s) => s.symbol);
 
   // Filter states - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
     setFilterStatus(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -164,23 +171,6 @@ export default function ReimbursementsPage() {
   // Line items for create form
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
 
-  // Reference data
-  const {
-    filteredBranches,
-    defaultBranchCode,
-  } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   // Master-detail state
   const {
     searchQuery,
@@ -189,11 +179,14 @@ export default function ReimbursementsPage() {
     setSelectedItem,
     isCreating,
     setIsCreating,
+    isEditing,
     setIsEditing,
     formData,
     setFormData,
     handleSelectItem,
     handleNew,
+    handleStartEdit,
+    openItem,
   } = useMasterDetailState<Reimbursement, ReimbursementFormData>({
     initialFormData: INITIAL_FORM_DATA,
     resetFormFromItem,
@@ -212,22 +205,22 @@ export default function ReimbursementsPage() {
     },
   });
 
-  // Set default branch when creating new reimbursement
-  useEffect(() => {
-    if (isCreating && defaultBranchCode && !formData.branch_code) {
-      setFormData((prev) => ({ ...prev, branch_code: defaultBranchCode }));
-    }
-  }, [isCreating, defaultBranchCode, formData.branch_code, setFormData]);
+  // Shows a claim as saved, leaving edit mode without the unsaved-changes question.
+  const showClaim = useCallback(
+    (claim: Reimbursement) => {
+      openItem(claim);
+      setLineItems(linesOf(claim));
+    },
+    [openItem],
+  );
 
   // Data query
   const { data: reimbursements, isLoading } = useQuery({
-    queryKey: ["reimbursements", filterBranch, filterStatus],
+    queryKey: ["reimbursements", filterStatus],
     queryFn: () =>
       reimbursementsApi.getAll({
-        branch_code: filterBranch ?? undefined,
         status: filterStatus ?? undefined,
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -236,7 +229,7 @@ export default function ReimbursementsPage() {
     mutationFn: reimbursementsApi.create,
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["reimbursements"] });
-      showSuccessToast("Reimbursement claim submitted successfully");
+      showSuccessToast("Reimbursement claim saved as a draft. Submit it for approval when it is ready.");
       setIsCreating(false);
       setIsEditing(false);
       setLineItems([]);
@@ -246,6 +239,20 @@ export default function ReimbursementsPage() {
     },
     onError: (error: unknown) => {
       showErrorToast(handleApiError(error, "Failed to create reimbursement"));
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: number; data: Partial<ReimbursementCreate> }) => reimbursementsApi.update(id, data),
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ["reimbursements"] });
+      showSuccessToast(
+        selectedItem?.status === "rejected" ? "Claim updated and sent for approval again" : "Claim updated",
+      );
+      showClaim(saved);
+    },
+    onError: (error: unknown) => {
+      showErrorToast(handleApiError(error, "Failed to update reimbursement"));
     },
   });
 
@@ -343,11 +350,15 @@ export default function ReimbursementsPage() {
   // handleCancel does (that behavior made sense for the old always-visible
   // detail panel, but not here).
   const handleCancel = useCallback(() => {
+    if (isEditing && !isCreating && selectedItem) {
+      showClaim(selectedItem);
+      return;
+    }
     setIsCreating(false);
     setIsEditing(false);
     setSelectedItem(null);
     setLineItems([]);
-  }, [setIsCreating, setIsEditing, setSelectedItem]);
+  }, [isEditing, isCreating, selectedItem, showClaim, setIsCreating, setIsEditing, setSelectedItem]);
 
   // Returns to the browse table from the detail view.
   const handleBackToReimbursements = useCallback(() => {
@@ -372,22 +383,16 @@ export default function ReimbursementsPage() {
         const detail = await reimbursementsApi.getById(item.id);
         if (latestReimbursementRequestRef.current !== item.id) return;
         setSelectedItem(detail);
+        setFormData(resetFormFromItem(detail));
         setLineItems(
-          (detail.items || []).map((i, idx) => ({
-            _id: `existing-${idx}`,
-            expense_type: i.expense_type,
-            item_description: i.item_description || "",
-            amount: i.amount,
-            receipt_date: i.receipt_date || "",
-            receipt_number: i.receipt_number || "",
-          })),
+          linesOf(detail),
         );
       } catch {
         if (latestReimbursementRequestRef.current !== item.id) return;
         setLineItems([]);
       }
     },
-    [handleSelectItem, setSelectedItem],
+    [handleSelectItem, setSelectedItem, setFormData],
   );
 
   // Line item management
@@ -429,9 +434,9 @@ export default function ReimbursementsPage() {
   // Submit handler
   const savingRef = useRef(false);
   const handleSave = () => {
-    if (createMutation.isPending || savingRef.current) return;
-    if (!formData.employee_id || !formData.branch_code) {
-      showErrorToast("Employee and Branch are required");
+    if (createMutation.isPending || updateMutation.isPending || savingRef.current) return;
+    if (!formData.employee_id) {
+      showErrorToast("Employee is required");
       return;
     }
     if (lineItems.length === 0) {
@@ -449,7 +454,13 @@ export default function ReimbursementsPage() {
       })),
     };
     savingRef.current = true;
-    createMutation.mutate(payload, { onSettled: () => { savingRef.current = false; } });
+    const onSettled = () => { savingRef.current = false; };
+    if (isEditing && !isCreating && selectedItem) {
+      const { claim_date, description, reimbursement_type, remark, items } = payload;
+      updateMutation.mutate({ id: selectedItem.id, data: { claim_date, description, reimbursement_type, remark, items } }, { onSettled });
+    } else {
+      createMutation.mutate(payload, { onSettled });
+    }
   };
 
   const handleDelete = () => {
@@ -494,8 +505,6 @@ export default function ReimbursementsPage() {
         r.employee_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         r.employee_id?.toLowerCase().includes(searchQuery.toLowerCase()),
     );
-    if (filterBranch)
-      filtered = filtered.filter((r) => r.branch_code === filterBranch);
     if (filterStatus)
       filtered = filtered.filter((r) => r.status === filterStatus);
     // Default order before the user sorts a column in the table itself
@@ -505,7 +514,7 @@ export default function ReimbursementsPage() {
       return diff !== 0 ? diff : (b.id || 0) - (a.id || 0);
     });
     return filtered;
-  }, [reimbursements, searchQuery, filterBranch, filterStatus]);
+  }, [reimbursements, searchQuery, filterStatus]);
 
   // Whether we're showing a single reimbursement's detail view (selected or
   // being created) instead of the browse table.
@@ -631,14 +640,6 @@ export default function ReimbursementsPage() {
             </Typography>
             <Typography variant="body2">
               {item.employee_name || item.employee_id}
-            </Typography>
-          </Box>
-          <Box>
-            <Typography variant="caption" color="text.secondary">
-              Branch
-            </Typography>
-            <Typography variant="body2">
-              {item.branch_name || item.branch_code}
             </Typography>
           </Box>
           <Box>
@@ -866,29 +867,12 @@ export default function ReimbursementsPage() {
         <EmployeeSelect
           by="code"
           value={formData.employee_id}
-          onChange={(code, emp) =>
-            setFormData((prev) => ({ ...prev, employee_id: code, branch_code: emp?.branch_code || prev.branch_code }))
+          onChange={(code) =>
+            setFormData((prev) => ({ ...prev, employee_id: code }))
           }
           required
+          disabled={!isCreating}
         />
-
-        <TextField
-          select
-          label="Branch"
-          value={formData.branch_code}
-          onChange={(e) =>
-            setFormData((prev) => ({ ...prev, branch_code: e.target.value }))
-          }
-          required
-          size="small"
-          fullWidth
-        >
-          {branches.map((b) => (
-            <MenuItem key={b.branch_code} value={b.branch_code}>
-              {b.branch_name || b.branch_code}
-            </MenuItem>
-          ))}
-        </TextField>
 
         <TextField
           label="Claim Date"
@@ -1101,10 +1085,13 @@ export default function ReimbursementsPage() {
     }
 
     const status = selectedItem?.status || "";
+    const editing = isEditing && !isCreating;
+    const canEdit = mayUpdate && !isCreating && ["draft", "pending", "rejected"].includes(status);
+    const canSubmit = (mayCreate || mayUpdate) && !isCreating && status === "draft";
     const canApprove = canResolve && !isCreating && status === "pending";
     const canVerify = canResolve && !isCreating && ["approved", "partial_approved"].includes(status);
     const canPay = canResolve && !isCreating && status === "verified";
-    const canDelete = canRemove && !isCreating && ["pending", "rejected"].includes(status);
+    const canDelete = canRemove && !isCreating && ["draft", "pending", "rejected"].includes(status);
     const anyWorkflowPending =
       approveMutation.isPending ||
       rejectMutation.isPending ||
@@ -1139,18 +1126,28 @@ export default function ReimbursementsPage() {
         <ActionToolbar
           hasSelectedItem={!!selectedItem}
           isCreating={isCreating}
-          isEditing={false}
-          isSaving={createMutation.isPending}
-          isFormValid={!!formData.employee_id && !!formData.branch_code && !lineItems.some((i) => lineAmountError(i.amount))}
+          isEditing={editing}
+          isSaving={createMutation.isPending || updateMutation.isPending}
+          isFormValid={!!formData.employee_id && !lineItems.some((i) => lineAmountError(i.amount))}
           canCreate={false}
-          canUpdate={false}
+          canUpdate={canEdit}
+          onEdit={handleStartEdit}
           canDelete={false}
           canDuplicate={false}
-          onSave={isCreating ? handleSave : undefined}
-          onCancel={isCreating ? handleCancel : undefined}
+          onSave={isCreating || editing ? handleSave : undefined}
+          onCancel={isCreating || editing ? handleCancel : undefined}
           endActions={
-            !isCreating && selectedItem && (canApprove || canVerify || canPay || canDelete) ? (
+            !isCreating && !editing && selectedItem && (canSubmit || canApprove || canVerify || canPay || canDelete) ? (
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+                {canSubmit && (
+                  <TSubmitForApprovalButton
+                    name={`Claim ${selectedItem.reimbursement_no}`}
+                    submit={() => reimbursementsApi.submit(selectedItem.id)}
+                    invalidateQueryKeys={[["reimbursements"]]}
+                    onSubmitted={(saved) => setSelectedItem(saved)}
+                    disabled={anyWorkflowPending}
+                  />
+                )}
                 {canApprove && (
                   <>
                     <Button
@@ -1217,7 +1214,7 @@ export default function ReimbursementsPage() {
         />
 
         <Box sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
-          {isCreating ? renderCreateBody() : selectedItem ? renderDetailBody(selectedItem) : null}
+          {isCreating || editing ? renderCreateBody() : selectedItem ? renderDetailBody(selectedItem) : null}
         </Box>
       </Box>
     );
@@ -1243,9 +1240,8 @@ export default function ReimbursementsPage() {
               Back to Reimbursements
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterBranch || filterStatus)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
               <TSearchField label="Search by no, employee" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TStatusFilter
                 label="Status"
                 options={REIMBURSEMENT_STATUS_FILTER_OPTIONS}

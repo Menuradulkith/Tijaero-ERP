@@ -136,11 +136,7 @@ export default function StockCountDetailPage() {
     staleTime: 0,
   });
 
-  const { filteredLocations } = useReferenceData(["locations"]);
-  const branchLocations = useMemo(
-    () => (filteredLocations || []).filter((l) => !count || l.branch_code === count.branch_code),
-    [filteredLocations, count],
-  );
+  const { data: refData } = useReferenceData(["locations"]);
 
   const isCounting = count?.status === "counting";
   const editable = isCounting && canCount;
@@ -701,7 +697,7 @@ export default function StockCountDetailPage() {
               <TChip size="small" label={status.label} color={status.color} sx={{ fontWeight: 500 }} />
             </Box>
             <Typography variant="body2" color="text.secondary">
-              {[count.branch_name || count.branch_code, count.location_name || "All locations", count.category_name || "All categories"].join(" · ")}
+              {[count.location_name || "All locations", count.category_name || "All categories"].join(" · ")}
             </Typography>
           </Box>
         </Box>
@@ -772,9 +768,6 @@ export default function StockCountDetailPage() {
       {/* Info */}
       <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
         <Grid container spacing={2}>
-          <Grid item xs={6} sm={4} md={2}>
-            <InfoItem label="Branch">{count.branch_name || count.branch_code}</InfoItem>
-          </Grid>
           <Grid item xs={6} sm={4} md={2}>
             <InfoItem label="Location">{count.location_name || "All locations"}</InfoItem>
           </Grid>
@@ -875,7 +868,7 @@ export default function StockCountDetailPage() {
           open={addOpen}
           onClose={() => setAddOpen(false)}
           count={count}
-          locations={branchLocations}
+          locations={refData?.locations || []}
           canViewCost={canViewCost}
           currencySymbol={currencySymbol}
           onAdded={(updated) => {

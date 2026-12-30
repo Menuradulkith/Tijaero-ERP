@@ -22,7 +22,8 @@ _HOOK = "notification_after_commit_hook"
 _APPROVALS: Dict[str, Tuple[str, str, str]] = {
     "sales_order": ("sales", "/sales/approvals/so-approvals", "Sales order"),
     "sale_return": ("sales", "/sales/approvals/return-approvals", "Sale return"),
-    "sales_quote": ("sales", "/sales/approvals/quotation-approvals", "Quotation"),
+    "sales_quote": ("sales", "/sales/quotations", "Quotation"),
+    "customer": ("sales", "/sales/approvals/customer-approvals", "Customer"),
     "bom_structure": ("inventory", "/product-catalogs/bom-approvals", "BOM structure"),
     "purchase_order": ("purchasing", "/purchasing/approvals/po-approvals", "Purchase order"),
     "purchase_return": ("purchasing", "/purchasing/approvals/return-approvals", "Purchase return"),
@@ -34,13 +35,11 @@ _APPROVALS: Dict[str, Tuple[str, str, str]] = {
     "leave": ("hr", "/hr/approvals/leave-approvals", "Leave"),
     "reimbursement": ("hr", "/hr/approvals/reimbursement-approvals", "Reimbursement"),
     "payroll_batch": ("hr", "/hr/approvals/payroll-approvals", "Payroll"),
-    "commission_payment": ("finance", "/finance/approvals/commission-payment-approvals", "Commission payment"),
-    "commission_approval": ("sales", "/sales/approvals/commission-approvals", "Commission"),
     "customer_credit_settlement": ("finance", "/finance/customer-payments", "Customer credit settlement"),
 }
 
 # Where the requester goes once it is decided, when that is not the approvers' page.
-_DECIDED_URL: Dict[str, str] = {"bom_structure": "/product-catalogs/boms"}
+_DECIDED_URL: Dict[str, str] = {"bom_structure": "/product-catalogs/boms", "customer": "/sales/customers"}
 
 
 def after_commit(db: Session, callback: Callable[[], None]) -> None:

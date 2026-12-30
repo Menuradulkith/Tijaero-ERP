@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.common.site import MAIN_SITE
 from app.auth.dependencies import get_user_branch_codes, validate_branch_access
 from app.auth.models import User
 from app.auth.rbac import Permissions, user_has_permission
@@ -50,7 +51,7 @@ def json_ready(obj: Any) -> Any:
     if isinstance(obj, (datetime, date)):
         return obj.isoformat()
     if isinstance(obj, dict):
-        return {str(k): json_ready(v) for k, v in obj.items()}
+        return {str(k): json_ready(v) for k, v in obj.items() if k not in ("branch_code", "branch_name", "branches")}
     if isinstance(obj, (list, tuple, set)):
         return [json_ready(v) for v in obj]
     if hasattr(obj, "value") and isinstance(getattr(obj, "value"), str):  # Enum
@@ -655,7 +656,7 @@ def _x_create_purchase_order(db: Session, user: User, args: Dict) -> Dict:
 
     today = tz.today()
     order = pschemas.PurchasingOrderCreate(
-        branch_code=args["branch_code"],
+        branch_code=(args.get("branch_code") or MAIN_SITE),
         purchasing_order_date=date.fromisoformat(args["order_date"]) if args.get("order_date") else today,
         good_received_note_date=date.fromisoformat(args["expected_date"]) if args.get("expected_date") else today,
         remarks=args.get("remarks"),
@@ -890,80 +891,6 @@ def _x_update_company_asset_status(db: Session, user: User, args: Dict) -> Dict:
     }
 
 
-# ─── branches: read ────────────────────────────────────────────────────────
-
-def _t_list_branches(db: Session, user: User, args: Dict) -> Any:
-    from app.modules.branches import service as bsvc
-
-    active_only = bool(args.get("active_only") or False)
-    limit = min(int(args.get("limit") or 50), 100)
-    branches = bsvc.branch_service.get_all_branches(
-        db, skip=0, limit=limit, active_only=active_only
-    )
-    search = (args.get("search") or "").lower()
-    result = [
-        {
-            "id": b.id,
-            "branch_code": b.branch_code,
-            "branch_name": b.branch_name,
-            "address": b.address,
-            "email": b.email,
-            "contact_number": b.contact_number,
-            "active": b.active,
-        }
-        for b in branches
-        if not search
-        or search in (b.branch_name or "").lower()
-        or search in (b.branch_code or "").lower()
-    ]
-    if not result:
-        return {"message": "No branches found."}
-    return result
-
-
-# ─── branches: write ───────────────────────────────────────────────────────
-
-def _v_create_branch(db: Session, user: User, args: Dict) -> Dict:
-    from app.auth.models import Branch
-
-    name = (args.get("branch_name") or "").strip()
-    code = (args.get("branch_code") or "").strip()
-    if not name or not code:
-        raise ToolError("branch_name and branch_code are required.")
-    if db.query(Branch).filter(Branch.branch_code == code).first():
-        raise ToolError(f"Branch code '{code}' already exists.")
-    if db.query(Branch).filter(Branch.branch_name == name).first():
-        raise ToolError(f"Branch name '{name}' already exists.")
-    return {
-        "action": "Create branch",
-        "branch_name": name,
-        "branch_code": code,
-        "address": args.get("address"),
-        "email": args.get("email"),
-        "contact_number": args.get("contact_number"),
-        "active": bool(args.get("active", True)),
-    }
-
-
-def _x_create_branch(db: Session, user: User, args: Dict) -> Dict:
-    from app.modules.branches import schemas as bschemas, service as bsvc
-
-    payload = bschemas.BranchCreate(
-        branch_name=args["branch_name"].strip(),
-        branch_code=args["branch_code"].strip(),
-        address=args.get("address") or None,
-        email=(args.get("email") or None),
-        contact_number=args.get("contact_number") or None,
-        active=bool(args.get("active", True)),
-    )
-    branch = bsvc.branch_service.create_branch(db, payload)
-    return {
-        "branch_id": branch.id,
-        "branch_code": branch.branch_code,
-        "summary": f"Branch '{branch.branch_name}' ({branch.branch_code}) created with ID {branch.id}.",
-    }
-
-
 # ─── users: read ───────────────────────────────────────────────────────────
 
 def _t_list_users(db: Session, user: User, args: Dict) -> Any:
@@ -1191,8 +1118,10 @@ def _t_list_customers(db: Session, user: User, args: Dict) -> Any:
             "credit_days": c.credit_days,
             "max_credit_limit": json_ready(c.max_credit_limit),
             "left_credit_amount": json_ready(getattr(c, "left_credit_amount", None)),
-            "is_customer_agent": c.is_customer_agent,
+            "agent": c.agent_name,
             "active": c.active,
+            "is_draft": c.is_draft,
+            "pending_approval": c.pending_approval,
         }
         for c in customers
     ]
@@ -1336,7 +1265,6 @@ def _v_create_customer(db: Session, user: User, args: Dict) -> Dict:
         "email": args.get("email"),
         "credit_days": int(args.get("credit_days") or 0),
         "max_credit_limit": _fmt_money(args.get("max_credit_limit") or 0),
-        "is_customer_agent": bool(args.get("is_customer_agent") or False),
         "category": args["customer_category"],
         "tax_area": args["tax_area"],
         "accounting_group": args["accounting_group"],
@@ -1352,19 +1280,16 @@ def _x_create_customer(db: Session, user: User, args: Dict) -> Dict:
         title=args.get("title") or "Mr",
         email=args.get("email"),
         mobile_contact_number=args["mobile_contact_number"],
-        home_contact_number=args.get("home_contact_number"),
         company_name=args.get("company_name"),
         occupation=args.get("occupation"),
         gender=args.get("gender") or "other",
         civil_status=args.get("civil_status") or "unknown",
         no_of_kids=str(args.get("no_of_kids") or "0"),
-        payment_address=args.get("payment_address"),
-        delivery_address=args.get("delivery_address"),
+        addresses=[{"address_type": kind, "address_line1": args[f"{kind}_address"]}
+                   for kind in ("billing", "shipping", "warehouse") if args.get(f"{kind}_address")],
         credit_days=int(args.get("credit_days") or 0),
         max_credit_limit=int(args.get("max_credit_limit") or 0),
         active=True,
-        is_customer_agent=bool(args.get("is_customer_agent") or False),
-        commission_rate=args.get("commission_rate"),
         customer_category=args["customer_category"],
         tax_area=args["tax_area"],
         accounting_group=args["accounting_group"],
@@ -1375,7 +1300,9 @@ def _x_create_customer(db: Session, user: User, args: Dict) -> Dict:
     return {
         "customer_id": customer.id,
         "customer_name": customer.customer_name,
-        "summary": f"Customer '{customer.customer_name}' created with ID {customer.id}.",
+        "summary": f"Customer '{customer.customer_name}' created with ID {customer.id}." + (
+            f" It is a draft: {'fill in ' + ' and '.join(customer.missing_tabs) + ' and ' if customer.missing_tabs else ''}submit it for approval on the Customers page."
+            " Until it is approved it can only get quotations, not orders."),
     }
 
 
@@ -1394,8 +1321,8 @@ def _v_create_quotation(db: Session, user: User, args: Dict) -> Dict:
     customer = db.query(Customer).filter(Customer.id == int(args["customer_id"])).first()
     if not customer:
         raise ToolError(f"Customer {args['customer_id']} not found.")
-    if not customer.active:
-        raise ToolError(f"Customer '{customer.customer_name}' is inactive.")
+    if not customer.active and not customer.is_draft:
+        raise ToolError(f"Customer '{customer.customer_name}' {customer.not_active_reason()} first.")
 
     items = args.get("items") or []
     if not items:
@@ -1435,9 +1362,8 @@ def _x_create_quotation(db: Session, user: User, args: Dict) -> Dict:
     )
     payload = qschemas.SalesQuoteCreate(
         quote_type=quote_type,
-        branch_code=args["branch_code"],
+        branch_code=(args.get("branch_code") or MAIN_SITE),
         customer_id=int(args["customer_id"]),
-        sale_rep_id=user.id,
         valid_until=date.fromisoformat(args["valid_until"]),
         remarks=args.get("remarks"),
         items=[
@@ -2049,7 +1975,7 @@ def _v_create_expense(db: Session, user: User, args: Dict) -> Dict:
         if not args.get(f):
             raise ToolError(f"{f} is required.")
     _validate_money_amount(args["expense_amount"], "expense_amount")
-    branch = args["branch_code"]
+    branch = (args.get("branch_code") or MAIN_SITE)
     if not validate_branch_access(user, branch):
         raise ToolError(f"You don't have access to branch '{branch}'.")
     return {
@@ -2072,7 +1998,7 @@ def _x_create_expense(db: Session, user: User, args: Dict) -> Dict:
         expense_category=args["expense_category"],
         expenses_method=args["expenses_method"],
         expense_amount=Decimal(str(args["expense_amount"])),
-        branch_code=args["branch_code"],
+        branch_code=(args.get("branch_code") or MAIN_SITE),
         expense_date=date.fromisoformat(args["expense_date"]) if args.get("expense_date") else None,
         vendor_name=args.get("vendor_name"),
         description=args.get("description"),
@@ -2155,7 +2081,7 @@ def _v_create_bank_deposit(db: Session, user: User, args: Dict) -> Dict:
     if not args.get("deposits_amount") or not args.get("branch_code"):
         raise ToolError("deposits_amount and branch_code are required.")
     _validate_money_amount(args["deposits_amount"], "deposits_amount")
-    branch = args["branch_code"]
+    branch = (args.get("branch_code") or MAIN_SITE)
     if not validate_branch_access(user, branch):
         raise ToolError(f"You don't have access to branch '{branch}'.")
     return {
@@ -2172,7 +2098,7 @@ def _x_create_bank_deposit(db: Session, user: User, args: Dict) -> Dict:
 
     payload = fschemas.BankDepositCreate(
         deposits_amount=Decimal(str(args["deposits_amount"])),
-        branch_code=args["branch_code"],
+        branch_code=(args.get("branch_code") or MAIN_SITE),
         bank_name=args.get("bank_name"),
         remarks=args.get("remarks"),
         payment_for=args.get("payment_for"),
@@ -2183,8 +2109,8 @@ def _x_create_bank_deposit(db: Session, user: User, args: Dict) -> Dict:
     return {
         "deposit_id": dep.id,
         "summary": (
-            f"Bank deposit of {_fmt_money(dep.deposits_amount)} created for branch "
-            f"{dep.branch_code} (status: {getattr(dep, 'status', 'pending')})."
+            f"Bank deposit of {_fmt_money(dep.deposits_amount)} created "
+            f"(status: {getattr(dep, 'status', 'pending')})."
         ),
     }
 
@@ -2389,9 +2315,8 @@ _APPROVAL_APPROVE_PERMS: List[Tuple[str, str]] = [
     Permissions.LEAVE_APPROVAL_APPROVE,
     Permissions.REIMBURSEMENT_APPROVAL_APPROVE,
     Permissions.PAYROLL_APPROVAL_APPROVE,
-    Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE,
-    Permissions.COMMISSION_APPROVAL_APPROVE,
     Permissions.BOM_APPROVAL_APPROVE,
+    Permissions.CUSTOMER_APPROVAL_APPROVE,
 ]
 
 
@@ -2697,7 +2622,9 @@ class ToolSpec:
 
 
 def _params(props: Dict[str, Any], required: Optional[List[str]] = None) -> Dict[str, Any]:
-    return {"type": "object", "properties": props, "required": required or []}
+    # one site: the assistant never asks for, or filters by, a branch
+    props = {k: v for k, v in props.items() if k != "branch_code"}
+    return {"type": "object", "properties": props, "required": [r for r in required or [] if r != "branch_code"]}
 
 
 _BRANCH_PROP = {"type": "string", "description": "Branch code to filter by (e.g. 'COL'). Omit to use all branches you can access."}
@@ -2823,7 +2750,7 @@ TOOLS: List[ToolSpec] = [
     # ── sales stock: read ──
     ToolSpec(
         name="get_stock_summary",
-        description="Stock LEVELS per Item Catalog item per branch (units counted by status: available/sold/reserved/damaged). Stock is kept per item: every product selling the item shares its stock. Use product_search to find by product or item name.",
+        description="Stock LEVELS per Item Catalog item (units counted by status: available/sold/reserved/damaged). Stock is kept per item: every product selling the item shares its stock. Use product_search to find by product or item name.",
         parameters=_params(
             {
                 "material_id": {"type": "integer", "description": "Item Catalog item id"},
@@ -2879,7 +2806,7 @@ TOOLS: List[ToolSpec] = [
     ),
     ToolSpec(
         name="create_purchase_order",
-        description="Create a purchase order. WRITE ACTION — queues a confirmation the user must approve in the UI. Requires supplier_id, branch_code and items. Payment is handled in Finance, so no payment method is given.",
+        description="Create a purchase order. WRITE ACTION — queues a confirmation the user must approve in the UI. Requires supplier_id and items. Payment is handled in Finance, so no payment method is given.",
         parameters=_params(
             {
                 "supplier_id": {"type": "integer"},
@@ -2948,7 +2875,7 @@ TOOLS: List[ToolSpec] = [
         name="list_company_assets",
         description=(
             "List company-owned assets (fixed assets / equipment tracked in company_assets). "
-            "Filter by branch, product_id, status (available, in_use, retired, disposed, returned) "
+            "Filter by product_id, status (available, in_use, retired, disposed, returned) "
             "or source (grn, sale_return). Use search to match by item/product/inventory number, "
             "or barcode for an exact unit."
         ),
@@ -2988,44 +2915,10 @@ TOOLS: List[ToolSpec] = [
         is_write=True,
         execute=_x_update_company_asset_status,
     ),
-    # ── branches: read ──
-    ToolSpec(
-        name="list_branches",
-        description="List company branches (locations) with code, name, address and contact. Set active_only=true to hide inactive branches. Use search to match by name or code.",
-        parameters=_params(
-            {
-                "search": {"type": "string", "description": "Branch name or code substring"},
-                "active_only": {"type": "boolean"},
-                "limit": _LIMIT_PROP,
-            }
-        ),
-        permission=Permissions.BRANCH_VIEW,
-        handler=_t_list_branches,
-    ),
-    # ── branches: write ──
-    ToolSpec(
-        name="create_branch",
-        description="Create a new branch. WRITE ACTION — queues a confirmation the user must approve in the UI. Requires branch_name and a unique branch_code.",
-        parameters=_params(
-            {
-                "branch_name": {"type": "string"},
-                "branch_code": {"type": "string", "description": "Unique short code, e.g. 'COL'"},
-                "address": {"type": "string"},
-                "email": {"type": "string"},
-                "contact_number": {"type": "string"},
-                "active": {"type": "boolean"},
-            },
-            ["branch_name", "branch_code"],
-        ),
-        permission=Permissions.BRANCH_CREATE,
-        handler=_v_create_branch,
-        is_write=True,
-        execute=_x_create_branch,
-    ),
     # ── users: read ──
     ToolSpec(
         name="list_users",
-        description="List system users (accounts). Search by username, name, email or employee ID. Shows each user's branches, groups and active status.",
+        description="List system users (accounts). Search by username, name, email or employee ID. Shows each user's groups and active status.",
         parameters=_params(
             {
                 "search": {"type": "string", "description": "username / name / email / employee-id substring"},
@@ -3038,7 +2931,7 @@ TOOLS: List[ToolSpec] = [
     ),
     ToolSpec(
         name="get_user",
-        description="Full details of one user account by ID: profile, branches, groups, active/blocked flags and last login.",
+        description="Full details of one user account by ID: profile, groups, active/blocked flags and last login.",
         parameters=_params({"user_id": {"type": "integer"}}, ["user_id"]),
         permission=Permissions.USER_VIEW,
         handler=_t_get_user,
@@ -3149,12 +3042,11 @@ TOOLS: List[ToolSpec] = [
                 "email": {"type": "string"},
                 "title": {"type": "string", "description": "Mr/Ms/Mrs (default Mr)"},
                 "occupation": {"type": "string"},
-                "payment_address": {"type": "string"},
-                "delivery_address": {"type": "string"},
+                "billing_address": {"type": "string"},
+                "shipping_address": {"type": "string"},
+                "warehouse_address": {"type": "string"},
                 "credit_days": {"type": "integer"},
                 "max_credit_limit": {"type": "number"},
-                "is_customer_agent": {"type": "boolean"},
-                "commission_rate": {"type": "number", "description": "Default commission % if the customer is an agent"},
                 "customer_category": {"type": "string", "enum": ["customer", "prospect", "end_customer"]},
                 "tax_area": {"type": "string", "enum": ["domestic_standard", "domestic_zero_rated", "domestic_exempt", "export", "import"]},
                 "accounting_group": {"type": "string", "enum": ["local_trade", "foreign_trade", "related_party", "government", "other"]},
@@ -3170,7 +3062,7 @@ TOOLS: List[ToolSpec] = [
     ),
     ToolSpec(
         name="create_quotation",
-        description="Create a quotation. WRITE ACTION — queues a confirmation the user must approve in the UI. Requires branch_code, customer_id, valid_until and items. Look up product IDs and the customer first.",
+        description="Create a quotation. WRITE ACTION — queues a confirmation the user must approve in the UI. Requires customer_id, valid_until and items. Look up product IDs and the customer first.",
         parameters=_params(
             {
                 "branch_code": {"type": "string"},
@@ -3584,10 +3476,10 @@ TOOLS: List[ToolSpec] = [
     # ── approvals: unified read + resolve (all modules) ──
     ToolSpec(
         name="list_pending_approvals",
-        description="List pending approvals across ALL modules (sales orders, sale/purchase returns, purchase orders, item transfers, reimbursements, leave, expenses, payments, payroll, commissions...). Use for 'what needs approval'. Optionally filter by approval type. Each row includes approval_id and can_resolve (whether YOU may approve/reject it).",
+        description="List pending approvals across ALL modules (sales orders, sale/purchase returns, purchase orders, item transfers, reimbursements, leave, expenses, payments, payroll...). Use for 'what needs approval'. Optionally filter by approval type. Each row includes approval_id and can_resolve (whether YOU may approve/reject it).",
         parameters=_params(
             {
-                "approval_type": {"type": "string", "description": "Optional filter: sales_order, sale_return, purchase_order, purchase_return, item_transfer, reimbursement, leave, expense, payment_voucher, journal_entry, bank_deposit, payroll_batch, commission_payment, sales_quote, bom_structure."},
+                "approval_type": {"type": "string", "description": "Optional filter: sales_order, sale_return, purchase_order, purchase_return, item_transfer, reimbursement, leave, expense, payment_voucher, journal_entry, bank_deposit, payroll_batch, sales_quote, bom_structure, customer."},
                 "limit": _LIMIT_PROP,
             }
         ),

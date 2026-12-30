@@ -3,7 +3,7 @@
  * Follows the standard ERP master-detail pattern using Tijaero components.
  */
 
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -28,7 +28,6 @@ import {
   useMasterDetailState,
   useRecordParam,
   TDetailSkeleton,
-  TBranchFilter,
   TDataGrid,
   type TDataGridColumn,
   fmtLKR,
@@ -40,26 +39,14 @@ import {
 
 import { cashPaymentsApi } from "@/modules/finance/api";
 import { CashPayment } from "@/modules/finance/types";
-import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { displayDate, formatDateTimeReadable } from "@/utils/formatters";
-
-interface Branch {
-  branch_code: string;
-  branch_name: string;
-}
-
-// A cash payment row as shown in the browse table, with the branch name
-// looked up and attached directly so the table's own column-header sort
-// orders by the displayed name rather than the raw branch_code.
-type CashPaymentRow = CashPayment & { branch_name: string };
 
 const INITIAL_FORM_DATA: Partial<CashPayment> = {
   customer_name: "",
   invoice_no: "",
   amount: 0,
   remarks: "",
-  branch_code: "",
   created_date: "",
 };
 
@@ -68,16 +55,11 @@ const resetFormFromItem = (item: CashPayment): Partial<CashPayment> => ({
   invoice_no: item.invoice_no || "",
   amount: Number(item.amount) || 0,
   remarks: item.remarks || "",
-  branch_code: item.branch_code || "",
   created_date: item.created_date || "",
 });
 
 export default function CashPaymentsPage() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
-  // Filter state - all filters apply live as the user types/selects, no
-  // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
-
   const {
     searchQuery,
     setSearchQuery,
@@ -99,30 +81,14 @@ export default function CashPaymentsPage() {
   // its history is the invoice's (sales_order) audit trail.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches: Branch[] = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const { data: payments = [], isLoading, refetch } = useQuery({
-    queryKey: ["cash-payments", filterBranch],
+    queryKey: ["cash-payments"],
     queryFn: () =>
-      cashPaymentsApi.getAll({
-        branch_code: filterBranch || undefined,
-      }),
-    enabled: branchResolved,
+      cashPaymentsApi.getAll(),
     placeholderData: (prev) => prev,
   });
 
@@ -161,40 +127,27 @@ export default function CashPaymentsPage() {
     setSelectedItem(null);
   }, [setSelectedItem]);
 
-  // The table sorts by whichever column the user clicks; the Branch column
-  // displays a looked-up name rather than the raw branch_code, so it needs
-  // that name as its own field for the grid to sort on correctly.
-  const paymentRows: CashPaymentRow[] = useMemo(
-    () =>
-      filteredPayments.map((pmt) => ({
-        ...pmt,
-        branch_name: branches.find((b) => b.branch_code === pmt.branch_code)?.branch_name || pmt.branch_code || "-",
-      })),
-    [filteredPayments, branches]
-  );
-
-  const paymentColumns: TDataGridColumn<CashPaymentRow>[] = useMemo(
+  const paymentColumns: TDataGridColumn<CashPayment>[] = useMemo(
     () => [
       {
         field: "id",
         header: "Payment No",
         width: 120,
-        renderCell: (params: GridRenderCellParams<CashPaymentRow>) => `#${params.row.id}`,
+        renderCell: (params: GridRenderCellParams<CashPayment>) => `#${params.row.id}`,
       },
       {
         field: "customer_name",
         header: "Payee",
         flex: 1,
         minWidth: 160,
-        renderCell: (params: GridRenderCellParams<CashPaymentRow>) =>
+        renderCell: (params: GridRenderCellParams<CashPayment>) =>
           params.row.customer_name || `Customer #${params.row.customer_id}`,
       },
-      { field: "branch_name", header: "Branch", width: 150 },
       {
         field: "created_date_time",
         header: "Date",
         width: 170,
-        renderCell: (params: GridRenderCellParams<CashPaymentRow>) =>
+        renderCell: (params: GridRenderCellParams<CashPayment>) =>
           params.row.created_date_time ? formatDateTimeReadable(params.row.created_date_time) : "-",
       },
       {
@@ -203,13 +156,13 @@ export default function CashPaymentsPage() {
         width: 140,
         align: "right",
         headerAlign: "right",
-        renderCell: (params: GridRenderCellParams<CashPaymentRow>) => `${currencySymbol} ${fmtLKR(Number(params.row.amount || 0))}`,
+        renderCell: (params: GridRenderCellParams<CashPayment>) => `${currencySymbol} ${fmtLKR(Number(params.row.amount || 0))}`,
       },
       {
         field: "invoice_no",
         header: "Reference",
         width: 150,
-        renderCell: (params: GridRenderCellParams<CashPaymentRow>) => params.row.invoice_no || "-",
+        renderCell: (params: GridRenderCellParams<CashPayment>) => params.row.invoice_no || "-",
       },
       {
         field: "view",
@@ -218,7 +171,7 @@ export default function CashPaymentsPage() {
         sortable: false,
         align: "center",
         headerAlign: "center",
-        renderCell: (params: GridRenderCellParams<CashPaymentRow>) => (
+        renderCell: (params: GridRenderCellParams<CashPayment>) => (
           <Tooltip title="Open">
             <IconButton
               size="small"
@@ -242,8 +195,8 @@ export default function CashPaymentsPage() {
   const paymentTablePanel = (
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex" }}>
-        <TDataGrid<CashPaymentRow>
-          rows={paymentRows}
+        <TDataGrid<CashPayment>
+          rows={filteredPayments}
           columns={paymentColumns}
           loading={isLoading}
           onRowClick={(row) => handleSelectWithCheck(row)}
@@ -307,14 +260,7 @@ export default function CashPaymentsPage() {
               />
             </FormSection>
 
-            <FormSection title="Transaction Information" columns={3}>
-              <TextField
-                label="Branch Code"
-                size="small"
-                value={formData.branch_code || ""}
-                disabled
-                InputProps={{ readOnly: true }}
-              />
+            <FormSection title="Transaction Information" columns={2}>
               <TextField
                 label="Date & Time"
                 size="small"
@@ -392,9 +338,8 @@ export default function CashPaymentsPage() {
             Back to Cash Payments
           </Button>
           ) : (
-          <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!searchQuery} onClear={handleClearFilters}>
             <TSearchField label="Search cash payments" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
           </TSearchBar>
         )
       }

@@ -6,7 +6,7 @@
  * old links with product_id still work and show as a removable chip.
  */
 import { usePermission } from "@/auth/permissions";
-import { TDataGrid, handleApiError, TSearchBar, TSearchField, TFilterDraft, TSearchableSelect, TBranchFilter, TDatePicker } from "@/components/tijaero";
+import { TDataGrid, handleApiError, TSearchBar, TSearchField, TFilterDraft, TSearchableSelect, TDatePicker } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { materialsApi } from "@/modules/materials/api";
 import { useCurrencyStore } from "@/state/currencyStore";
@@ -38,7 +38,6 @@ const FILTER_KEYS = [
   "product_id",
   "material_id",
   "stock_id",
-  "branch_code",
   "location_id",
   "movement_type",
   "reference_type",
@@ -47,33 +46,19 @@ const FILTER_KEYS = [
   "date_to",
 ] as const;
 
-const ALL = "all";
-
 export default function StockMovementsPage() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
   const canViewCost = usePermission("cost_price", "view");
   const { filters, setFilters } = useUrlFilters(FILTER_KEYS);
 
-  const {
-    isLoading: isLoadingRef,
-    filteredBranches,
-    filteredLocations,
-    defaultBranchCode,
-  } = useReferenceData(["branches", "locations"]);
-  const branches = filteredBranches || [];
-  const allLocations = filteredLocations || [];
+  const { data: refData, isLoading: isLoadingRef } = useReferenceData(["locations"]);
+  const locations = refData?.locations || [];
   // Active Item Catalog items for the Item filter.
   const { data: items = [], isLoading: isLoadingItems } = useQuery({
     queryKey: ["materials", "picker", "active"],
     queryFn: () => materialsApi.getAll(0, 100000, true),
     staleTime: 5 * 60 * 1000,
   });
-
-  // A link scoped to one unit or document should not be narrowed to the user's
-  // branch; otherwise default to the user's own branch like the other pages.
-  const scopedLink = !!(filters.stock_id || filters.reference_id);
-  const branch =
-    filters.branch_code === ALL ? "" : filters.branch_code || (scopedLink ? "" : defaultBranchCode || "");
 
   const [paging, setPaging] = useState({ page: 0, pageSize: 25 });
   const filterSig = FILTER_KEYS.map((k) => filters[k]).join("|");
@@ -86,7 +71,6 @@ export default function StockMovementsPage() {
     product_id: numParam(filters.product_id),
     material_id: numParam(filters.material_id),
     stock_id: numParam(filters.stock_id),
-    branch_code: branch || undefined,
     location_id: numParam(filters.location_id),
     movement_type: filters.movement_type || undefined,
     reference_type: filters.reference_type || undefined,
@@ -127,12 +111,12 @@ export default function StockMovementsPage() {
   // Old links filter by product: show it as a chip (no visible control).
   const productChip = filters.product_id ? `Product #${filters.product_id}` : null;
 
-  const hasActiveFilters = FILTER_KEYS.some((k) => k !== "branch_code" && !!filters[k]);
+  const hasActiveFilters = FILTER_KEYS.some((k) => !!filters[k]);
 
   const clearFilters = () => {
     const patch: Partial<Record<(typeof FILTER_KEYS)[number], string>> = {};
     FILTER_KEYS.forEach((k) => {
-      if (k !== "branch_code") patch[k] = "";
+      patch[k] = "";
     });
     setFilters(patch);
   };
@@ -219,29 +203,13 @@ export default function StockMovementsPage() {
               />
             )}
           </TFilterDraft>
-          <TFilterDraft
-            value={{ branch, location: filters.location_id }}
-            onChange={(v) => setFilters({ branch_code: v.branch || ALL, location_id: v.location })}
-          >
-            {(draft, setDraft) => (
-              <>
-                <TBranchFilter
-                  branches={branches}
-                  value={draft.branch || null}
-                  onChange={(v) => setDraft({ branch: v ?? "", location: "" })}
-                />
-                <TSearchableSelect
-                  label="Location"
-                  value={draft.location}
-                  onChange={(v) => setDraft({ ...draft, location: (v as string | null) ?? "" })}
-                  options={allLocations
-                    .filter((l) => !draft.branch || l.branch_code === draft.branch)
-                    .map((l) => ({ value: String(l.id), label: l.name || "" }))}
-                  noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
-                />
-              </>
-            )}
-          </TFilterDraft>
+          <TSearchableSelect
+            label="Location"
+            value={filters.location_id}
+            onChange={(v) => setFilters({ location_id: (v as string | null) ?? "" })}
+            options={locations.map((l) => ({ value: String(l.id), label: l.name || "" }))}
+            noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
+          />
           <TSearchableSelect
             label="Movement Type"
             value={filters.movement_type}

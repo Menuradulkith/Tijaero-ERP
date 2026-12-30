@@ -79,7 +79,6 @@ interface PeekResponse {
   // purchase order only: the same data the Purchase Orders page shows
   order?: any;
   show_sensitive?: boolean;
-  branch_name?: string;
   customer_name?: string | null;
   related_purchase_orders?: any[];
   procurement?: any[];
@@ -182,7 +181,6 @@ export function EntityPeekDialog({ entity, id, open, onClose, hideTabs }: Entity
             <QuotationReadOnlyView
               quote={data.quote}
               show_pricing={!!data.show_pricing}
-              branch_name={data.branch_name ?? ""}
               customer_name={data.customer_name}
               related_purchase_orders={data.related_purchase_orders ?? []}
               procurement={data.procurement ?? []}
@@ -194,7 +192,6 @@ export function EntityPeekDialog({ entity, id, open, onClose, hideTabs }: Entity
           <Suspense fallback={<CircularProgress size={28} />}>
             <CustomerReadOnlyView
               customer={data.customer}
-              contact_persons={data.contact_persons ?? []}
               show_sensitive={!!data.show_sensitive}
             />
           </Suspense>
@@ -202,7 +199,7 @@ export function EntityPeekDialog({ entity, id, open, onClose, hideTabs }: Entity
 
         {data?.kind === "purchase-order" && data.order && (
           <Suspense fallback={<CircularProgress size={28} />}>
-            <PurchaseOrderReadOnlyView order={data.order} show_pricing={!!data.show_pricing} branch_name={data.branch_name ?? ""} />
+            <PurchaseOrderReadOnlyView order={data.order} show_pricing={!!data.show_pricing} />
           </Suspense>
         )}
 

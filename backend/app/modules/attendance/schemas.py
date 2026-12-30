@@ -8,12 +8,13 @@ from typing import List, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.common.base_schemas import TijaeroBaseSchema
+from app.common.site import MAIN_SITE
 
 
 # ─── Attendance ────────────────────────────────────────────────────────────────
 class AttendanceBase(BaseModel):
     employee_id: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     date: date
     weekday: Optional[str] = None
     check_in: Optional[time] = None
@@ -141,7 +142,7 @@ def _times_ok(ci, co):
 
 class AttendanceCreate(BaseModel):
     employee_id: _Code
-    branch_code: _Branch
+    branch_code: _Branch = MAIN_SITE
     date: date
     check_in: Optional[time] = None
     check_out: Optional[time] = None
@@ -172,7 +173,7 @@ class AttendanceUpdate(BaseModel):
 
 class AttendanceCheckIn(BaseModel):
     employee_id: _Code
-    branch_code: _Branch
+    branch_code: _Branch = MAIN_SITE
     check_in: Optional[time] = None
     date: Optional[dt.date] = None   # dt.date: a field called `date` shadows the type inside the class
 

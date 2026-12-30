@@ -33,7 +33,6 @@ export const CIVIL_CHOICES = [
 
 export const OCCUPATION_CHOICES = [
   { value: 'owner', label: 'Owner' },
-  { value: 'branch_manager', label: 'Branch Manager' },
   { value: 'sales_representative', label: 'Sales Representative' },
   { value: 'accountant', label: 'Accountant' },
 ] as const;

@@ -106,7 +106,7 @@ export default function Header({
             gap: { xs: 0.5, sm: 1 },
           }}
         >
-          {/* Display Current User Details / Branch */}
+          {/* Display Current User Details */}
           <Box
             sx={{
               display: { xs: "none", md: "flex" },
@@ -120,13 +120,13 @@ export default function Header({
                 ? `${user.first_name} ${user.last_name || ""}`.trim()
                 : user?.username}
             </Typography>
-            {user?.branches && user.branches.length > 0 ? (
+            {user?.is_superuser ? (
               <Typography variant="caption" color="text.secondary">
-                {user.branches[0].branch_name}
-              </Typography>
-            ) : user?.is_superuser ? (
-              <Typography variant="caption" color="error.main" fontWeight={500}>
                 Superuser
+              </Typography>
+            ) : user?.groups && user.groups.length > 0 ? (
+              <Typography variant="caption" color="text.secondary">
+                {user.groups[0].name}
               </Typography>
             ) : null}
           </Box>
@@ -176,17 +176,6 @@ export default function Header({
                 Role: Superuser
               </Typography>
             ) : null}
-
-            {user?.branches && user.branches.length > 0 && (
-              <Typography
-                variant="caption"
-                display="block"
-                color="text.secondary"
-                sx={{ mt: 0.5 }}
-              >
-                Branch: {user.branches.map((b) => b.branch_name).join(", ")}
-              </Typography>
-            )}
           </Box>
           <Divider />
           <MenuItem

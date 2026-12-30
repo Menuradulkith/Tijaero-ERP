@@ -5,7 +5,6 @@ Automatically posts journal entries and GL entries for:
 - Purchase transactions (GRN received, advance payments, credit purchases)
 - Expense recording (approved & paid expenses)
 - Payroll processing (salary, EPF, ETF, APIT, deductions)
-- Commission payments (customer agent commissions)
 
 ═══════════════════════════════════════════════════════════════════════════
 SCENARIO 31: PURCHASE TRANSACTIONS
@@ -59,9 +58,6 @@ SCENARIO 32: EXPENSES & PAYROLL
     Cr  2140  Other Payroll Deductions .. other_deductions
     Cr  2150  APIT Payable .............. apit_amount
 
-3. COMMISSION PAYMENT:
-    Dr  5150  Commission Expense ........ commission_amount
-    Cr  1020  Bank Account .............. commission_amount
 ═══════════════════════════════════════════════════════════════════════════
 """
 
@@ -88,6 +84,7 @@ from app.modules.finance.posting_rules import (
     expense_ref,
     posting_ref,
 )
+from app.common.site import MAIN_SITE
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +106,6 @@ ACCT_APIT_PAYABLE = posting_ref("APIT_PAYABLE")                         # 2150
 ACCT_VAT_PAYABLE = posting_ref("OUTPUT_VAT")                            # 2210
 ACCT_CUSTOMER_ADVANCES = posting_ref("CUSTOMER_ADVANCES")               # 2520 customer deposits
 ACCT_SALARIES_EXPENSE = posting_ref("SALARIES_EXPENSE")                 # 5110
-ACCT_COMMISSION_EXPENSE = posting_ref("COMMISSION_EXPENSE")             # 5150
 ACCT_EPF_EMPLOYER_EXPENSE = posting_ref("EPF_EMPLOYER_EXPENSE")         # 5210
 ACCT_ETF_EMPLOYER_EXPENSE = posting_ref("ETF_EMPLOYER_EXPENSE")         # 5220
 ACCT_CUSTOMER_CREDIT_NOTES = posting_ref("CUSTOMER_CREDIT_NOTES")       # 2530 credit notes owed back to customers
@@ -1366,63 +1362,6 @@ class PurchaseExpensePayrollGL:
         return je
 
     # ═══════════════════════════════════════════════════════════════════════
-    # SCENARIO 32: COMMISSION PAYMENTS
-    # ═══════════════════════════════════════════════════════════════════════
-
-    def post_commission_payment_to_gl(self, payment, user_id: int) -> Optional[JournalEntry]:
-        """
-        Post customer agent commission payment to GL.
-        Dr 5150 Commission Expense / Cr 1020 Bank Account
-        """
-        marker = f"CommPayment ID: {payment.id}"
-        if self._check_already_posted(payment.id, marker):
-            return None
-
-        amount = Decimal(str(payment.payment_amount or 0))
-        if amount <= 0:
-            return None
-
-        payment_method = (payment.payment_method or "").lower()
-        credit_account = ACCT_CASH_ON_HAND if payment_method == "cash" else ACCT_BANK_ACCOUNT
-
-        lines = [
-            {
-                "account_code": ACCT_COMMISSION_EXPENSE,
-                "debit": amount,
-                "credit": Decimal("0"),
-                "description": f"Agent commission payment - {payment.payment_no}",
-            },
-            {
-                "account_code": credit_account,
-                "debit": Decimal("0"),
-                "credit": amount,
-                "description": f"Commission payment - {payment.payment_no}",
-            },
-        ]
-
-        description = (
-            f"Auto GL - Commission Payment | Payment: {payment.payment_no} | "
-            f"Amount: {amount} | CommPayment ID: {payment.id}"
-        )
-
-        je = self._create_je_and_post(
-            entry_date=payment.payment_date or tz.today(),
-            description=description,
-            lines=lines,
-            branch_code=payment.branch_code,
-            user_id=user_id,
-            je_prefix="JE-COM",
-            transaction_type="Expense",
-            reference_type="CommissionPayment",
-            reference_id=payment.id,
-            reference_no=payment.payment_no,
-        )
-
-        if je:
-            logger.info(f"✅ GL Posted: Commission Payment {payment.payment_no} → JE {je.journal_entry_no}")
-        return je
-
-    # ═══════════════════════════════════════════════════════════════════════
     # PURCHASE RETURNS
     # ═══════════════════════════════════════════════════════════════════════
 
@@ -1585,7 +1524,7 @@ class PurchaseExpensePayrollGL:
             entry_date=getattr(deposit, "created_date", None) or tz.today(),
             description=description,
             lines=lines,
-            branch_code=getattr(deposit, "branch_code", None) or "HQ",
+            branch_code=getattr(deposit, "branch_code", None) or MAIN_SITE,
             user_id=user_id,
             je_prefix="JE-BNK",
             transaction_type="Banking",

@@ -39,7 +39,6 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import CreditCardIcon from "@mui/icons-material/CreditCard";
 import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
 import AddIcon from "@mui/icons-material/Add";
-import EditIcon from "@mui/icons-material/Edit";
 import HistoryIcon from "@mui/icons-material/History";
 import { useAuthStore } from "@/state/authStore";
 import { useCurrencyStore } from "@/state/currencyStore";
@@ -48,6 +47,7 @@ import { useReferenceData, type CountryRef, type CurrencyRef } from "@/hooks/use
 // ConfirmDialog now uses TConfirmDialog from tijaero
 
 import {
+  TEditButton,
   TChip,
   MasterDetailLayout,
   DetailPanelHeader,
@@ -85,7 +85,6 @@ import {
   TSidePanel,
   TActivityHistoryPanel,
   TFormSection,
-  TButton,
   TAutocomplete,
   TPhoneField,
   normalizePhone,
@@ -251,7 +250,7 @@ const INITIAL_CONTACT_PERSON_FORM: SupplierContactPersonCreate = {
 };
 
 const SUPPLIER_DETAIL_TABS: TTabConfig[] = [
-  { id: "general", label: "General", icon: <BusinessIcon fontSize="small" /> },
+  { id: "general", label: "Basic Info", icon: <BusinessIcon fontSize="small" /> },
   { id: "address", label: "Address", icon: <LocationOnOutlinedIcon fontSize="small" /> },
   { id: "contactPerson", label: "Contact Person", icon: <PersonOutlineIcon fontSize="small" /> },
   { id: "payment", label: "Payment", icon: <AccountBalanceWalletOutlinedIcon fontSize="small" /> },
@@ -478,7 +477,7 @@ export default function SuppliersPage() {
   const selectedBillingCountry = countries.find((c) => c.id === formData.billing_country_id) || null;
   const selectedShippingCountry = countries.find((c) => c.id === formData.shipping_country_id) || null;
 
-  // Reset the detail panel's active tab back to "General" whenever a
+  // Reset the detail panel's active tab back to "Basic Info" whenever a
   // different supplier is selected or a new one is started — but not when
   // just toggling Edit/Cancel on the same record, so the user isn't yanked
   // away from what they're reviewing.
@@ -729,15 +728,12 @@ export default function SuppliersPage() {
         renderCell: (params: GridRenderCellParams<SupplierPaymentAccount>) =>
           canUpdateSupplier || isPaymentMethodsEditable ? (
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", gap: 0.5 }}>
-              <IconButton
-                size="small"
+              <TEditButton
                 onClick={(e) => {
                   e.stopPropagation();
                   handleOpenEditPaymentMethod(params.row);
                 }}
-              >
-                <EditIcon fontSize="small" />
-              </IconButton>
+              />
             </Box>
           ) : null,
       },
@@ -952,15 +948,12 @@ export default function SuppliersPage() {
         renderCell: (params: GridRenderCellParams<SupplierContactPerson>) =>
           canUpdateSupplier || isContactPersonEditable ? (
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", gap: 0.5 }}>
-              <IconButton
-                size="small"
+              <TEditButton
                 onClick={(e) => {
                   e.stopPropagation();
                   handleOpenEditContactPerson(params.row);
                 }}
-              >
-                <EditIcon fontSize="small" />
-              </IconButton>
+              />
             </Box>
           ) : null,
       },
@@ -2353,12 +2346,7 @@ export default function SuppliersPage() {
         isSubmitting={savingPaymentMethod}
         extraActions={
           paymentMethodPanelMode === "view" && (canUpdateSupplier || isPaymentMethodsEditable) ? (
-            <TButton
-              variant="secondary"
-              onClick={() => activePaymentMethod && handleOpenEditPaymentMethod(activePaymentMethod)}
-            >
-              Edit
-            </TButton>
+            <TEditButton onClick={() => activePaymentMethod && handleOpenEditPaymentMethod(activePaymentMethod)} />
           ) : undefined
         }
       >
@@ -2439,7 +2427,7 @@ export default function SuppliersPage() {
         {(paymentMethodForm.method_type === "bank_transfer" || paymentMethodForm.method_type === "direct_debit") && (
           <TFormSection title="Wire Details" variant="plain" columns={2}>
             <TextField
-              label="Branch"
+              label="Bank Branch"
               inputProps={{ maxLength: 255 }}
               size="small"
               value={paymentMethodForm.branch}
@@ -2447,7 +2435,7 @@ export default function SuppliersPage() {
               onChange={(e) => setPaymentMethodForm({ ...paymentMethodForm, branch: e.target.value })}
             />
             <TextField
-              label="Branch Code"
+              label="Bank Branch Code"
               inputProps={{ maxLength: 50 }}
               size="small"
               value={paymentMethodForm.bank_branch_code}
@@ -2716,12 +2704,7 @@ export default function SuppliersPage() {
         }
         extraActions={
           contactPersonPanelMode === "view" && (canUpdateSupplier || isContactPersonEditable) ? (
-            <TButton
-              variant="secondary"
-              onClick={() => activeContactPerson && handleOpenEditContactPerson(activeContactPerson)}
-            >
-              Edit
-            </TButton>
+            <TEditButton onClick={() => activeContactPerson && handleOpenEditContactPerson(activeContactPerson)} />
           ) : undefined
         }
       >

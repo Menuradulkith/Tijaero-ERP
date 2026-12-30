@@ -27,7 +27,6 @@ process_sale_return — state machine:
 cancel_invoice / delete_invoice — instrument restoration:
 * cancelling gives the customer their voucher money back
 * cancelling frees the coupon usage slot
-* cancelling cancels the pending agent commission
 * a COMPLETED invoice can never be hard-deleted
 """
 
@@ -41,7 +40,6 @@ import pytest
 from fastapi import HTTPException
 
 from app.modules.common.models import Locations
-from app.modules.customers.commission_models import CustomerAgentCommission
 from app.modules.customers.models import (
     CouponUsage,
     CustomerCuponCodes,
@@ -620,32 +618,6 @@ class TestCancelRestoresInstruments:
             CouponUsage.invoice_id == invoice.id
         ).count() == 0
 
-    def test_cancel_cancels_pending_commission(self, db, make_branch, make_customer):
-        branch = make_branch()
-        customer = make_customer()
-        agent = make_customer(is_customer_agent=True)
-        invoice = _invoice(
-            db, branch, customer, payment_method="credit",
-            approval_status="pending_approval", paid="0",
-        )
-        commission = CustomerAgentCommission(
-            invoice_id=invoice.id,
-            customer_agent_id=agent.id,
-            represented_customer_id=customer.id,
-            invoice_amount=Decimal("600.00"),
-            commission_type="PERCENT",
-            commission_rate=Decimal("5"),
-            commission_amount=Decimal("30.00"),
-            status="pending",
-        )
-        db.add(commission)
-        db.flush()
-
-        sales_service.cancel_invoice(db, invoice.id, user_id=1)
-
-        db.refresh(commission)
-        assert commission.status == "cancelled"
-
     def test_completed_invoice_cannot_be_deleted(self, db, make_branch, make_customer):
         branch, customer = make_branch(), make_customer()
         invoice = _invoice(db, branch, customer, approval_status="completed")
@@ -654,111 +626,3 @@ class TestCancelRestoresInstruments:
             sales_service.delete_invoice(db, invoice.id)
         assert exc.value.status_code == 400
         assert "cannot be deleted" in exc.value.detail.lower()
-
-
-# --------------------------------------------------------------------------- #
-# create_invoice — the agent commission entry is owned by the sales order
-# --------------------------------------------------------------------------- #
-class TestOrderDrivenCommission:
-    """The commission entry must be generated from the sales order, honouring the
-    rate/amount assigned on the order (not just the agent's default profile rate)."""
-
-    def _commission_for(self, db, invoice_id):
-        return db.query(CustomerAgentCommission).filter(
-            CustomerAgentCommission.invoice_id == invoice_id
-        ).first()
-
-    def test_order_rate_overrides_agent_default(
-        self, db, make_branch, make_customer, make_product, make_supplier, make_user
-    ):
-        branch, customer, product, supplier = (
-            make_branch(), make_customer(), make_product(), make_supplier()
-        )
-        agent = make_customer(is_customer_agent=True)
-        agent.commission_rate = Decimal("5")  # default profile rate
-        db.flush()
-        user, _ = make_user()
-        location = _location(db, branch)
-        _stock_units(db, branch, supplier, product, location, n=2)
-
-        # Order assigns 10% — must win over the agent's 5% default.
-        data = _invoice_create(
-            branch, customer, product, rep_id=user.id,
-            customer_agent_id=agent.id, agent_commission_rate=10.0,
-        )
-        created = sales_service.create_invoice(db, data, user_id=user.id)
-
-        commission = self._commission_for(db, created.id)
-        assert commission is not None
-        assert commission.commission_type == "PERCENT"
-        assert Decimal(str(commission.commission_rate)) == Decimal("10")
-        # 10% of the 600 grand total.
-        assert Decimal(str(commission.commission_amount)) == Decimal("60.00")
-        assert commission.status == "pending"
-
-    def test_commission_created_when_agent_has_no_default_rate(
-        self, db, make_branch, make_customer, make_product, make_supplier, make_user
-    ):
-        branch, customer, product, supplier = (
-            make_branch(), make_customer(), make_product(), make_supplier()
-        )
-        agent = make_customer(is_customer_agent=True)  # no default commission_rate
-        user, _ = make_user()
-        location = _location(db, branch)
-        _stock_units(db, branch, supplier, product, location, n=2)
-
-        data = _invoice_create(
-            branch, customer, product, rep_id=user.id,
-            customer_agent_id=agent.id, agent_commission_rate=7.5,
-        )
-        created = sales_service.create_invoice(db, data, user_id=user.id)
-
-        commission = self._commission_for(db, created.id)
-        assert commission is not None
-        assert Decimal(str(commission.commission_rate)) == Decimal("7.5")
-        assert Decimal(str(commission.commission_amount)) == Decimal("45.00")
-
-    def test_order_amount_override_sets_amount_type(
-        self, db, make_branch, make_customer, make_product, make_supplier, make_user
-    ):
-        branch, customer, product, supplier = (
-            make_branch(), make_customer(), make_product(), make_supplier()
-        )
-        agent = make_customer(is_customer_agent=True)
-        agent.commission_rate = Decimal("5")
-        db.flush()
-        user, _ = make_user()
-        location = _location(db, branch)
-        _stock_units(db, branch, supplier, product, location, n=2)
-
-        data = _invoice_create(
-            branch, customer, product, rep_id=user.id,
-            customer_agent_id=agent.id, agent_commission_amount=123.45,
-        )
-        created = sales_service.create_invoice(db, data, user_id=user.id)
-
-        commission = self._commission_for(db, created.id)
-        assert commission is not None
-        assert commission.commission_type == "AMOUNT"
-        assert Decimal(str(commission.commission_amount)) == Decimal("123.45")
-
-    def test_no_commission_when_no_rate_anywhere(
-        self, db, make_branch, make_customer, make_product, make_supplier, make_user
-    ):
-        branch, customer, product, supplier = (
-            make_branch(), make_customer(), make_product(), make_supplier()
-        )
-        agent = make_customer(is_customer_agent=True)  # no default rate
-        user, _ = make_user()
-        location = _location(db, branch)
-        _stock_units(db, branch, supplier, product, location, n=2)
-
-        # Agent assigned but no rate/amount anywhere → nothing to pay, no entry.
-        data = _invoice_create(
-            branch, customer, product, rep_id=user.id,
-            customer_agent_id=agent.id,
-        )
-        created = sales_service.create_invoice(db, data, user_id=user.id)
-
-        assert self._commission_for(db, created.id) is None
-

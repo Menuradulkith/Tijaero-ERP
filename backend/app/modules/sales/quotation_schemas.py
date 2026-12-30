@@ -5,6 +5,8 @@ from typing import Annotated, List, Literal, Optional
 from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, field_validator, model_validator
 
 from app.common.base_schemas import TijaeroBaseSchema, VersionedSchema
+from app.common.enums import ShipmentMethod
+from app.common.site import MAIN_SITE
 
 INT4_MAX = 2_147_483_647
 MAX_MONEY = 999_999_999.99
@@ -28,15 +30,17 @@ def ReqStr(n: int):
 Money = Annotated[float, Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)]
 PositiveMoney = Annotated[float, Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)]
 Id = Annotated[int, Field(ge=1, le=INT4_MAX)]
+PaymentTermDays = Annotated[int, Field(ge=0, le=3650)]
+OptShipmentMethod = Annotated[Optional[ShipmentMethod], BeforeValidator(_blank_to_none)]
 
 
 def _valid_until_ok(v):
     if v is not None:
         today = date.today()
         if v < today:
-            raise ValueError("Valid-until date cannot be in the past")
+            raise ValueError("Expiry date cannot be in the past")
         if v > today + timedelta(days=730):
-            raise ValueError("Valid-until date must be within two years")
+            raise ValueError("Expiry date must be within two years")
     return v
 
 
@@ -45,7 +49,7 @@ def _valid_until_loose(v):
     if v is not None:
         today = date.today()
         if v < today - timedelta(days=3650) or v > today + timedelta(days=730):
-            raise ValueError("Valid-until date is out of range")
+            raise ValueError("Expiry date is out of range")
     return v
 
 
@@ -53,7 +57,7 @@ def _delivery_loose(v):
     if v is not None:
         today = date.today()
         if v < today - timedelta(days=3650) or v > today + timedelta(days=1095):
-            raise ValueError("Expected delivery date is out of range")
+            raise ValueError("Requested delivery date is out of range")
     return v
 
 
@@ -61,9 +65,9 @@ def _delivery_ok(v):
     if v is not None:
         today = date.today()
         if v < today:
-            raise ValueError("Expected delivery date cannot be in the past")
+            raise ValueError("Requested delivery date cannot be in the past")
         if v > today + timedelta(days=1095):
-            raise ValueError("Expected delivery date must be within three years")
+            raise ValueError("Requested delivery date must be within three years")
     return v
 
 
@@ -72,20 +76,19 @@ class QuoteTypeEnum(str, Enum):
 
 
 class QuoteStatusEnum(str, Enum):
-    DRAFT = "draft"
+    CREATED = "created"
     PENDING_APPROVAL = "pending_approval"
     SUBMITTED = "submitted"
     UNDER_REVIEW = "under_review"
     APPROVED = "approved"
     SENT = "sent"
+    CONFIRMED = "confirmed"
     ACCEPTED = "accepted"
     REJECTED = "rejected"
     EXPIRED = "expired"
     PARTIALLY_PROCESSED = "partially_processed"
     COMPLETED = "completed"
     SO_CREATED = "so_created"
-    CANCELLED = "cancelled"
-    REVISED = "revised"
 
 
 class DiscountTypeEnum(str, Enum):
@@ -186,16 +189,16 @@ class SalesQuoteBase(BaseModel):
     """Base schema for sales quote (strict input)"""
 
     quote_type: QuoteTypeEnum = QuoteTypeEnum.QUOTATION
-    branch_code: ReqStr(200)
+    branch_code: ReqStr(200) = MAIN_SITE
     customer_id: Id
     sale_rep_id: Optional[Id] = None  # Optional - can be assigned later
-    customer_agent_id: Optional[Id] = None
     valid_until: date
     expected_delivery_date: Optional[date] = None
 
     # Quote specific
     is_estimate: bool = True
-    payment_terms: OptStr(255) = None
+    payment_term_days: Optional[PaymentTermDays] = None
+    shipment_method: OptShipmentMethod = None
     delivery_terms: OptStr(255) = None
 
     # Notes
@@ -221,8 +224,6 @@ class SalesQuoteBase(BaseModel):
     def _cross_rules(self):
         if self.discount_type == DiscountTypeEnum.PERCENTAGE and self.discount_value > 100:
             raise ValueError("A percentage discount cannot exceed 100")
-        if self.customer_agent_id and self.customer_agent_id == self.customer_id:
-            raise ValueError("A customer cannot be their own agent")
         return self
 
 
@@ -238,12 +239,12 @@ class SalesQuoteUpdate(BaseModel):
     branch_code: Optional[ReqStr(200)] = None
     customer_id: Optional[Id] = None
     sale_rep_id: Optional[Id] = None  # Optional
-    customer_agent_id: Optional[Id] = None
     valid_until: Optional[date] = None
     expected_delivery_date: Optional[date] = None
 
     is_estimate: Optional[bool] = None
-    payment_terms: OptStr(255) = None
+    payment_term_days: Optional[PaymentTermDays] = None
+    shipment_method: OptShipmentMethod = None
     delivery_terms: OptStr(255) = None
 
     remarks: OptStr(2000) = None
@@ -296,14 +297,15 @@ class SalesQuote(TijaeroBaseSchema, VersionedSchema):
     id: int
     quote_no: str
     quote_type: QuoteTypeEnum
-    branch_code: str
+    branch_code: str = MAIN_SITE
     customer_id: int
     sale_rep_id: Optional[int] = None
-    customer_agent_id: Optional[int] = None
     created_date: date
     created_date_time: datetime
     valid_until: date
     expected_delivery_date: Optional[date] = None
+    payment_term_days: Optional[int] = None
+    shipment_method: Optional[str] = None
     status: QuoteStatusEnum
     approval: bool
     approval_id: Optional[int] = None
@@ -375,7 +377,6 @@ class SalesQuoteDetail(SalesQuoteWithItems):
     """Schema for detailed sales quote with related data"""
 
     customer_name: Optional[str] = None
-    customer_agent_name: Optional[str] = None
     sale_rep_name: Optional[str] = None
     converted_invoice_no: Optional[str] = None
     related_purchase_orders: List[RelatedPurchaseOrderSummary] = []
@@ -458,34 +459,9 @@ class CancelQuoteItemRequest(BaseModel):
     reason: OptStr(500) = None
 
 
-class CancelQuoteRequest(BaseModel):
-    """Cancelling a quotation needs a reason."""
-    reason: ReqStr(500)
-
-
 class MarkQuoteItemsRequest(BaseModel):
     """Mark selected quotation items as procurement (PO/ITN)"""
     item_ids: List[Id] = Field(..., min_length=1, max_length=200)
-
-
-# ==================== Revision Schema ====================
-
-
-class CreateRevisionRequest(BaseModel):
-    """Schema for creating a quote revision"""
-
-    remarks: OptStr(500) = None  # Reason for revision
-
-
-class CreateRevisionResponse(BaseModel):
-    """Response after creating a revision"""
-
-    original_quote_id: int
-    original_quote_no: str
-    new_quote_id: int
-    new_quote_no: str
-    revision_number: int
-    message: str
 
 
 # ==================== Filter/Search Schemas ====================
@@ -512,7 +488,7 @@ class SalesQuoteFilter(BaseModel):
 
 
 class StockAvailabilityBranch(BaseModel):
-    branch_code: str
+    branch_code: str = MAIN_SITE
     available_quantity: int
 
 
@@ -533,7 +509,7 @@ class StockAvailabilityItem(BaseModel):
 class StockAvailabilityResponse(BaseModel):
     """Stock availability check result"""
     quote_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
     items: List[StockAvailabilityItem]
     all_sufficient: bool
 
@@ -556,9 +532,15 @@ class ProcurementSummaryItem(BaseModel):
     to_purchase_quantity: int = 0
 
 
+class QuoteUnitCost(TijaeroBaseSchema):
+    """What one of a product costs, for users who may see cost. None = no cost is known."""
+    product_id: int
+    unit_cost: Optional[float] = None
+
+
 class ProcurementSummaryResponse(BaseModel):
     quote_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
     items: List[ProcurementSummaryItem]
 
 

@@ -27,8 +27,10 @@ import {
   TCurrency,
   TRemarkField,
   TStatusChip,
+  getPaymentTermsLabel,
   modernTableStyles,
 } from "@/components/tijaero";
+import { getShipmentMethodLabel } from "@/modules/customers/shipping";
 
 interface QuoteItem {
   id: number;
@@ -69,6 +71,9 @@ export interface QuotationPeekData {
     quote_no: string;
     created_date: string;
     valid_until: string;
+    expected_delivery_date?: string | null;
+    payment_term_days?: number | null;
+    shipment_method?: string | null;
     remarks?: string | null;
     customer_notes?: string | null;
     total_amount?: number;
@@ -80,7 +85,6 @@ export interface QuotationPeekData {
     items: QuoteItem[];
   };
   show_pricing: boolean;
-  branch_name: string;
   customer_name?: string | null;
   related_purchase_orders: RelatedPO[];
   procurement: ProcurementRow[];
@@ -100,24 +104,12 @@ function Field({ label, value }: { label: string; value: unknown }) {
 
 const chipStyle = { height: 20, fontSize: "0.7rem" } as const;
 
-function ItemStatusChip({ itemStatus, stockStatus }: { itemStatus: string; stockStatus?: string | null }) {
-  if (itemStatus === "so_created" || itemStatus === "completed")
-    return <TChip label="SO Created" color="success" size="small" sx={chipStyle} />;
-  if (itemStatus === "po_created") return <TChip label="PO Created" color="info" size="small" sx={chipStyle} />;
-  if (itemStatus === "mo_created") return <TChip label="MO Created" color="secondary" size="small" sx={chipStyle} />;
-  if (itemStatus === "itn_created") return <TChip label="ITN Created" color="info" size="small" sx={chipStyle} />;
-  if (itemStatus === "cancelled") return <TChip label="Cancelled" color="default" size="small" sx={chipStyle} />;
-  if (itemStatus === "procurement" || stockStatus === "needs_procurement")
-    return <TChip label="Need PO" color="warning" size="small" sx={chipStyle} />;
-  return <TChip label="Need SO" color="info" size="small" sx={chipStyle} />;
-}
 
 const fmtDate = (value: string) => new Date(value).toLocaleDateString();
 
 export default function QuotationReadOnlyView({
   quote,
   show_pricing,
-  branch_name,
   customer_name,
   related_purchase_orders,
   procurement,
@@ -135,12 +127,14 @@ export default function QuotationReadOnlyView({
 
   return (
     <Box>
-      <FormSection title="Quote Information" columns={3}>
+      <FormSection title="Quote Information" columns={2}>
         <Field label="Quote Number" value={quote.quote_no} />
-        <Field label="Branch" value={branch_name} />
         <Field label="Customer" value={customer_name} />
         <Field label="Created Date" value={fmtDate(quote.created_date)} />
-        <Field label="Valid Until" value={fmtDate(quote.valid_until)} />
+        <Field label="Expiry Date" value={fmtDate(quote.valid_until)} />
+        <Field label="Requested Delivery Date" value={quote.expected_delivery_date ? fmtDate(quote.expected_delivery_date) : "-"} />
+        {show_pricing && <Field label="Payment Terms" value={getPaymentTermsLabel(quote.payment_term_days)} />}
+        <Field label="Shipment Method" value={getShipmentMethodLabel(quote.shipment_method)} />
       </FormSection>
 
       {related_purchase_orders.length > 0 && (
@@ -193,7 +187,6 @@ export default function QuotationReadOnlyView({
               {show_pricing && <TableCell align="right" sx={{ width: 120 }}>Unit Price ({currencySymbol})</TableCell>}
               {show_pricing && <TableCell align="right" sx={{ width: 90 }}>Discount</TableCell>}
               <TableCell sx={{ width: 100 }}>Warranty</TableCell>
-              <TableCell align="center" sx={{ width: 140 }}>Item Status</TableCell>
               {show_pricing && <TableCell align="right" sx={{ width: 120 }}>Amount ({currencySymbol})</TableCell>}
             </TableRow>
           </TableHead>
@@ -229,9 +222,6 @@ export default function QuotationReadOnlyView({
                       </TableCell>
                     )}
                     <TableCell>{item.warrenty_month || "-"}</TableCell>
-                    <TableCell align="center">
-                      <ItemStatusChip itemStatus={itemStatus} stockStatus={item.stock_status} />
-                    </TableCell>
                     {show_pricing && (
                       <TableCell align="right">
                         <TCurrency value={lineAmount(item)} showSymbol={false} />
@@ -242,14 +232,14 @@ export default function QuotationReadOnlyView({
               })
             ) : (
               <TableRow>
-                <TableCell colSpan={show_pricing ? 7 : 4} sx={modernTableStyles.emptyCell}>
+                <TableCell colSpan={show_pricing ? 6 : 3} sx={modernTableStyles.emptyCell}>
                   No items in this quote
                 </TableCell>
               </TableRow>
             )}
             {show_pricing && (
               <TableRow sx={modernTableStyles.footerRow}>
-                <TableCell colSpan={6} align="right">
+                <TableCell colSpan={5} align="right">
                   <Typography fontWeight="bold">Total:</Typography>
                 </TableCell>
                 <TableCell align="right">

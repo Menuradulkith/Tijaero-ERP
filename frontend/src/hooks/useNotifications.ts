@@ -17,10 +17,10 @@ export interface UseNotificationsOptions {
 }
 
 /**
- * Central hook for the notification inbox (user-based + branch-based).
+ * Central hook for the notification inbox.
  *
  * Notifications are delivered server-side to the current user either directly
- * or via their branch; this hook just reads that inbox and exposes read/delete
+ * or for the module they work in; this hook just reads that inbox and exposes read/delete
  * actions. All read/delete operations use the per-user *recipient* id.
  */
 export function useNotifications(options: UseNotificationsOptions = {}) {

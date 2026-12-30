@@ -227,15 +227,6 @@ export default function NotificationDropdown() {
                               },
                             )}
                           </Typography>
-                          {notification.branch_code ? (
-                            <TChip
-                              component="span"
-                              size="small"
-                              variant="outlined"
-                              label={notification.branch_code}
-                              sx={{ height: 18, fontSize: 10 }}
-                            />
-                          ) : null}
                           {notification.category &&
                           notification.category !== "system" ? (
                             <TChip

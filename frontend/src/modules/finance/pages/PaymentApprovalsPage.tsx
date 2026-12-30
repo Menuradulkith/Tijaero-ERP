@@ -41,7 +41,6 @@ import {
   DetailPanelHeader,
   FormSection,
   EmptyState,
-  TBranchFilter,
   TStatusFilter,
   SortOption,
   TDetailSkeleton,
@@ -58,7 +57,6 @@ import {
 import { usePermission } from "@/auth/permissions";
 
 import { supplierPaymentsApi, suppliersApi, supplierCreditsSettleApi } from "@/modules/purchasing/api";
-import { useReferenceData } from "@/hooks";
 import { useActivityLog } from "@/hooks/useActivityLog";
 import { codeLabel, displayDate } from "@/utils/formatters";
 
@@ -115,7 +113,6 @@ export default function PaymentApprovalsPage() {
     payment_no: string;
     payment_amount: number;
     supplier_id: number;
-    branch_code: string;
     created_date: string;
     status: string;
     remarks?: string;
@@ -152,7 +149,6 @@ export default function PaymentApprovalsPage() {
 
   // Filter states (applied - drives the actual list filtering)
   const [filterStatus, setFilterStatus] = useState<string | null>("pending");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
 
   // Dialogs
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
@@ -192,21 +188,9 @@ export default function PaymentApprovalsPage() {
     enabled: canViewSuppliers,
   });
 
-  // OPTIMIZED: Single API call for branches
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
   }, []);
 
   // Force fresh data whenever this route is entered (fixes stale list on navigation).
@@ -250,10 +234,6 @@ export default function PaymentApprovalsPage() {
       if (filterStatus && payment.status?.toLowerCase() !== filterStatus.toLowerCase()) {
         return false;
       }
-      // Branch filter
-      if (filterBranch && payment.branch_code !== filterBranch) {
-        return false;
-      }
       // Search filter
       const supplier = supplierMap.get(payment.supplier_id);
       const paymentNo = payment.payment_type === "payment" 
@@ -285,7 +265,7 @@ export default function PaymentApprovalsPage() {
     });
 
     return filtered;
-  }, [allPayments, searchQuery, sortField, supplierMap, filterStatus, filterBranch]);
+  }, [allPayments, searchQuery, sortField, supplierMap, filterStatus]);
 
   // Handle selection
   const handleSelectPayment = useCallback(async (payment: PaymentItem) => {
@@ -612,7 +592,6 @@ export default function PaymentApprovalsPage() {
                 value={displayDate(selectedPayment.payment_type === "payment" ? (selectedPayment as any).payment_date : selectedPayment.created_date)}
                 disabled
               />
-              <TextField label="Branch" size="small" value={selectedPayment.branch_code} disabled />
               <TextField 
                 label="Payment Method" 
                 size="small" 
@@ -818,7 +797,7 @@ export default function PaymentApprovalsPage() {
         title="Payment Approvals"
         icon={<FactCheckIcon color="primary" />}
         titleSlot={
-          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
             <TSearchField label="Search payments" value={searchQuery} onChange={setSearchQuery} />
             <TStatusFilter
               label="Status"
@@ -826,7 +805,6 @@ export default function PaymentApprovalsPage() {
               value={filterStatus}
               onChange={setFilterStatus}
             />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
           </TSearchBar>
         }
         onRefresh={() => {

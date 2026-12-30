@@ -321,7 +321,7 @@ class GLPostingFailure(Base, AuditMixin):
     """
     Durable record of automatic GL postings that could NOT be completed.
 
-    Auto-integrations (sales, purchasing, expenses, payroll, commissions) post
+    Auto-integrations (sales, purchasing, expenses, payroll) post
     journal entries in the same transaction as the source document. Previously,
     if posting failed — a required COA account was missing, the period was
     closed, or debits != credits — the error was logged and silently swallowed,

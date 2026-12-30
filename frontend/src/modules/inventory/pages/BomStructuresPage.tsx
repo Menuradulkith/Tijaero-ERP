@@ -4,7 +4,7 @@
  * List: server-paged table, newest change first, with search (product code / name), a status filter
  * that shows the count per status, sortable columns and CSV export of all matching rows.
  * Detail (/product-catalogs/boms/:productId): the same BOM Structure editor as the product page's
- * tab (Edit / Save / Cancel; saving sends it for approval), a Routing view (each BOM as an operation at a work
+ * tab (Edit / Save / Cancel; Submit sends a draft for approval), a Routing view (each BOM as an operation at a work
  * center: times, lead time and cost per unit for a batch quantity), plus a Material Summary that totals each item over
  * all BOMs (with scrap), like a summarized BOM. /product-catalogs/bom-approvals is the same list with
  * only the BOMs waiting for approval; a BOM opened from it is read-only and is approved or rejected there,
@@ -425,7 +425,7 @@ function BomDetail({ productId, approvals }: { productId: number; approvals: boo
           onSave={bom.save}
           onCancel={bom.cancelEdit}
           isSaving={bom.isSaving}
-          endActions={bom.decisionActions}
+          endActions={bom.decisionActions ?? (section === "structure" ? bom.submitAction : null)}
         />
         <Box {...savingInert(bom.isSaving)} sx={{ flex: 1, overflow: "auto", p: 1.5 }}>
           {noBom ? (

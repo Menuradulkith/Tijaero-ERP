@@ -1,6 +1,6 @@
 /**
  * EmployeesPage — the employee master.
- * List: server-paged, searchable, filter by department / branch / status / type.
+ * List: server-paged, searchable, filter by department / status / type.
  * Record: Personal, Job, Pay, Bank & Statutory, Family, Qualifications, Documents, Checklist, Leave.
  * Links: ?new=1 starts a new employee, ?id=7 opens one, ?missing=salary lists records that still lack something.
  */
@@ -24,13 +24,12 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import {
-  ActionToolbar, DetailPanelHeader, FormSection, getStatusProps, TBranchFilter, TDetailSkeleton, TSidePanel, TStatusChip, TStatusFilter, TTabs,
+  ActionToolbar, DetailPanelHeader, FormSection, getStatusProps, TDetailSkeleton, TSidePanel, TStatusChip, TStatusFilter, TTabs,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 import { useDebounce } from "@/hooks";
 import { fetchAllPages } from "@/utils/fetchAllPages";
 import { formatDate } from "@/utils/formatters";
-import { branchApi } from "@/modules/branches/api";
 import { usersApi } from "@/modules/users/api";
 import MasterTab, { type FieldDef } from "@/modules/hr/components/MasterTab";
 import FinalSettlementDialog from "@/modules/hr/components/FinalSettlementDialog";
@@ -72,7 +71,7 @@ type FormState = Record<string, string | number | null>;
 const PROFILE_KEYS: (keyof EmployeeProfile)[] = [
   "name_with_initials", "nic", "passport_no", "marital_status", "nationality", "religion", "blood_group", "date_of_birth", "gender",
   "personal_email", "mobile_phone", "home_phone", "address_line1", "address_line2", "city", "district", "postal_code", "permanent_address",
-  "department_id", "designation_id", "employment_type_id", "branch_code", "reports_to_id", "grade", "work_location", "shift_id", "holiday_list_id",
+  "department_id", "designation_id", "employment_type_id", "reports_to_id", "grade", "work_location", "shift_id", "holiday_list_id",
   "overtime_eligible", "date_of_joining", "probation_end_date", "confirmation_date", "contract_end_date", "notice_period_days", "retirement_date",
   "bank_name", "bank_branch", "bank_account_no", "bank_account_name", "epf_no", "etf_no", "tin_no",
 ];
@@ -105,7 +104,6 @@ export default function EmployeesPage() {
   const [search, setSearch] = useState("");
   const debounced = useDebounce(search, 300);
   const [department, setDepartment] = useState<number | "">("");
-  const [branch, setBranch] = useState("");
   const [status, setStatus] = useState("live");
   const [params, setParams] = useSearchParams();
   const gapParam = params.get("missing") as EmployeeGap | null;
@@ -113,7 +111,7 @@ export default function EmployeesPage() {
   const setMissing = (v: string | null) => setParams(v ? { missing: v } : {}, { replace: true });
   const [paging, setPaging] = useState<GridPaginationModel>({ page: 0, pageSize: 25 });
   const [sort, setSort] = useState<{ field: string; sort: "asc" | "desc" } | null>(null);
-  useEffect(() => { setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 })); }, [debounced, department, branch, status, missing, sort]);
+  useEffect(() => { setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 })); }, [debounced, department, status, missing, sort]);
 
   // ── record state ──
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -137,17 +135,15 @@ export default function EmployeesPage() {
   const { data: types = [] } = useQuery({ queryKey: ["hr", "employment-types"], queryFn: () => hrOrgApi.employmentTypes.list() });
   const { data: shifts = [] } = useQuery({ queryKey: ["hr", "shifts"], queryFn: () => hrOrgApi.shifts.list() });
   const { data: holidayLists = [] } = useQuery({ queryKey: ["hr", "holiday-lists"], queryFn: () => hrOrgApi.holidayLists.list() });
-  const { data: branches } = useQuery({ queryKey: ["branches", "active"], queryFn: () => branchApi.getAll(1, 1000, true) });
-  const branchList = (branches as { items?: { branch_code: string; branch_name: string }[] } | undefined)?.items ?? [];
   const { data: managers } = useQuery({ queryKey: ["hr", "employee-options"], queryFn: () => employeeCoreApi.paged({ size: 200, status: "live", sort_by: "name" }) });
 
   const pageParams = (page: number, size: number) => ({
-    q: debounced.trim() || undefined, department_id: department || undefined, branch_code: branch || undefined, status: status || undefined, missing: missing ?? undefined,
+    q: debounced.trim() || undefined, department_id: department || undefined, status: status || undefined, missing: missing ?? undefined,
     sort_by: sort ? ({ full_name: "name", employee_id: "employee_id", status: "status", date_of_joining: "date_of_joining", department_name: "department" } as Record<string, string>)[sort.field] : undefined,
     order: sort?.sort, page: page + 1, size,
   });
   const { data: list, isFetching, refetch } = useQuery({
-    queryKey: ["hr", "employees", "paged", paging.page, paging.pageSize, debounced.trim(), department, branch, status, missing, sort?.field, sort?.sort],
+    queryKey: ["hr", "employees", "paged", paging.page, paging.pageSize, debounced.trim(), department, status, missing, sort?.field, sort?.sort],
     queryFn: () => employeeCoreApi.paged(pageParams(paging.page, paging.pageSize)),
     placeholderData: keepPreviousData,
   });
@@ -218,10 +214,9 @@ export default function EmployeesPage() {
   });
 
   const openRecord = useCallback((row: EmployeeListItem) => { setSelectedId(row.id); setCreating(false); setEditing(false); setSection(missing ? GAP_SECTION[missing] : "personal"); }, [missing]);
-  const onlyBranch = branchList.length === 1 ? branchList[0].branch_code : null;
   const startCreate = () => {
     setCreating(true); setEditing(true); setSelectedId(null);
-    setForm({ ...toForm(BLANK), date_of_joining: formatDate(new Date()), branch_code: onlyBranch ?? "" });
+    setForm({ ...toForm(BLANK), date_of_joining: formatDate(new Date()) });
     setNames(NO_NAMES); setLinkLogin(false); setNewUserId(""); setNewEmployeeId(""); setSection("personal");
   };
   const linkNew = params.get("new");
@@ -285,7 +280,6 @@ export default function EmployeesPage() {
     { field: "department_name", header: "Department", width: 160 },
     { field: "designation_name", header: "Designation", width: 170 },
     { field: "employment_type_name", header: "Type", width: 120 },
-    { field: "branch_code", header: "Branch", width: 100 },
     { field: "date_of_joining", header: "Joined", width: 120, renderCell: (p) => fmtDate(p.row.date_of_joining) },
     { field: "status", header: "Status", width: 130, renderCell: (p) => <StatusChip status={p.row.status} /> },
   ], []);
@@ -326,7 +320,6 @@ export default function EmployeesPage() {
     <TextField size="small" fullWidth required label={label} value={names[k]} disabled={readOnly || (left && !creating)} inputProps={{ maxLength: 30 }}
       onChange={(ev) => setNames((n) => ({ ...n, [k]: ev.target.value }))} />
   );
-  const branchField = () => text("branch_code", "Branch", { required: creating && !linkLogin, select: branchList.map((b) => ({ value: b.branch_code, label: `${b.branch_code} — ${b.branch_name}` })) });
   const departmentField = () => text("department_id", "Department", { select: departments.filter((d) => d.active || d.id === detail?.department_id).map((d) => ({ value: d.id, label: d.name })) });
   const designationField = () => text("designation_id", "Designation", { select: deptDesignations.map((d) => ({ value: d.id, label: d.name })) });
   const typeField = () => text("employment_type_id", "Employment type", { select: types.filter((t) => t.active || t.id === detail?.employment_type_id).map((t) => ({ value: t.id, label: t.name })) });
@@ -347,7 +340,6 @@ export default function EmployeesPage() {
       ) : (<>{nameField("first_name", "First name")}{nameField("last_name", "Last name")}</>)}
       <TextField size="small" required={linkLogin} label="Employee ID" value={newEmployeeId} inputProps={{ maxLength: 50 }} onChange={(ev) => setNewEmployeeId(ev.target.value)}
         helperText={linkLogin ? "Letters, numbers, - _ / ." : "Leave empty to get the next number"} />
-      {branchField()}
       {text("date_of_joining", "Date of joining", { type: "date", required: true })}
       {typeField()}
       {departmentField()}
@@ -401,7 +393,6 @@ export default function EmployeesPage() {
         {!creating && departmentField()}
         {!creating && designationField()}
         {!creating && typeField()}
-        {!creating && branchField()}
         {text("reports_to_id", "Reports to", { select: (managers?.items ?? []).filter((m) => m.id !== detail?.id).map((m) => ({ value: m.id, label: `${m.full_name ?? m.employee_id} (${m.employee_id})` })) })}
         {text("grade", "Grade", { max: 30 })}
         {text("work_location", "Work location", { max: 150 })}
@@ -692,7 +683,7 @@ export default function EmployeesPage() {
         isCreating={creating}
         isEditing={editing && !creating}
         isSaving={saveMutation.isPending}
-        isFormValid={!hasFieldErrors && (creating && linkLogin ? !!newUserId && !!newEmployeeId.trim() : namesValid && (!creating || !!form.branch_code))
+        isFormValid={!hasFieldErrors && (creating && linkLogin ? !!newUserId && !!newEmployeeId.trim() : namesValid)
           && !(needsContractEnd && !form.contract_end_date)}
         canDelete={false}
         canDuplicate={false}
@@ -719,7 +710,7 @@ export default function EmployeesPage() {
         titleSlot={inRecord ? (
           <Button size="small" startIcon={<ArrowBackIcon fontSize="small" />} onClick={backToList} sx={{ textTransform: "none" }}>Back to Employees</Button>
         ) : (
-          <TSearchBar canClear={!!(search || department || branch || missing || status !== "live")} onClear={() => { setMissing(null); setSearch(""); setDepartment(""); setBranch(""); setStatus("live"); }}>
+          <TSearchBar canClear={!!(search || department || missing || status !== "live")} onClear={() => { setMissing(null); setSearch(""); setDepartment(""); setStatus("live"); }}>
             <TSearchField label="Search name, ID, email" value={search} onChange={setSearch} />
             <TStatusFilter
               label="Department"
@@ -727,7 +718,6 @@ export default function EmployeesPage() {
               value={department === "" ? null : String(department)}
               onChange={(v) => setDepartment(v ? Number(v) : "")}
             />
-            <TBranchFilter label="Branch" branches={branchList} value={branch || null} onChange={(v) => setBranch(v ?? "")} />
             <TStatusFilter
               label="Status"
               options={[{ value: null, label: "All Statuses" }, { value: "live", label: "In service" }, ...Object.entries(STATUS_META).map(([k, m]) => ({ value: k, label: m.label }))]}

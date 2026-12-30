@@ -47,7 +47,6 @@ import {
   showErrorToast,
   showSuccessToast,
   TDetailSkeleton,
-  TBranchFilter,
   TSupplierFilter,
   GENERIC_PAYMENT_METHOD,
   TConfirmDialog,
@@ -69,17 +68,11 @@ import {
   SupplierAdvancePayment,
   SupplierAdvancePaymentCreate,
 } from "@/modules/purchasing/types";
-import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
 
 import CancelIcon from "@mui/icons-material/Cancel";
 import { todayISO, displayDate, formatDateTimeReadable } from "@/utils/formatters";
 // Types
-interface Branch {
-  branch_code: string;
-  branch_name: string;
-}
-
 interface Supplier {
   id: number;
   company_name: string;
@@ -90,7 +83,6 @@ interface EligibleAdvancePOOption {
   po_no: string;
   supplier_id: number;
   supplier_name: string;
-  branch_code: string;
   remaining_amount: number;
 }
 
@@ -102,7 +94,6 @@ const INITIAL_FORM_DATA: Partial<SupplierAdvancePaymentCreate> = {
   original_amount: 0,
   reference_number: "",
   bank_name: "",
-  branch_code: "",
   remarks: "",
 };
 
@@ -114,7 +105,6 @@ const resetFormFromItem = (item: SupplierAdvancePayment): Partial<SupplierAdvanc
   original_amount: Number(item.original_amount) || 0,
   reference_number: item.reference_number || "",
   bank_name: item.bank_name || "",
-  branch_code: item.branch_code || "",
   remarks: item.remarks || "",
 });
 
@@ -140,7 +130,6 @@ export default function SupplierAdvancePaymentsPage() {
   const [returningAdvance, setReturningAdvance] = useState(false);
 
   // Filter states (applied - drives the actual list filtering)
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterSupplier, setFilterSupplier] = useState<number | null>(null);
 
   const {
@@ -176,24 +165,10 @@ export default function SupplierAdvancePaymentsPage() {
   // Tracking section title, rather than shown inline.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  // Reference data
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches: Branch[] = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
     setFilterSupplier(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // Fetch suppliers
   const { data: suppliers = [] } = useQuery({
@@ -208,13 +183,11 @@ export default function SupplierAdvancePaymentsPage() {
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ["supplier-advance-payments", filterBranch, filterSupplier],
+    queryKey: ["supplier-advance-payments", filterSupplier],
     queryFn: () =>
       supplierAdvancePaymentsApi.getAll({
-        branch_code: filterBranch ?? undefined,
         supplier_id: filterSupplier ?? undefined,
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -273,7 +246,6 @@ export default function SupplierAdvancePaymentsPage() {
       ...prev,
       purchasing_order_id: selectedPOOption.po_id,
       supplier_id: selectedPOOption.supplier_id,
-      branch_code: selectedPOOption.branch_code,
       original_amount: prev.original_amount && prev.original_amount > 0 ? prev.original_amount : selectedPOOption.remaining_amount,
     }));
   }, [isCreating, selectedPOOption, setFormData]);
@@ -409,9 +381,6 @@ export default function SupplierAdvancePaymentsPage() {
       case "supplier_id":
         if (!formData.supplier_id || formData.supplier_id === 0) return "Supplier is required";
         break;
-      case "branch_code":
-        if (!formData.branch_code) return "Branch is required";
-        break;
       case "purchasing_order_id":
         if (!formData.purchasing_order_id) return "Purchase Order is required";
         break;
@@ -435,7 +404,6 @@ export default function SupplierAdvancePaymentsPage() {
     formData.supplier_id > 0 &&
     !!formData.purchasing_order_id &&
     formData.purchasing_order_id > 0 &&
-    !!formData.branch_code &&
     !!formData.original_amount &&
     formData.original_amount > 0 &&
     !!formData.payment_date &&
@@ -466,11 +434,8 @@ export default function SupplierAdvancePaymentsPage() {
 
   const handleNewAdvance = useCallback(() => {
     handleNew();
-    if (defaultBranchCode) {
-      setFormData(prev => ({ ...prev, branch_code: defaultBranchCode }));
-    }
     setTouched({});
-  }, [handleNew, defaultBranchCode, setFormData]);
+  }, [handleNew]);
 
   const handleSelectWithCheck = useCallback(
     async (item: SupplierAdvancePayment) => {
@@ -525,7 +490,6 @@ export default function SupplierAdvancePaymentsPage() {
         renderCell: (params: GridRenderCellParams<SupplierAdvancePayment>) =>
           params.row.supplier_name || getSupplierName(params.row.supplier_id),
       },
-      { field: "branch_code", header: "Branch", width: 110 },
       {
         field: "payment_date",
         header: "Date",
@@ -679,7 +643,6 @@ export default function SupplierAdvancePaymentsPage() {
                     ...prev,
                     purchasing_order_id: newValue?.po_id,
                     supplier_id: newValue?.supplier_id || 0,
-                    branch_code: newValue?.branch_code || "",
                     original_amount: newValue ? newValue.remaining_amount : 0,
                   }));
                   handleBlur("purchasing_order_id");
@@ -692,7 +655,7 @@ export default function SupplierAdvancePaymentsPage() {
                     label="Purchase Order"
                     required
                     error={hasError("purchasing_order_id")}
-                    helperText={getFieldError("purchasing_order_id") || "Select PO first to auto-fill supplier and branch"}
+                    helperText={getFieldError("purchasing_order_id") || "Select PO first to auto-fill the supplier"}
                   />
                 )}
               />
@@ -710,23 +673,6 @@ export default function SupplierAdvancePaymentsPage() {
                     required
                     error={hasError("supplier_id")}
                     helperText={getFieldError("supplier_id")}
-                  />
-                )}
-              />
-              <Autocomplete
-                size="small"
-                options={branches}
-                getOptionLabel={(option: Branch) => `${option.branch_code} - ${option.branch_name}`}
-                value={branches.find((b) => b.branch_code === formData.branch_code) || null}
-                onChange={() => undefined}
-                disabled
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Branch"
-                    required
-                    error={hasError("branch_code")}
-                    helperText={getFieldError("branch_code")}
                   />
                 )}
               />
@@ -962,9 +908,8 @@ export default function SupplierAdvancePaymentsPage() {
             Back to Supplier Advances
           </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterBranch || filterSupplier)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterSupplier)} onClear={handleClearFilters}>
               <TSearchField label="Search advances" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TSupplierFilter
                 label="Supplier"
                 suppliers={suppliers || []}

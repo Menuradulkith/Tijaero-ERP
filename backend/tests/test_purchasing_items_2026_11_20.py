@@ -16,7 +16,7 @@ from app.modules.purchasing.models import (
     PurchasingOrder, PurchasingOrderItems, PurchasingReturnItems,
 )
 from app.modules.warehouse.models import ItemTransferNoteItems
-from tests.conftest import _unique
+from tests.conftest import _unique, allow_orders
 
 P = "/api/v1/purchasing"
 W = "/api/v1/warehouse"
@@ -301,7 +301,8 @@ def test_queue_to_material_po_line_and_grn_reserves_for_the_quote(db, superclien
                    "warrenty_month": "12"}]})
     assert r.status_code == 201, r.text
     quote = r.json()
-    assert superclient.post(f"{A}/{quote['approval_id']}/approve", json={}).status_code == 200
+    assert superclient.post(f"/api/v1/sales/quotes/{quote['id']}/send").status_code == 200
+    allow_orders(quote["id"])  # an older quotation: orders can still be made from it
     qi = superclient.get(f"{Q}/{quote['id']}").json()["items"][0]["id"]
     r = superclient.post(f"{P}/procurement-queue", json={"items": [
         {"quote_item_id": qi, "supplier_id": w["supplier"].id, "quantity": 5, "unit_price": 100}]})
@@ -333,7 +334,8 @@ def test_quote_line_must_buy_the_quoted_products_item(db, superclient, w, make_c
         "items": [{"product_id": product.id, "quantity": 2, "selling_price": 300, "minimum_selling_price": 100,
                    "warrenty_month": "12"}]})
     quote = r.json()
-    assert superclient.post(f"{A}/{quote['approval_id']}/approve", json={}).status_code == 200
+    assert superclient.post(f"/api/v1/sales/quotes/{quote['id']}/send").status_code == 200
+    allow_orders(quote["id"])  # an older quotation: orders can still be made from it
     qi = superclient.get(f"{Q}/{quote['id']}").json()["items"][0]["id"]
     r = superclient.post(f"{P}/orders", json=_po_body(w, [{"material_id": other.id, "quantity": 2, "quote_item_id": qi}],
                                                       sales_quote_id=quote["id"]))

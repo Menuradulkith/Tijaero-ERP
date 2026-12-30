@@ -4,7 +4,6 @@ export interface BankDeposit {
   deposits_amount: number;
   remarks?: string;
   created_date: string;
-  branch_code: string;
   bank_name?: string;
   payment_for?: string;
   invoice_no?: string;
@@ -15,7 +14,6 @@ export interface BankDeposit {
 export interface BankDepositCreate {
   deposits_amount: number;
   remarks?: string;
-  branch_code: string;
   bank_name?: string;
   payment_for?: string;
   invoice_no?: string;
@@ -46,7 +44,6 @@ export interface CardPaymentCreate {
 export interface ChequePayment {
   id: number;
   cheque_number: number;
-  branch_code: number;
   from_party: string;
   bank: string;
   amount: number;
@@ -59,7 +56,6 @@ export interface ChequePayment {
 
 export interface ChequePaymentCreate {
   cheque_number: number;
-  branch_code: number;
   from_party: string;
   bank: string;
   amount: number;
@@ -86,7 +82,6 @@ export interface Expense {
   invoice_attachment?: string;
   remarks?: string;
   bill_reference?: string;
-  branch_code: string;
   // Workflow
   status: string;
   submitted_by?: number;
@@ -123,7 +118,6 @@ export interface ExpenseCreate {
   invoice_attachment?: string;
   remarks?: string;
   bill_reference?: string;
-  branch_code: string;
   account_code?: string;
   cost_center?: string;
 }
@@ -162,7 +156,6 @@ export interface CustomerAdvancePayment {
   id: number;
   advance_payments_no: string;
   payment_method: string;
-  branch_code: string;
   payment_amount: number;
   remarks?: string;
   created_date: string;
@@ -175,7 +168,6 @@ export interface CustomerAdvancePayment {
 export interface CustomerAdvancePaymentCreate {
   advance_payments_no?: string;
   payment_method: string;
-  branch_code: string;
   payment_amount: number;
   remarks?: string;
   customer_id: number;
@@ -226,7 +218,6 @@ export interface CreditPaymentCreate {
 export interface CashPayment {
   id: number;
   invoice_no: string;
-  branch_code: string;
   amount: number;
   customer_id: number;
   customer_name?: string;
@@ -273,7 +264,6 @@ export interface CashbookEntry {
   money_in: number;
   money_out: number;
   running_balance: number;  // Cumulative balance after this transaction
-  branch_code?: string;
   source_table: string;
   source_id: number;
 }
@@ -327,14 +317,12 @@ export interface CashbookReport {
   summary: CashbookSummary;
   date_from?: string;
   date_to?: string;
-  branch_code?: string;
   entry_count: number;
 }
 
 export interface CashbookFilter {
   date_from?: string;
   date_to?: string;
-  branch_code?: string;
   entry_type?: CashbookEntryType;
   payment_method?: string;
 }
@@ -440,7 +428,6 @@ export interface JournalEntry {
   reversed_je_no?: string;
   fiscal_year?: number;
   fiscal_period?: number;
-  branch_code?: string;
   voucher_type?: string | null;
   auto_reverse_date?: string | null;
   lines: JournalEntryLine[];
@@ -461,7 +448,6 @@ export interface JournalEntryCreate {
   entry_date: string;
   description: string;
   entry_type?: JournalEntryType;
-  branch_code?: string;
   auto_reverse_date?: string;
   lines: JournalEntryLineCreate[];
 }
@@ -498,7 +484,6 @@ export interface GeneralLedgerEntry {
   journal_entry_id?: number;
   fiscal_year?: number;
   fiscal_period?: number;
-  branch_code?: string;
   created_at?: string;
 }
 
@@ -714,7 +699,6 @@ export interface GLPostingFailure {
   transaction_type?: string | null;
   posting_marker?: string | null;
   entry_date?: string | null;
-  branch_code?: string | null;
   description?: string | null;
   error_code: string;
   error_message: string;
@@ -745,7 +729,6 @@ export interface RetryPostingFailureResponse {
 
 export interface DayEndReconciliation {
   reconciliation_date: string;
-  branch_code?: string | null;
   gl_total_debit: number;
   gl_total_credit: number;
   trial_balanced: boolean;
@@ -774,7 +757,6 @@ export interface PettyCashFund {
   opening_balance: number;
   current_balance: number;
   closing_balance?: number | null;
-  branch_code: string;
   opened_by?: number;
   opened_date: string;
   status: "active" | "closed";
@@ -785,7 +767,6 @@ export interface PettyCashFund {
 }
 
 export interface PettyCashFundCreate {
-  branch_code: string;
   opening_balance: number;
   opened_date: string;
   remarks?: string;
@@ -806,7 +787,6 @@ export interface PettyCashTransaction {
   description?: string;
   transaction_date: string;
   recorded_by?: number;
-  branch_code: string;
   remarks?: string;
   created_date: string;
 }
@@ -853,7 +833,6 @@ export interface PettyCashSummary {
 }
 
 export interface PettyCashListFilter {
-  branch_code?: string;
   status?: "active" | "closed";
   date_from?: string;
   date_to?: string;
@@ -876,7 +855,6 @@ export interface PaymentVoucher {
   payment_date: string;
   expiry_date?: string;
   description?: string;
-  branch_code: string;
   created_by?: number;
   approved_by?: number;
   created_date: string;
@@ -887,7 +865,6 @@ export interface PaymentVoucherCreate {
   payee_name: string;
   payment_date: string;
   description?: string;
-  branch_code: string;
   expiry_date?: string;
 }
 
@@ -900,7 +877,6 @@ export interface PaymentVoucherUpdate {
 }
 
 export interface PaymentVoucherFilter {
-  branch_code?: string;
   status?: string;
   date_from?: string;
   date_to?: string;
@@ -909,7 +885,7 @@ export interface PaymentVoucherFilter {
 }
 
 // ─── Posting rules & voucher types ──────────────────────────────────────────
-export type PostingControlType = "none" | "branch" | "expense_category";
+export type PostingControlType = "none" | "expense_category";
 
 export interface AccountRef {
   id: number | null;
@@ -942,7 +918,6 @@ export interface PostingControlOption {
 export interface PostingRuleSetup {
   posting_types: PostingTypeRule[];
   control_types: { code: PostingControlType; name: string; description: string }[];
-  branches: PostingControlOption[];
   expense_categories: PostingControlOption[];
 }
 
@@ -1006,7 +981,6 @@ export interface VatReturnLine {
 export interface VatReturn {
   date_from: string;
   date_to: string;
-  branch_code?: string | null;
   lines: VatReturnLine[];
   output_tax: number;
   input_tax: number;
@@ -1029,7 +1003,6 @@ export interface TaxTransaction {
   reference_type?: string | null;
   reference_id?: number | null;
   reference_no?: string | null;
-  branch_code?: string | null;
   journal_entry_id: number;
   journal_entry_no?: string | null;
   settlement_id?: number | null;
@@ -1057,7 +1030,6 @@ export interface BankAccount {
   name: string;
   bank_name?: string | null;
   account_number?: string | null;
-  branch_code?: string | null;
   account_id: number;
   account_code: string;
   account_name: string;
@@ -1074,7 +1046,6 @@ export interface BankAccountCreate {
   name: string;
   bank_name?: string | null;
   account_number?: string | null;
-  branch_code?: string | null;
   /** Existing GL account; omit to create a new one under 1000 Cash & Bank. */
   account_id?: number | null;
   reconcile_from?: string | null;
@@ -1085,7 +1056,6 @@ export interface BankAccountUpdate {
   name?: string;
   bank_name?: string | null;
   account_number?: string | null;
-  branch_code?: string | null;
   reconcile_from?: string | null;
   is_active?: boolean;
   notes?: string | null;

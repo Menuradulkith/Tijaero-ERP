@@ -1,5 +1,5 @@
 /**
- * ProductReadOnlyView - the Products page detail panel (General / Pricing / Suppliers tabs),
+ * ProductReadOnlyView - the Products page detail panel (Basic Info / Pricing / Suppliers tabs),
  * same layout and fields, view only. Used by the product "peek" popup so a user who may not
  * open the Products page can still see exactly what it shows.
  *
@@ -80,7 +80,7 @@ export default function ProductReadOnlyView({ product, category_name, brand_name
   const image = productImageUrl(product.image_url);
 
   const tabs: TTabConfig[] = [
-    { id: "general", label: "General", icon: <InventoryIcon fontSize="small" /> },
+    { id: "general", label: "Basic Info", icon: <InventoryIcon fontSize="small" /> },
     ...(show_pricing ? [{ id: "pricing", label: "Pricing", icon: <AttachMoneyIcon fontSize="small" /> }] : []),
     { id: "suppliers", label: "Suppliers", icon: <LocalShippingIcon fontSize="small" /> },
   ];

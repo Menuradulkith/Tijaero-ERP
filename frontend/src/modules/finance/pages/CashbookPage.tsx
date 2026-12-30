@@ -20,7 +20,6 @@ import {
   MasterDetailLayout,
   TChip,
   TCurrency,
-  TBranchFilter,
   TDataGrid,
   type TDataGridColumn,
   TSearchableSelect,
@@ -33,7 +32,6 @@ import {
 } from "@/components/tijaero";
 import { cashbookApi } from "@/modules/finance/api";
 import { CashbookEntryType, CashbookReport } from "@/modules/finance/types";
-import { useReferenceData } from "@/hooks";
 import { escapeHtml } from "@/utils/escapeHtml";
 import {
   daysAgoISO,
@@ -295,20 +293,15 @@ export default function CashbookPage() {
   const [dateFrom, setDateFrom] = useState(() => startOfMonthISO());
   const [dateTo, setDateTo] = useState(() => todayISO());
   const [datePreset, setDatePreset] = useState<DateRangePreset>("thisMonth");
-  const [branchCode, setBranchCode] = useState<string | null>(null);
   const [entryType, setEntryType] = useState<CashbookEntryType | "">("");
   const [paymentMethod, setPaymentMethod] = useState("");
 
-  const { filteredBranches } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
   const { data: report, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ["cashbook", dateFrom, dateTo, branchCode, entryType, paymentMethod],
+    queryKey: ["cashbook", dateFrom, dateTo, entryType, paymentMethod],
     queryFn: () =>
       cashbookApi.getReport({
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
-        branch_code: branchCode ?? undefined,
         entry_type: entryType || undefined,
         payment_method: paymentMethod || undefined,
       }),
@@ -327,10 +320,6 @@ export default function CashbookPage() {
     [report],
   );
 
-  const branchName = branchCode
-    ? branches.find((b) => b.branch_code === branchCode)?.branch_name || branchCode
-    : "All Branches";
-
   // Print cashbook report
   const handlePrint = () => {
     if (!report) {
@@ -344,7 +333,7 @@ export default function CashbookPage() {
       return;
     }
 
-    const html = generatePrintHTML(report, entries, branchName, dateFrom, dateTo);
+    const html = generatePrintHTML(report, entries, dateFrom, dateTo);
     printWindow.document.write(html);
     printWindow.document.close();
   };
@@ -396,10 +385,6 @@ export default function CashbookPage() {
         />
       ),
     },
-    // One branch picked: every row is that branch, so the column only takes space.
-    ...(branchCode
-      ? []
-      : [{ field: "branch_code", header: "Branch", width: 75, renderCell: (p: { row: CashbookEntry }) => p.row.branch_code || "-" }]),
   ];
 
   const hasEntries = !!report?.entries?.length;
@@ -478,7 +463,6 @@ export default function CashbookPage() {
               showAllOption
               allOptionLabel="All Methods"
             />
-            <TBranchFilter label="Branch" branches={branches} value={branchCode} onChange={setBranchCode} />
           </TSearchBar>
         </>
       }
@@ -503,7 +487,7 @@ export default function CashbookPage() {
     >
       <Box sx={{ flex: 1, overflow: "auto", p: 1.5, display: "flex", flexDirection: "column" }}>
         {showSplit && (
-          <FormSection title={`On ${displayDate(dateTo)} — ${branchName}`} columns={3}>
+          <FormSection title={`On ${displayDate(dateTo)}`} columns={3}>
             <Figure
               label="Cash in hand"
               value={Number(summary?.cash_closing_balance || 0)}
@@ -568,7 +552,6 @@ export default function CashbookPage() {
 function generatePrintHTML(
   report: CashbookReport,
   entries: CashbookEntry[],
-  branchName: string,
   dateFrom: string,
   dateTo: string,
 ): string {
@@ -629,7 +612,7 @@ function generatePrintHTML(
     <body>
       <h1>Cashbook</h1>
       <div class="header-info">
-        <p>Branch: ${escapeHtml(branchName)} | Period: ${escapeHtml(displayDate(dateFrom))} to ${escapeHtml(displayDate(dateTo))}</p>
+        <p>Period: ${escapeHtml(displayDate(dateFrom))} to ${escapeHtml(displayDate(dateTo))}</p>
         <p>Printed: ${escapeHtml(displayDate(new Date()))} ${escapeHtml(new Date().toLocaleTimeString())}</p>
       </div>
 

@@ -26,10 +26,8 @@ export interface InvoiceItemCreate {
 export interface Invoice {
   id: number;
   invoice_no: string;
-  branch_code: string;
   customer_id: number;
   sale_rep_id: number;
-  customer_agent_id?: number;
   payment_method: string;
   cash_amount: number;
   card_visa_amount: number;
@@ -87,10 +85,8 @@ export interface Invoice {
 
 export interface InvoiceCreate {
   invoice_no: string;
-  branch_code: string;
   customer_id: number;
   sale_rep_id: number;
-  customer_agent_id?: number;
   payment_method: string;
   cash_amount?: number;
   card_visa_amount?: number;
@@ -102,8 +98,6 @@ export interface InvoiceCreate {
   payment_adjustments?: number;
   remarks?: string;
   special?: boolean;
-  agent_commission_rate?: number;
-  agent_commission_amount?: number;
   items: InvoiceItemCreate[];
   credit_terms?: string;
   // Source quotation link

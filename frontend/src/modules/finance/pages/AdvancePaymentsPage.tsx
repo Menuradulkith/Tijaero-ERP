@@ -34,7 +34,6 @@ import { CustomerAdvancePaymentCreate } from "@/modules/finance/types";
 import {
   SupplierAdvancePaymentCreate,
 } from "@/modules/purchasing/types";
-import { useReferenceData } from "@/hooks";
 
 // Tijaero Components
 import {
@@ -50,7 +49,6 @@ import {
   SortOption,
   TDetailSkeleton,
   TExportButton,
-  TBranchFilter,
   TSupplierFilter,
   GENERIC_PAYMENT_METHOD,
   TConfirmDialog,
@@ -69,11 +67,6 @@ import { useCurrencyStore } from "@/state/currencyStore";
 import { todayISO, displayDate, formatDateTimeReadable } from "@/utils/formatters";
 
 // Types
-interface Branch {
-  branch_code: string;
-  branch_name: string;
-}
-
 interface Customer {
   id: number;
   customer_name: string;
@@ -97,7 +90,6 @@ const SORT_OPTIONS: SortOption[] = [
 const CUSTOMER_INITIAL_FORM: Partial<CustomerAdvancePaymentCreate> = {
   advance_payments_no: "",
   payment_method: "cash",
-  branch_code: "",
   payment_amount: 0,
   remarks: "",
   customer_id: 0,
@@ -113,7 +105,6 @@ const SUPPLIER_INITIAL_FORM: Partial<SupplierAdvancePaymentCreate> = {
   original_amount: 0,
   reference_number: "",
   bank_name: "",
-  branch_code: "",
   remarks: "",
 };
 
@@ -134,7 +125,6 @@ export default function AdvancePaymentsPage() {
 
   // Filter states - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterEntity, setFilterEntity] = useState<number | null>(null);
 
   // Master-detail state (generic)
@@ -153,24 +143,10 @@ export default function AdvancePaymentsPage() {
   // Form data — supplier
   const [supplierForm, setSupplierForm] = useState<Partial<SupplierAdvancePaymentCreate>>(SUPPLIER_INITIAL_FORM);
 
-  // Reference data
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches: Branch[] = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
     setFilterEntity(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // Fetch customers
   const { data: customers = [] } = useQuery({
@@ -201,13 +177,12 @@ export default function AdvancePaymentsPage() {
     isLoading: loadingCustomer,
     refetch: refetchCustomer,
   } = useQuery({
-    queryKey: ["customer-advance-payments", filterBranch, filterEntity],
+    queryKey: ["customer-advance-payments", filterEntity],
     queryFn: () =>
       advancePaymentsApi.getAll({
-        branch_code: filterBranch || undefined,
         customer_id: advanceType === "customer" ? (filterEntity || undefined) : undefined,
       }),
-    enabled: branchResolved && advanceType === "customer",
+    enabled: advanceType === "customer",
     placeholderData: (prev) => prev,
   });
 
@@ -217,13 +192,12 @@ export default function AdvancePaymentsPage() {
     isLoading: loadingSupplier,
     refetch: refetchSupplier,
   } = useQuery({
-    queryKey: ["supplier-advance-payments", filterBranch, filterEntity],
+    queryKey: ["supplier-advance-payments", filterEntity],
     queryFn: () =>
       supplierAdvancePaymentsApi.getAll({
-        branch_code: filterBranch || undefined,
         supplier_id: advanceType === "supplier" ? (filterEntity || undefined) : undefined,
       }),
-    enabled: branchResolved && advanceType === "supplier",
+    enabled: advanceType === "supplier",
     placeholderData: (prev) => prev,
   });
 
@@ -287,7 +261,6 @@ export default function AdvancePaymentsPage() {
         setCustomerForm({
           advance_payments_no: item.advance_payments_no || "",
           payment_method: item.payment_method || "cash",
-          branch_code: item.branch_code || "",
           payment_amount: Number(item.payment_amount) || 0,
           remarks: item.remarks || "",
           customer_id: item.customer_id || 0,
@@ -302,7 +275,6 @@ export default function AdvancePaymentsPage() {
           original_amount: Number(item.original_amount) || 0,
           reference_number: item.reference_number || "",
           bank_name: item.bank_name || "",
-          branch_code: item.branch_code || "",
           remarks: item.remarks || "",
         });
       }
@@ -329,11 +301,11 @@ export default function AdvancePaymentsPage() {
     setIsEditing(true);
     setTouched({});
     if (advanceType === "customer") {
-      setCustomerForm({ ...CUSTOMER_INITIAL_FORM, branch_code: defaultBranchCode || "" });
+      setCustomerForm(CUSTOMER_INITIAL_FORM);
     } else {
-      setSupplierForm({ ...SUPPLIER_INITIAL_FORM, branch_code: defaultBranchCode || "" });
+      setSupplierForm(SUPPLIER_INITIAL_FORM);
     }
-  }, [advanceType, defaultBranchCode]);
+  }, [advanceType]);
 
   // Cancel handler
   const handleCancel = useCallback(() => {
@@ -355,7 +327,6 @@ export default function AdvancePaymentsPage() {
       setSelectedItem(null);
       setIsCreating(false);
       setIsEditing(false);
-      setFilterBranch(null);
       setFilterEntity(null);
       setSearchQuery("");
       setTouched({});
@@ -453,9 +424,6 @@ export default function AdvancePaymentsPage() {
         case "customer_id":
           if (!customerForm.customer_id || customerForm.customer_id === 0) return "Customer is required";
           break;
-        case "branch_code":
-          if (!customerForm.branch_code) return "Branch is required";
-          break;
         case "payment_amount":
           if (!customerForm.payment_amount || customerForm.payment_amount <= 0) return "Amount must be greater than 0";
           break;
@@ -464,9 +432,6 @@ export default function AdvancePaymentsPage() {
       switch (fieldName) {
         case "supplier_id":
           if (!supplierForm.supplier_id || supplierForm.supplier_id === 0) return "Supplier is required";
-          break;
-        case "branch_code":
-          if (!supplierForm.branch_code) return "Branch is required";
           break;
         case "original_amount":
           if (!supplierForm.original_amount || supplierForm.original_amount <= 0) return "Amount must be greater than 0";
@@ -483,8 +448,8 @@ export default function AdvancePaymentsPage() {
 
   const isFormValid =
     advanceType === "customer"
-      ? !!(customerForm.customer_id && customerForm.customer_id > 0 && customerForm.branch_code && customerForm.payment_amount && customerForm.payment_amount > 0)
-      : !!(supplierForm.supplier_id && supplierForm.supplier_id > 0 && supplierForm.branch_code && supplierForm.original_amount && supplierForm.original_amount > 0 && supplierForm.payment_date);
+      ? !!(customerForm.customer_id && customerForm.customer_id > 0 && customerForm.payment_amount && customerForm.payment_amount > 0)
+      : !!(supplierForm.supplier_id && supplierForm.supplier_id > 0 && supplierForm.original_amount && supplierForm.original_amount > 0 && supplierForm.payment_date);
 
   const isSaving = createCustomerMutation.isPending || createSupplierMutation.isPending;
 
@@ -683,7 +648,7 @@ export default function AdvancePaymentsPage() {
         ) : advanceType === "customer" ? (
           /* ======= CUSTOMER FORM ======= */
           <>
-            <FormSection title="Customer Information" columns={2}>
+            <FormSection title="Customer Information" columns={3}>
               <Autocomplete
                 size="small"
                 options={customers}
@@ -729,26 +694,6 @@ export default function AdvancePaymentsPage() {
                     {...params}
                     label="Quotation (Optional)"
                     helperText="Link this advance to an approved quotation"
-                  />
-                )}
-              />
-              <Autocomplete
-                size="small"
-                options={branches}
-                getOptionLabel={(option: Branch) => `${option.branch_code} - ${option.branch_name}`}
-                value={branches.find((b) => b.branch_code === customerForm.branch_code) || null}
-                onChange={(_, newValue) => {
-                  setCustomerForm({ ...customerForm, branch_code: newValue?.branch_code || "" });
-                  handleBlur("branch_code");
-                }}
-                disabled={!isEditing && !isCreating}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Branch"
-                    required
-                    error={hasError("branch_code")}
-                    helperText={getFieldError("branch_code")}
                   />
                 )}
               />
@@ -806,7 +751,7 @@ export default function AdvancePaymentsPage() {
             {selectedItem && !isCreating && (
               <FormSection
                 title="Status"
-                columns={3}
+                columns={2}
                 titleAction={
                   <Tooltip title="View activity history">
                     <IconButton size="small" onClick={() => setActivityHistoryOpen(true)}>
@@ -824,13 +769,6 @@ export default function AdvancePaymentsPage() {
                     icon={selectedItem.active ? <CheckCircleIcon /> : undefined}
                   />
                 </Box>
-                <TextField
-                  label="Branch"
-                  size="small"
-                  value={selectedItem.branch_code || "-"}
-                  disabled
-                  InputProps={{ readOnly: true }}
-                />
                 <TextField
                   label="Created"
                   size="small"
@@ -856,7 +794,7 @@ export default function AdvancePaymentsPage() {
         ) : (
           /* ======= SUPPLIER FORM ======= */
           <>
-            <FormSection title="Supplier Information" columns={3}>
+            <FormSection title="Supplier Information" columns={2}>
               <Autocomplete
                 size="small"
                 options={suppliers}
@@ -874,26 +812,6 @@ export default function AdvancePaymentsPage() {
                     required
                     error={hasError("supplier_id")}
                     helperText={getFieldError("supplier_id")}
-                  />
-                )}
-              />
-              <Autocomplete
-                size="small"
-                options={branches}
-                getOptionLabel={(option: Branch) => `${option.branch_code} - ${option.branch_name}`}
-                value={branches.find((b) => b.branch_code === supplierForm.branch_code) || null}
-                onChange={(_, newValue) => {
-                  setSupplierForm({ ...supplierForm, branch_code: newValue?.branch_code || "" });
-                  handleBlur("branch_code");
-                }}
-                disabled={!isEditing && !isCreating}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Branch"
-                    required
-                    error={hasError("branch_code")}
-                    helperText={getFieldError("branch_code")}
                   />
                 )}
               />
@@ -1083,9 +1001,8 @@ export default function AdvancePaymentsPage() {
                 </ToggleButton>
               </ToggleButtonGroup>
             </Box>
-            <TSearchBar canClear={!!(searchQuery || filterBranch || filterEntity !== null)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterEntity !== null)} onClear={handleClearFilters}>
               <TSearchField label={`Search ${advanceType} advances`} value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               {advanceType === "supplier" ? (
                 <TSupplierFilter suppliers={suppliers || []} value={filterEntity} onChange={setFilterEntity} />
               ) : (

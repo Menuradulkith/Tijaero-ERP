@@ -19,6 +19,7 @@ from app.common.audit import log_audit
 from app.modules.employees.models import Employee
 from app.modules.hr.locks import lock_approval, payroll_inputs
 from app.modules.hr.scope import employee_names, not_self
+from app.common.site import MAIN_SITE
 
 LIVE = ("active", "probation", "notice_period")
 
@@ -509,30 +510,48 @@ class LeaveService:
             leave_reason=data.leave_reason,
             leave_duration=data.leave_duration,
             leave_time=data.leave_time,
-            status="pending",
+            status="draft",  # submit() sends it for approval
             created_by=user_id,
             created_at=tz.now(),
         )
         self.db.add(leave)
-        self.db.flush()   # saved together with its approval request
-        # Open approval request
-        approval = approval_service.create_approval_request(
+        self.db.commit()
+        self.db.refresh(leave)
+        return _to_leave_response(self.db, leave)
+
+    def _request_approval(self, leave: Leaves, user_id: int) -> None:
+        leave.approval_id = approval_service.create_approval_request(
             db=self.db,
             approval_type=ApprovalType.LEAVE,
             reference_id=leave.id,
             reference_no=f"LV-{leave.id}",
-            branch_code="HQ",  # leave is not branch-bound
+            branch_code=MAIN_SITE,  # leave is not branch-bound
             requested_by=user_id,
-            remarks=f"Leave request: {data.leave_type} ({data.leave_duration}d)",
-        )
-        leave.approval_id = approval.id
+            remarks=f"Leave request: {leave.leave_type} ({leave.leave_duration}d)",
+        ).id
+        leave.status = "pending"
+        leave.approved_by = leave.approved_date = leave.rejection_reason = None
+
+    def submit(self, leave_id: int, actor: User) -> schemas.Leave:
+        """Send a draft for approval. The leave rules are checked again: other leave may have been booked since it was saved."""
+        from app.modules.hr_core.service import LeavePolicyService
+
+        leave = self._locked(leave_id, actor)
+        if leave.status != "draft":
+            raise HTTPException(status_code=400, detail=f"Only a draft can be submitted for approval (this leave is {leave.status})")
+        LeavePolicyService(self.db).validate_application(
+            self._ensure_employee(leave.employee_id), leave.leave_type, leave.from_date, leave.to_date, float(leave.leave_duration),
+            leave.leave_time, ignore_leave_id=leave.id)
+        self._nopay_open(leave.leave_type, leave.from_date, leave.to_date)
+        self._request_approval(leave, actor.id)
+        self._log(leave, "submit", actor.id)
         self.db.commit()
         self.db.refresh(leave)
         return _to_leave_response(self.db, leave)
 
     def update(self, leave_id: int, data: schemas.LeaveUpdate, actor: Optional[User] = None) -> schemas.Leave:
         leave = self._locked(leave_id, actor)
-        if leave.status not in ("pending", "draft", None):
+        if leave.status not in ("draft", "pending", "rejected", None):
             raise HTTPException(status_code=400, detail="Cannot edit a processed leave request")
         update_data = data.model_dump(exclude_unset=True)
         from app.modules.hr_core.service import LeavePolicyService
@@ -550,6 +569,10 @@ class LeaveService:
         self._nopay_open(lt.code, merged["from_date"], merged["to_date"])
         update_data["leave_type"] = lt.code
         self._log(leave, "update", actor.id if actor else 0, new={k: str(v) for k, v in update_data.items() if v is not None})
+        if leave.status == "rejected":  # corrected: it goes for approval again by itself
+            for key, value in update_data.items():
+                setattr(leave, key, value)
+            self._request_approval(leave, actor.id if actor else 0)
         leave_repo.update(self.db, leave, **update_data)
         return _to_leave_response(self.db, leave)
 

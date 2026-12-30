@@ -548,7 +548,6 @@ export interface SalesStock {
   quantity: number;  // units this row represents (1 for serial)
   batch_no?: string | null;
   expiry_date?: string | null;
-  branch_code: string;
   location_id?: number;  // Current physical location (good_received_locations)
   good_received_note_id: number;
   purchasing_order_items_id: number;
@@ -574,7 +573,6 @@ export interface SalesStockCreate {
   quantity?: number;  // defaults to 1; the lot size for batch/none products
   batch_no?: string;
   expiry_date?: string;
-  branch_code: string;
   location_id?: number;  // good_received_locations_id from GRN
   good_received_note_id: number;
   purchasing_order_items_id: number;
@@ -582,13 +580,13 @@ export interface SalesStockCreate {
   status?: string;
 }
 
-// Branch-scoped KPI counters returned alongside the paginated list
+// KPI counters returned alongside the paginated list
 export interface SalesStockSummary {
   in_stock: number;
   reserved: number;
   sold_today: number;
   returned: number; // purchase returns: sent back to a supplier or waiting to go
-  in_transit: number; // item-transfer units between branches
+  in_transit: number; // item-transfer units between locations
   damaged: number; // units marked damaged
 }
 
@@ -634,7 +632,6 @@ export interface StockSummaryPaginated {
 export interface StockTrackingEventExtra {
   po_no?: string | null;
   location?: string | null;
-  branch?: string | null;
   selling_price?: number | null;
   return_price?: number | null;
   condition?: string | null;
@@ -663,7 +660,6 @@ export interface CompanyAsset {
   inventory_no: string;
   item: string;
   description?: string;
-  branch_code: string;
   asigned_to?: number;
   barcode?: string;
   warranty_month?: string;
@@ -687,7 +683,6 @@ export interface CompanyAssetCreate {
   inventory_no: string;
   item: string;
   description?: string;
-  branch_code: string;
   asigned_to?: number;
   barcode?: string;
   warranty_month?: string;

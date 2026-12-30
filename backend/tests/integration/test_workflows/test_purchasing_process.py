@@ -491,14 +491,14 @@ class TestPurchaseOrderBatchCreate:
     def test_daily_limit_counts_every_po_the_batch_would_create(
         self, db, make_branch, make_supplier, make_product
     ):
-        from app.modules.purchasing.service import DAILY_PO_LIMIT_PER_BRANCH
+        from app.modules.purchasing.service import DAILY_PO_LIMIT
 
         branch = make_branch()
         product = make_product()
         svc = service.PurchasingOrderService(db)
 
-        # Fill the branch up to one below the daily limit with ordinary POs.
-        for _ in range(DAILY_PO_LIMIT_PER_BRANCH - 1):
+        # Fill the day up to one below the daily limit with ordinary POs.
+        for _ in range(DAILY_PO_LIMIT - 1):
             svc.create_order(
                 _po_create(branch.branch_code, make_supplier().id, product.id), created_by=1
             )

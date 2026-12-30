@@ -218,15 +218,9 @@ class TestNoDelete:
         assert superclient.delete(f"{URL}{role.id}").status_code == 405
         assert superclient.get(f"{URL}{role.id}").status_code == 200
 
-    def test_branches_have_no_hard_delete(self):
-        from app.modules.branches.repository import BranchRepository
-
-        assert not hasattr(BranchRepository, "delete")
-
-    def test_there_is_no_user_or_branch_delete_route(self, superclient, make_branch, make_user):
+    def test_there_is_no_user_delete_route(self, superclient, make_user):
         user, _ = make_user()
         assert superclient.delete(f"/api/v1/users/{user.id}").status_code == 405
-        assert superclient.delete(f"/api/v1/branches/{make_branch().id}").status_code == 405
 
 
 # =============================================================== database backstop

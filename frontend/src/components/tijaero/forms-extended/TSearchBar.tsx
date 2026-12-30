@@ -5,7 +5,7 @@
  * sits at the far right. Nothing is searched while the user types or picks:
  * each field holds a draft, and clicking the icon applies them all at once.
  *
- * TSearchField, TDatePicker, TSearchableSelect, TBranchFilter, TSupplierFilter
+ * TSearchField, TDatePicker, TSearchableSelect, TSupplierFilter
  * and TStatusFilter hold their draft by themselves when placed in the bar.
  * Wrap any other control in TFilterDraft.
  *
@@ -160,7 +160,7 @@ const HELD: FilterDraftRegistry = { register: null };
 
 /**
  * Holds the draft for any controlled input in a TSearchBar. Give it an object
- * value when fields depend on each other (a branch and its locations).
+ * value when fields depend on each other (a category and its items).
  */
 export function TFilterDraft<T>({ value, onChange, children }: TFilterDraftProps<T>) {
   const [draft, setDraft] = useFilterDraft(value, onChange);

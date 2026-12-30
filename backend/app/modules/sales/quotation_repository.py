@@ -3,6 +3,7 @@ from typing import List, Optional, Tuple
 from app.core import timezone as tz
 
 from app.modules.sales.quotation_models import (
+    NOT_EXPIRING_STATUSES,
     QuoteStatus,
     QuoteType,
     SalesQuote,
@@ -18,6 +19,7 @@ from app.modules.sales.quotation_schemas import (
 )
 from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session, joinedload
+from app.common.site import MAIN_SITE, doc_prefix
 
 
 class SalesQuoteRepository:
@@ -211,7 +213,7 @@ class SalesQuoteRepository:
         prefix_type = "QT" if quote_type == QuoteType.QUOTATION.value else "PI"
         
         # Extract branch code with default
-        branch_code = branch_code or "HQ"
+        branch_code = branch_code or MAIN_SITE
         
         # Advisory lock to prevent race conditions on sequence generation
         lock_key = f"{prefix_type}-{branch_code}-{year_yy}"
@@ -223,7 +225,7 @@ class SalesQuoteRepository:
         # here would make the "-R<n>" suffix get parsed as the sequence
         # number below and silently reset next_seq to 1, colliding with an
         # existing quote.
-        pattern = f"{prefix_type}-{branch_code}-{year_yy}%"
+        pattern = f"{doc_prefix(prefix_type, branch_code)}-{year_yy}%"
         last_quote = (
             db.query(SalesQuote)
             .filter(SalesQuote.quote_no.like(pattern))
@@ -243,7 +245,7 @@ class SalesQuoteRepository:
         else:
             next_seq = 1
 
-        return f"{prefix_type}-{branch_code}-{year_yy}{next_seq:06d}"
+        return f"{doc_prefix(prefix_type, branch_code)}-{year_yy}{next_seq:06d}"
 
     def get_next_revision_number(self, db: Session, parent_quote_id: int) -> int:
         """Get next revision number for a quote"""
@@ -308,7 +310,7 @@ class SalesQuoteRepository:
         )
 
     def get_expired_quotes(self, db: Session) -> List[SalesQuote]:
-        """Get all expired quotes that haven't been marked as expired"""
+        """Quotes that are due to expire (SalesQuote.is_due_to_expire), locked for the caller."""
         today = tz.today()
 
         return (
@@ -316,19 +318,11 @@ class SalesQuoteRepository:
             .filter(
                 and_(
                     SalesQuote.valid_until < today,
-                    SalesQuote.status.notin_(
-                        [
-                            QuoteStatus.EXPIRED.value,
-                            QuoteStatus.COMPLETED.value,
-                            QuoteStatus.CANCELLED.value,
-                            QuoteStatus.REJECTED.value,
-                            QuoteStatus.SO_CREATED.value,
-                            QuoteStatus.REVISED.value,
-                            QuoteStatus.PARTIALLY_PROCESSED.value,
-                        ]
-                    ),
+                    SalesQuote.confirmed_date.is_(None),
+                    SalesQuote.status.notin_(NOT_EXPIRING_STATUSES),
                 )
             )
+            .with_for_update(skip_locked=True)
             .all()
         )
 

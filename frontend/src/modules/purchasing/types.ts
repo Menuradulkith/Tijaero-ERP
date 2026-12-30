@@ -402,7 +402,6 @@ export interface PurchasingOrder {
   id: number;
   purchasing_order_no: string;
   purchasing_invoice_no?: string;
-  branch_code: string;
   payment_method: string;
   purchasing_order_date: string;
   good_received_note_date: string;
@@ -466,7 +465,6 @@ export interface PurchasingOrderBatchResponse {
 export interface PurchasingOrderCreate {
   purchasing_order_no: string;
   purchasing_invoice_no?: string;
-  branch_code: string;
   payment_method?: string;
   purchasing_order_date: string;
   good_received_note_date: string;
@@ -482,7 +480,6 @@ export interface PurchasingOrderCreate {
 
 export interface PurchasingOrderUpdate {
   purchasing_invoice_no?: string;
-  branch_code?: string;
   payment_method?: string;
   purchasing_order_date?: string;
   good_received_note_date?: string;
@@ -505,7 +502,6 @@ export interface PurchasingReturnItem extends PurchaseLineItemFields {
   barcode?: string | null;  // null for batch/none lot returns
   quantity: number;
   purchasingreturn_id: number;
-  branch_code: string;
   added_date: string;
   sales_stock_id?: number;
   product_name?: string;
@@ -527,7 +523,6 @@ export interface LotReturnValidationRequest {
   grn_id: number;
   sales_stock_id: number;
   quantity: number;
-  branch_code?: string;  // the returning branch: the lot must be stocked there
 }
 
 export interface LotReturnValidationResponse {
@@ -559,7 +554,6 @@ export type PurchaseReturnReason = (typeof PURCHASE_RETURN_REASONS)[number];
 export interface PurchasingReturn {
   id: number;
   purchasing_return_no: string;
-  branch_code: string;
   remark?: string;  // comment
   reason?: string | null;
   goodreceivednote_id: number;
@@ -582,7 +576,6 @@ export interface PurchasingReturnWithItems extends PurchasingReturn {
 
 export interface PurchasingReturnCreate {
   purchasing_return_no?: string;  // Auto-generated if not provided
-  branch_code: string;
   remark?: string;  // comment; required when reason is "Other"
   reason?: string;
   goodreceivednote_id: number;
@@ -594,7 +587,6 @@ export interface PurchasingReturnCreate {
 export interface BarcodeValidationRequest {
   barcode: string;
   grn_id: number;
-  branch_code: string;
 }
 
 export interface BarcodeValidationStockInfo {
@@ -603,7 +595,6 @@ export interface BarcodeValidationStockInfo {
   product_id: number;
   product_name?: string;
   purchasing_price: number;
-  branch_code: string;
   status: string;
   grn_id?: number;
   grn_no?: string;
@@ -651,7 +642,6 @@ export interface GoodReceivedNote {
   cancelled_at?: string | null;
   cancel_reason?: string | null;
   remark?: string;
-  branch_code: string;
   created_date: string;
   good_received_locations_id: number;
   purchasingorders_id: number;
@@ -676,7 +666,6 @@ export interface GoodReceivedNoteCreate {
   vehicle_no?: string;
   received_by?: string;  // defaults to the posting user
   remark?: string;
-  branch_code: string;
   good_received_locations_id: number;
   purchasingorders_id: number;
 }
@@ -767,7 +756,6 @@ export interface GoodReceivedItem extends PurchaseLineItemFields {
   quantity: number;  // units this row represents (1 for serial)
   batch_no?: string | null;
   expiry_date?: string | null;
-  branch_code: string;
   active: boolean;
   created_date: string;
   purchasing_order_items_id: number;
@@ -785,7 +773,6 @@ export interface GoodReceivedItemCreate {
   quantity?: number;  // defaults to 1; the received qty for batch/none products
   batch_no?: string;
   expiry_date?: string;
-  branch_code: string;
   active: boolean;
   purchasing_order_items_id: number;
 }
@@ -794,7 +781,6 @@ export interface GoodReceivedItemCreate {
 export interface SupplierCreditsSettle {
   id: number;
   supplier_credits_settle_no: string;
-  branch_code: string;
   created_date: string;
   suppliers_id: number;
   status: "pending" | "verified" | "cancelled";
@@ -831,28 +817,12 @@ export interface SupplierCreditsSettleTransactionCreate {
 
 export interface SupplierCreditsSettleCreate {
   supplier_credits_settle_no: string;
-  branch_code: string;
   suppliers_id: number;
   transactions: SupplierCreditsSettleTransactionCreate[];
 }
 
-export interface SupplierCreditsSettleUpdate {
-  branch_code?: string;
-}
-
 export interface SupplierCreditsSettleWithTransactions extends SupplierCreditsSettle {
   transactions: SupplierCreditsSettleTransaction[];
-}
-
-// Daily PO Limit Check
-export interface DailyPOLimitCheck {
-  branch_code: string;
-  date: string;
-  count: number;
-  limit: number;
-  remaining: number;
-  can_create: boolean;
-  message: string;
 }
 
 
@@ -872,7 +842,6 @@ export interface SupplierPayment {
   payment_amount: number;
   reference_number?: string;
   bank_name?: string;
-  branch_code: string;
   payment_for: SupplierPaymentFor | string;
   invoice_reference?: string;
   remarks?: string;
@@ -896,7 +865,6 @@ export interface SupplierPaymentCreate {
   payment_amount: number;
   reference_number?: string;
   bank_name?: string;
-  branch_code: string;
   payment_for: string;
   invoice_reference?: string;
   remarks?: string;
@@ -924,7 +892,6 @@ export interface SupplierAdvancePayment {
   purchasing_order_id?: number;
   payment_voucher_id?: number;
   payment_date: string;
-  branch_code: string;
   payment_method: SupplierPaymentMethod | string;
   original_amount: number;
   applied_amount: number;
@@ -962,7 +929,6 @@ export interface SupplierAdvancePaymentCreate {
   original_amount: number;
   reference_number?: string;
   bank_name?: string;
-  branch_code: string;
   remarks?: string;
 }
 
@@ -1012,7 +978,6 @@ export interface SupplierAdvanceBalanceSummary {
 
 export interface SupplierAdvancePaymentListFilter {
   supplier_id?: number;
-  branch_code?: string;
   is_fully_applied?: boolean;
   date_from?: string;
   date_to?: string;
@@ -1038,7 +1003,6 @@ export interface ProcurementQueueItem {
   quote_item_id: number;
   quote_id: number;
   quote_no: string;
-  branch_code: string;
   supplier_id: number;
   supplier_name?: string;
   product_id: number;
@@ -1052,7 +1016,7 @@ export interface ProcurementQueueItem {
   added_date: string;
   /** Still-required qty on the quote line (quantity - converted_qty). */
   required_quantity: number;
-  /** Already-in-stock qty for this product at the quote's branch. */
+  /** Already-in-stock qty for this product in all locations. */
   available_quantity: number;
   /** Qty already ordered on a PO for this exact quote line, if any. */
   ordered_quantity: number;

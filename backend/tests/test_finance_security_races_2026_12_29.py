@@ -18,7 +18,7 @@ from app.modules.customers.models import CustomerCreditNotes
 from app.modules.finance.accounting_models import (AccountingPeriod, ChartOfAccounts, CostCenter, CustomerWriteOff, GeneralLedger,
                                                    GLPostingFailure, WriteOffLimit)
 from app.modules.finance.guards import refuse_repeat
-from app.modules.finance.models import BankDeposits, Expenses, PettyCash
+from app.modules.finance.models import BankDeposits, Expenses
 from app.modules.purchasing.models import SupplierAdvancePayment, SupplierPayment
 from app.modules.sales.models import Invoice
 from tests.integration.test_workflows.test_grn_receive_cancel import world  # noqa: F401
@@ -114,31 +114,6 @@ class TestMakerIsNotChecker:
         s = _settle(me(), w, grn["id"], 60).json()["id"]
         assert me().post(f"{PUR}/credit-settlements/{s}/verify").status_code == 403
         assert staff.admin().post(f"{PUR}/credit-settlements/{s}/verify").status_code == 200
-
-    def test_agent_commission_and_its_payment(self, db, staff, make_branch, make_customer):
-        b, other = make_branch(), make_branch()
-        inv = _sale(db, b, make_customer())
-        agent = make_customer(is_customer_agent=True)
-        perms = [("agent_commissions", a) for a in ("view", "create", "update", "delete")] + [
-            ("commission_approvals", "approve"), ("commission_payments", "view"), ("commission_payments", "create"), ("commission_payments", "update"),
-            ("commission_payment_approvals", "approve")]
-        ann, ben, far = staff(b, *perms), staff(b, *perms), staff(other, *perms)
-        body = {"customer_agent_id": agent.id, "represented_customer_id": inv.customer_id, "invoice_id": inv.id, "invoice_amount": 1000,
-                "commission_type": "AMOUNT", "commission_amount": 10}
-        com = ann().post(f"{CUS}/commissions/", json=body).json()["id"]
-        assert ann().post(f"{CUS}/commissions/{com}/approve").status_code == 403
-        assert ben().post(f"{CUS}/commissions/{com}/approve").status_code == 200
-        pay = {"customer_agent_id": agent.id, "payment_amount": 10, "payment_date": T, "payment_method": "cash", "items": [{"commission_id": com, "paid_amount": 10}]}
-        assert far().post(f"{CUS}/commissions/payments/", json={**pay, "branch_code": other.branch_code}).status_code == 404   # not their sale
-        p = ann().post(f"{CUS}/commissions/payments/", json={**pay, "branch_code": b.branch_code}).json()["id"]
-        assert ann().post(f"{CUS}/commissions/payments/{p}/verify").status_code == 403
-
-        c = far()
-        assert [c.get(f"{CUS}/commissions/{com}").status_code, c.get(f"{CUS}/commissions/payments/{p}").status_code,
-                c.post(f"{CUS}/commissions/payments/{p}/cancel").status_code] == [404] * 3
-        assert com not in [x["id"] for x in c.get(f"{CUS}/commissions/", params={"limit": 1000}).json()["items"]]
-        assert c.get(f"{CUS}/commissions/agent/{agent.id}/summary").json()["total_invoices"] == 0
-        assert ben().post(f"{CUS}/commissions/payments/{p}/verify").status_code == 200
 
     def test_one_credit_invoice_sends_the_whole_payment_for_approval(self, db, superclient, make_supplier, make_branch):
         b, s = make_branch(), make_supplier()
@@ -410,21 +385,6 @@ class TestTrail:
 
 
 class TestLocks:
-    @pytest.mark.parametrize("kind", ["petty cash", "commission"])
-    def test_database_refuses_the_second_row(self, db, make_branch, make_customer, kind):
-        from app.modules.customers.commission_models import CustomerAgentCommission
-        b, cu = make_branch(), make_customer()
-        inv = _sale(db, b, cu)
-        row = {"petty cash": lambda: PettyCash(petty_cash_no=_uid(), opening_balance=1, current_balance=1, branch_code=b.branch_code, opened_date=TODAY, status="active", created_date=tz.now()),
-               "commission": lambda: CustomerAgentCommission(invoice_id=inv.id, customer_agent_id=cu.id, represented_customer_id=cu.id, invoice_amount=1, commission_type="AMOUNT",
-                                                             commission_amount=1, status="pending")}[kind]
-        db.add(row())
-        db.flush()
-        db.add(row())
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
-
     def test_a_posting_holds_its_period_open(self, db):
         """Closing a period waits for a document being posted into it."""
         from app.modules.finance.gl_posting_service import GLPostingService

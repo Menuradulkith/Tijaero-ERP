@@ -24,8 +24,8 @@
  *   ]}
  *   actions={
  *     <>
- *       <TButton variant="outlined" onClick={handleEdit}>Edit</TButton>
  *       <TButton variant="contained" onClick={handleApprove}>Approve</TButton>
+ *       <TEditButton onClick={handleEdit} />
  *     </>
  *   }
  * />

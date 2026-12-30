@@ -516,7 +516,7 @@ class TestSalesInvoiceValidation:
         db.flush()
 
         product = make_product()
-        user, _ = make_user()
+        user, _ = make_user(branches=[branch])
         svc = SalesService()
 
         # Create three SalesStock rows for the product at this branch

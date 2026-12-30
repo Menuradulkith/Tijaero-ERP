@@ -65,7 +65,7 @@ export const notificationsApi = {
   },
 
   /**
-   * Superuser-only: scan stock and notify each branch about products at or
+   * Superuser-only: scan stock and notify users about products at or
    * below `threshold` available units. Returns a summary message.
    */
   runLowStockAlerts: async (
@@ -80,7 +80,7 @@ export const notificationsApi = {
   },
 
   /**
-   * Superuser-only: notify each branch about its unpaid customer invoices
+   * Superuser-only: notify users about unpaid customer invoices
    * (outstanding receivables). Returns a summary message.
    */
   runOutstandingPaymentAlerts: async (): Promise<{ message: string }> => {

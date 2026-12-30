@@ -21,7 +21,14 @@ export interface Customer {
   title?: string;
   email?: string;
   mobile_contact_number?: string;
-  home_contact_number?: string;
+  /** More numbers besides mobile_contact_number, the primary one. */
+  extra_contact_numbers?: string[];
+  /** The general contact person at the customer (each address can have its own). */
+  contact_person_title?: string | null;
+  contact_person_name?: string | null;
+  contact_person_designation?: string | null;
+  contact_person_phone?: string | null;
+  contact_person_email?: string | null;
   company_name?: string;
   vat_registration_number?: string;
   /** Tax treatment — see SUPPLIER_TAX_AREA (same list). */
@@ -39,20 +46,6 @@ export interface Customer {
   birthdate?: string;
   id_card_number?: string;
   passport_no?: string;
-  billing_address_line1?: string;
-  billing_address_line2?: string;
-  billing_city?: string;
-  billing_state?: string;
-  billing_postal_code?: string;
-  billing_country_id?: number;
-  shipping_address_line1?: string;
-  shipping_address_line2?: string;
-  shipping_city?: string;
-  shipping_state?: string;
-  shipping_postal_code?: string;
-  shipping_country_id?: number;
-  payment_address?: string;
-  delivery_address?: string;
   bank_details?: string;
   bank_account_name?: string;
   bank_name?: string;
@@ -70,8 +63,18 @@ export interface Customer {
   left_credit_amount?: number;
   initial_credit_amount?: number;
   active: boolean;
-  is_customer_agent: boolean;
-  commission_rate?: number;
+  /** The sales user who looks after this customer. */
+  agent_user_id?: number | null;
+  agent_name?: string | null;
+  addresses?: CustomerAddress[];
+  /** Incoterms 2020 code — see INCOTERMS. */
+  incoterm?: string | null;
+  shipment_method?: string | null;
+  /** The freight company used for this customer (not the sales agent). */
+  shipping_agent_id?: number | null;
+  shipping_agent?: ShippingAgent | null;
+  /** Other customers use this shipping agent too: its details are not edited here. */
+  shipping_agent_shared?: boolean;
   country_id?: number;
   default_currency?: string;
   date_joined: string;
@@ -83,7 +86,25 @@ export interface Customer {
   updated_by?: number;
   created_by_name?: string;
   updated_by_name?: string;
+  /** New customer that is not approved yet. Never active; approving it makes it active. */
+  is_draft?: boolean;
+  /** Submitted and waiting for approval: locked until it is approved or rejected. */
+  pending_approval?: boolean;
+  approval_id?: number | null;
+  submitted_at?: string | null;
+  submitted_by_name?: string | null;
+  /** Why it was last rejected (cleared when it is submitted again). */
+  rejection_reason?: string | null;
+  /** Tabs with required fields still empty ("Basic Info", "Address", "Payment"). */
+  missing_tabs?: string[];
 }
+
+export type CustomerStatus = "Draft" | "Pending Approval" | "Rejected" | "Active" | "Inactive";
+
+export const customerStatus = (c: Pick<Customer, "active" | "is_draft" | "pending_approval" | "rejection_reason">): CustomerStatus =>
+  c.pending_approval ? "Pending Approval" : c.is_draft ? (c.rejection_reason ? "Rejected" : "Draft") : c.active ? "Active" : "Inactive";
+
+export const CUSTOMER_STATUS_COLOR = { Draft: "warning", "Pending Approval": "info", Rejected: "error", Active: "success", Inactive: "default" } as const;
 
 export interface CustomerCreate {
   customer_type?: CustomerType;
@@ -91,7 +112,14 @@ export interface CustomerCreate {
   title?: string;
   email?: string;
   mobile_contact_number?: string;
-  home_contact_number?: string;
+  /** More numbers besides mobile_contact_number, the primary one. */
+  extra_contact_numbers?: string[];
+  /** The general contact person at the customer (each address can have its own). */
+  contact_person_title?: string | null;
+  contact_person_name?: string | null;
+  contact_person_designation?: string | null;
+  contact_person_phone?: string | null;
+  contact_person_email?: string | null;
   company_name?: string;
   vat_registration_number?: string;
   /** Tax treatment — see SUPPLIER_TAX_AREA (same list). */
@@ -109,20 +137,6 @@ export interface CustomerCreate {
   birthdate?: string;
   id_card_number?: string;
   passport_no?: string;
-  billing_address_line1?: string;
-  billing_address_line2?: string;
-  billing_city?: string;
-  billing_state?: string;
-  billing_postal_code?: string;
-  billing_country_id?: number;
-  shipping_address_line1?: string;
-  shipping_address_line2?: string;
-  shipping_city?: string;
-  shipping_state?: string;
-  shipping_postal_code?: string;
-  shipping_country_id?: number;
-  payment_address?: string;
-  delivery_address?: string;
   bank_details?: string;
   bank_account_name?: string;
   bank_name?: string;
@@ -140,8 +154,16 @@ export interface CustomerCreate {
   left_credit_amount?: number;
   initial_credit_amount?: number;
   active?: boolean;
-  is_customer_agent?: boolean;
-  commission_rate?: number;
+  agent_user_id?: number | null;
+  /** The whole list: an address type left out is removed. Leave undefined to keep them as they are. */
+  addresses?: CustomerAddress[];
+  incoterm?: string | null;
+  shipment_method?: string | null;
+  /** Pick an existing shipping agent, or enter one in shipping_agent. */
+  shipping_agent_id?: number | null;
+  shipping_agent?: ShippingAgent | null;
+  /** Form only: the Select Existing Agent toggle. */
+  shipping_agent_existing?: boolean;
   country_id?: number;
   default_currency?: string;
 }
@@ -152,7 +174,14 @@ export interface CustomerUpdate {
   title?: string;
   email?: string;
   mobile_contact_number?: string;
-  home_contact_number?: string;
+  /** More numbers besides mobile_contact_number, the primary one. */
+  extra_contact_numbers?: string[];
+  /** The general contact person at the customer (each address can have its own). */
+  contact_person_title?: string | null;
+  contact_person_name?: string | null;
+  contact_person_designation?: string | null;
+  contact_person_phone?: string | null;
+  contact_person_email?: string | null;
   company_name?: string;
   tax_registration_number?: string;
   vat_registration_number?: string;
@@ -169,20 +198,6 @@ export interface CustomerUpdate {
   birthdate?: string;
   id_card_number?: string;
   passport_no?: string;
-  billing_address_line1?: string;
-  billing_address_line2?: string;
-  billing_city?: string;
-  billing_state?: string;
-  billing_postal_code?: string;
-  billing_country_id?: number;
-  shipping_address_line1?: string;
-  shipping_address_line2?: string;
-  shipping_city?: string;
-  shipping_state?: string;
-  shipping_postal_code?: string;
-  shipping_country_id?: number;
-  payment_address?: string;
-  delivery_address?: string;
   bank_details?: string;
   bank_account_name?: string;
   bank_name?: string;
@@ -200,8 +215,16 @@ export interface CustomerUpdate {
   left_credit_amount?: number;
   initial_credit_amount?: number;
   active?: boolean;
-  is_customer_agent?: boolean;
-  commission_rate?: number;
+  agent_user_id?: number | null;
+  /** The whole list: an address type left out is removed. Leave undefined to keep them as they are. */
+  addresses?: CustomerAddress[];
+  incoterm?: string | null;
+  shipment_method?: string | null;
+  /** Pick an existing shipping agent, or enter one in shipping_agent. */
+  shipping_agent_id?: number | null;
+  shipping_agent?: ShippingAgent | null;
+  /** Form only: the Select Existing Agent toggle. */
+  shipping_agent_existing?: boolean;
   country_id?: number;
   default_currency?: string;
 }
@@ -212,7 +235,6 @@ export interface CustomerAdvancePayments {
   id: number;
   advance_payments_no: string;
   payment_method: string;
-  branch_code: string;
   payment_amount: number;
   remarks?: string;
   created_date: string;
@@ -224,7 +246,6 @@ export interface CustomerAdvancePayments {
 export interface CustomerAdvancePaymentsCreate {
   advance_payments_no: string;
   payment_method: string;
-  branch_code: string;
   payment_amount: number;
   remarks?: string;
   customer_id: number;
@@ -234,7 +255,6 @@ export interface CustomerAdvancePaymentsCreate {
 
 export interface CustomerAdvancePaymentsUpdate {
   payment_method?: string;
-  branch_code?: string;
   payment_amount?: number;
   remarks?: string;
   cheque_date?: string;
@@ -285,14 +305,12 @@ export interface CustomerCreditsSettleTransactionCreate {
 export interface CustomerCreditsSettle {
   id: number;
   customer_credits_settle_no: string;
-  branch_code: string;
   created_date: string;
   customer_id: number;
 }
 
 export interface CustomerCreditsSettleCreate {
   customer_credits_settle_no: string;
-  branch_code: string;
   customer_id: number;
   transactions: CustomerCreditsSettleTransactionCreate[];
 }
@@ -324,7 +342,6 @@ export interface CustomerSupport {
   date: string;
   job_description?: string;
   contact_person: string;
-  branch_code: string;
   assigned_user_id: number;
   customer_id?: number;
   invoice_id?: number;
@@ -336,7 +353,6 @@ export interface CustomerSupportCreate {
   date: string;
   job_description?: string;
   contact_person: string;
-  branch_code: string;
   assigned_user_id: number;
   customer_id?: number;
   invoice_id?: number;
@@ -347,7 +363,6 @@ export interface CustomerSupportUpdate {
   date?: string;
   job_description?: string;
   contact_person?: string;
-  branch_code?: string;
   assigned_user_id?: number;
   customer_id?: number;
   invoice_id?: number;
@@ -357,28 +372,50 @@ export interface CustomerSupportWithCallLogs extends CustomerSupport {
   call_logs: CustomerCallLog[];
 }
 
+/** The person to reach at one of the customer's addresses, or at the customer in general. */
 export interface CustomerContactPerson {
-  id: number;
-  customer_id: number;
-  title?: string;
+  title?: string | null;
   full_name: string;
-  designation?: string;
-  email?: string;
-  phone?: string;
+  designation?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}
+
+export const CUSTOMER_ADDRESS_TYPES = [
+  { value: "billing", label: "Billing Address" },
+  { value: "shipping", label: "Shipping Address" },
+  { value: "warehouse", label: "Warehouse Address" },
+] as const;
+
+export type CustomerAddressType = (typeof CUSTOMER_ADDRESS_TYPES)[number]["value"];
+
+/** One address per type, with the person to contact there. */
+export interface CustomerAddress {
+  address_type: CustomerAddressType;
+  /** One address of the customer is the primary one. */
   is_primary: boolean;
-  active?: boolean;
-  created_at?: string;
-  updated_at?: string;
+  address_line1?: string | null;
+  address_line2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
+  country_id?: number | null;
+  contact?: CustomerContactPerson | null;
 }
 
-export interface CustomerContactPersonCreate {
-  title?: string;
-  full_name: string;
-  designation?: string;
-  email?: string;
-  phone?: string;
-  is_primary?: boolean;
-  active?: boolean;
+/** A freight / forwarding company, shared by all customers. */
+export interface ShippingAgent {
+  /** Missing until it is saved. */
+  id?: number;
+  name: string;
+  company?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
 }
 
-export type CustomerContactPersonUpdate = Partial<CustomerContactPersonCreate>;
+/** A user who can be picked as a customer's agent. */
+export interface CustomerAgent {
+  id: number;
+  name: string;
+}

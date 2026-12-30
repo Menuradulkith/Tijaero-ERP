@@ -16,7 +16,8 @@ from app.common.base_models import AuditMixin
 
 # Transfer Note Status Constants
 class TransferNoteStatus:
-    PENDING = "pending"           # Created, waiting for approval
+    DRAFT = "draft"               # Saved, not submitted for approval yet
+    PENDING = "pending"           # Submitted, waiting for approval
     APPROVED = "approved"         # Approved by manager
     DISPATCHED = "dispatched"     # Items sent out
     IN_TRANSIT = "in_transit"     # Items in transit

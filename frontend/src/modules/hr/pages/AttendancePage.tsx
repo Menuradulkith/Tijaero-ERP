@@ -6,7 +6,7 @@
  */
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Button, Chip, IconButton, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
+import { Box, Button, IconButton, TextField, Tooltip, Typography } from "@mui/material";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import LoginIcon from "@mui/icons-material/Login";
 import LogoutIcon from "@mui/icons-material/Logout";
@@ -26,7 +26,6 @@ import {
   TButton,
   TConfirmDialog,
   TDetailSkeleton,
-  TBranchFilter,
   TStatusChip,
   TStatusFilter,
   type TFilterStatusOption,
@@ -41,9 +40,8 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
-import { attendanceApi, employeesApi } from "@/modules/hr/api";
+import { attendanceApi } from "@/modules/hr/api";
 import EmployeeSelect from "@/modules/hr/components/EmployeeSelect";
-import { branchApi } from "@/modules/branches/api";
 import type { Attendance, AttendanceCreate } from "@/modules/hr/types";
 import { formatDate } from "@/utils/formatters";
 
@@ -61,7 +59,6 @@ const fmtTime = (t?: string | null) => (t ? String(t).slice(0, 5) : "—");
 
 const INITIAL_FORM: AttendanceCreate = {
   employee_id: "",
-  branch_code: "",
   date: todayISO(),
   check_in: "",
   check_out: "",
@@ -76,7 +73,6 @@ export default function AttendancePage() {
   const canDelete = usePermission("attendance", "delete");
 
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
 
   const [dateFrom] = useState<string>(() => {
     const d = new Date();
@@ -104,7 +100,6 @@ export default function AttendancePage() {
     initialFormData: INITIAL_FORM,
     resetFormFromItem: (a) => ({
       employee_id: a.employee_id,
-      branch_code: a.branch_code,
       date: a.date,
       check_in: a.check_in ? String(a.check_in).slice(0, 5) : "",
       check_out: a.check_out ? String(a.check_out).slice(0, 5) : "",
@@ -121,7 +116,6 @@ export default function AttendancePage() {
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
   }, [setSearchQuery]);
 
   const { data: attendances, isLoading, refetch } = useQuery({
@@ -129,26 +123,10 @@ export default function AttendancePage() {
     queryFn: () => attendanceApi.getAll({ date_from: dateFrom, date_to: dateTo, limit: 500 }),
   });
 
-  const { data: employees } = useQuery({
-    queryKey: ["hr-employees-light"],
-    queryFn: () => employeesApi.getAll({ limit: 500 }),
-  });
-
-  const { data: branches } = useQuery({
-    queryKey: ["branches-light"],
-    queryFn: async () => (await branchApi.getAll(1, 200, true)).items,
-  });
-
-  const branchOptions = useMemo(
-    () => (branches || []).map((b) => ({ branch_code: b.branch_code, branch_name: b.branch_name })),
-    [branches]
-  );
-
   const filtered = useMemo(() => {
     const q = searchQuery.toLowerCase();
     const list = (attendances || []).filter((a) => {
       if (filterStatus && a.status !== filterStatus) return false;
-      if (filterBranch && a.branch_code !== filterBranch) return false;
       if (!q) return true;
       return (
         a.employee_id.toLowerCase().includes(q) ||
@@ -160,7 +138,7 @@ export default function AttendancePage() {
     // (the table's own column-header sort takes over from there).
     list.sort((a, b) => b.date.localeCompare(a.date));
     return list;
-  }, [attendances, searchQuery, filterStatus, filterBranch]);
+  }, [attendances, searchQuery, filterStatus]);
 
   const createMutation = useMutation({
     mutationFn: (d: AttendanceCreate) => attendanceApi.create(d),
@@ -201,7 +179,6 @@ export default function AttendancePage() {
       // the date and time entered on the form (empty = now, on the server)
       attendanceApi.checkIn({
         employee_id: formData.employee_id,
-        branch_code: formData.branch_code,
         date: formData.date || null,
         check_in: formData.check_in || null,
       }),
@@ -287,12 +264,9 @@ export default function AttendancePage() {
     }
   }, [isCreating, setSelectedItem, setIsCreating, setIsEditing]);
 
-  const isFormValid = !!formData.employee_id && !!formData.branch_code && !!formData.date;
+  const isFormValid = !!formData.employee_id && !!formData.date;
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const isDisabled = !isEditing && !isCreating;
-  const homeBranch =
-    (employees || []).find((e) => e.employee_id === formData.employee_id)?.branch_code
-    ?? (isCreating ? null : selectedAttendance?.employee_branch_code ?? null);
 
   // Whether we're showing a single attendance record's detail view
   // (selected or being created) instead of the browse table.
@@ -316,21 +290,6 @@ export default function AttendancePage() {
         width: 130,
         renderCell: (params: GridRenderCellParams<Attendance>) =>
           format(new Date(params.row.date), "MMM dd, yyyy"),
-      },
-      {
-        field: "branch_code",
-        header: "Branch",
-        width: 170,
-        renderCell: (params: GridRenderCellParams<Attendance>) => (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-            {params.row.branch_code}
-            {params.row.other_branch && (
-              <Tooltip title={`Home branch: ${params.row.employee_branch_code}`}>
-                <Chip label="Other branch" size="small" color="warning" variant="outlined" />
-              </Tooltip>
-            )}
-          </Box>
-        ),
       },
       {
         field: "check_in",
@@ -455,7 +414,7 @@ export default function AttendancePage() {
               variant="outlined"
               startIcon={<LoginIcon />}
               onClick={handleCheckIn}
-              disabled={!formData.employee_id || !formData.branch_code || checkInMutation.isPending}
+              disabled={!formData.employee_id || checkInMutation.isPending}
             >
               Check In
             </TButton>
@@ -480,40 +439,14 @@ export default function AttendancePage() {
           <TDetailSkeleton sections={2} fieldsPerSection={4} showHeader={false} showToolbar={false} />
         ) : (
           <>
-            <FormSection title="Attendance Details" columns={3}>
+            <FormSection title="Attendance Details" columns={2}>
               <EmployeeSelect
                 by="code"
                 value={formData.employee_id}
-                // most people work at their home branch: fill it in, it can still be changed
-                onChange={(code, emp) => setFormData({ ...formData, employee_id: code, branch_code: emp?.branch_code || formData.branch_code })}
+                onChange={(code) => setFormData({ ...formData, employee_id: code })}
                 disabled={isDisabled || !isCreating}
                 required
               />
-              <TextField
-                label="Branch"
-                size="small"
-                select
-                value={formData.branch_code}
-                onChange={(e) => setFormData({ ...formData, branch_code: e.target.value })}
-                disabled={isDisabled || !isCreating}
-                required
-                helperText={
-                  homeBranch
-                    ? homeBranch === formData.branch_code
-                      ? `Home branch: ${homeBranch}`
-                      : `Not the employee's home branch (${homeBranch}); it will be marked as another branch`
-                    : undefined
-                }
-                FormHelperTextProps={{
-                  sx: homeBranch && formData.branch_code && homeBranch !== formData.branch_code ? { color: "warning.main" } : undefined,
-                }}
-              >
-                {(branches || []).map((b) => (
-                  <MenuItem key={b.branch_code} value={b.branch_code}>
-                    {b.branch_name}
-                  </MenuItem>
-                ))}
-              </TextField>
               <TextField
                 label="Date"
                 size="small"
@@ -542,7 +475,6 @@ export default function AttendancePage() {
                 disabled={isDisabled}
                 InputLabelProps={{ shrink: true }}
               />
-              <Box />
             </FormSection>
 
             {selectedAttendance && !isCreating && (
@@ -601,9 +533,8 @@ export default function AttendancePage() {
               Back to Attendance
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
               <TSearchField label="Search by employee, date" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branchOptions} value={filterBranch} onChange={setFilterBranch} />
               <TStatusFilter label="Status" options={STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
             </TSearchBar>
           )

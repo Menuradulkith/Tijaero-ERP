@@ -423,7 +423,7 @@ class TestReservationIsolatedAcrossQuotations:
 
 
 class TestReservationRelease:
-    def test_cancelling_quote_releases_reserved_stock(
+    def test_rejecting_quote_with_its_po_releases_reserved_stock(
         self, db, make_product, make_branch, make_supplier, make_location,
         make_quote_with_item, make_po_item_for_quote, make_grn_for_po,
     ):
@@ -448,7 +448,9 @@ class TestReservationRelease:
         ).count()
         assert reserved_count == 10
 
-        sales_quote_service.cancel_quote(db, quote.id, reason="test cancel")
+        quote.status = "sent"  # waiting for the customer's answer
+        db.flush()
+        sales_quote_service.reject_quote(db, quote.id, reason="too expensive", cancel_linked_po=True)
 
         available_count = db.query(SalesStock).filter(
             SalesStock.reserved_for_quote_item_id == item.id,

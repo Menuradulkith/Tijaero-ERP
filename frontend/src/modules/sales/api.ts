@@ -74,6 +74,12 @@ export const salesApi = {
     return response.data;
   },
 
+  // Send a draft credit order for approval
+  submit: async (id: number) => {
+    const response = await apiClient.post<InvoiceWithItems>(`/sales/${id}/submit`);
+    return response.data;
+  },
+
   // Cancel an invoice and restore stock
   cancel: async (id: number) => {
     const response = await apiClient.post<InvoiceWithItems>(`/sales/${id}/cancel`);
@@ -81,10 +87,8 @@ export const salesApi = {
   },
 
   // Get sales statistics
-  getStatistics: async (branchCode?: string) => {
-    const response = await apiClient.get<SalesStats>("/sales/statistics", {
-      params: branchCode ? { branch_code: branchCode } : undefined,
-    });
+  getStatistics: async () => {
+    const response = await apiClient.get<SalesStats>("/sales/statistics");
     return response.data;
   },
 
@@ -93,7 +97,6 @@ export const salesApi = {
     page?: number;
     pageSize?: number;
     search?: string;
-    branchCode?: string;
     status?: string;
     sortBy?: string;
     sortDesc?: boolean;
@@ -103,7 +106,6 @@ export const salesApi = {
         page: params.page || 1,
         page_size: params.pageSize || 50,
         search: params.search || undefined,
-        branch_code: params.branchCode || undefined,
         status: params.status || undefined,
         sort_by: params.sortBy || "created_date",
         sort_desc: params.sortDesc !== false,
@@ -115,7 +117,7 @@ export const salesApi = {
   // OPTIMIZED: Get invoices by customer - now uses server-side filtering
   getByCustomer: async (customerId: number, skip = 0) => fetchAllRows<Invoice>(`/sales/by-customer/${customerId}`, {}, skip),
 
-  // Get recent sales for a customer (last 5 from any branch)
+  // Get recent sales for a customer (last 5)
   getRecentByCustomer: async (customerId: number, limit = 5) => {
     const response = await apiClient.get<InvoiceWithItems[]>(`/sales/customer/${customerId}/recent`, {
       params: { limit },

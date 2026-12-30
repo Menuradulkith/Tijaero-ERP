@@ -1022,6 +1022,7 @@ CASHBOOK_SOURCES: Dict[str, tuple] = {
         "SELECT e.name_with_initials FROM reimbursements r JOIN employees e ON e.employee_id = r.employee_id "
         "WHERE r.id = :id",
     ),
+    # Agent commissions were removed (s162); payments posted before that still show under their own type.
     "CommissionPayment": ("commission_payment", "commission_payments", None),
     "PettyCashFund": ("petty_cash", "petty_cash", None),
     "PettyCashTransaction": ("petty_cash", "petty_cash_transaction", None),

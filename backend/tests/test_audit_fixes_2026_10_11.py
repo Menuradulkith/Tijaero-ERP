@@ -32,7 +32,7 @@ def test_text_that_merely_spells_a_nul_escape_is_accepted(superclient):
     assert r.status_code != 422 or "NUL" not in r.text
 
 
-# --- the two contact numbers stay different on a partial update ------------------
+# --- the contact numbers stay different on a partial update ------------------
 def test_customer_partial_update_cannot_copy_the_other_number(superclient):
     body = {
         "customer_type": "business", "company_name": f"QA Co {_u()}", "customer_name": f"QA Co {_u()}",
@@ -42,10 +42,10 @@ def test_customer_partial_update_cannot_copy_the_other_number(superclient):
     assert created.status_code == 201, created.text
     cid = created.json()["id"]
 
-    same = superclient.put(f"{API}/customers/{cid}", json={"home_contact_number": "0771234567"})
+    same = superclient.put(f"{API}/customers/{cid}", json={"extra_contact_numbers": ["0771234567"]})
     assert same.status_code == 422, same.text
 
-    other = superclient.put(f"{API}/customers/{cid}", json={"home_contact_number": "+94712345678"})
+    other = superclient.put(f"{API}/customers/{cid}", json={"extra_contact_numbers": ["+94712345678"]})
     assert other.status_code == 200, other.text
 
 
@@ -101,8 +101,3 @@ def test_editing_another_branchs_user_is_403(api, scoped):
 
 
 # --- branches: only a branch's own members may edit it -----------------------------
-def test_editing_another_branch_is_403(api, make_user, make_branch):
-    mine, theirs = make_branch(), make_branch()
-    _manager, token = make_user(permissions=[("branches", "update")], branches=[mine])
-    r = api(token).put(f"{API}/branches/{theirs.id}", json={"branch_name": "Renamed by outsider"})
-    assert r.status_code == 403, r.text

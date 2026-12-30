@@ -18,7 +18,6 @@ This section documents all recurring duties an accountant must perform inside Ti
 | 2 | **Review & Approve Sales Invoices** | `Sales > Invoices` | Confirm all dispatched goods have a posted invoice. Approve credit sales. |
 | 3 | **Post Customer Payments** | `Sales > Debtors > Payments` | Apply cash/bank receipts against open debtors (`1110`). |
 | 4 | **Post Supplier Payments** | `Purchasing > Invoices > Pay` | Settle purchase invoices and reduce AP (`2010`). |
-| 5 | **Verify Agent Commission Approvals** | `Sales > Approvals > Commission Approvals` | Approve/decline pending commissions. Once approved, pay via `Sales > Agent Commissions`. |
 | 6 | **Review Automated GL Entries** | `Finance > Accounting > Journal Entries` | Scan newly auto-posted entries for errors. Use `Correct` if needed. |
 | 7 | **Check Bank/Transfer Deposits** | `Finance > Cash & Banking > Bank Transfers` | Record any bank deposits from till (`Dr 1020 / Cr 1010`). |
 
@@ -169,7 +168,6 @@ These codes are the **built-in defaults**. **Finance > Accounting > Accounting S
 | **Expense Payment** | `5xxx` Relevant Expense Account | `1010`/`1020` Cash/Bank |
 | **Employee Reimbursement** | `5xxx` Relevant Expense Account | `1010`/`1020` Cash/Bank |
 | **Payroll Processing** | `5110` Salary Expense | `1010`/`1020` Cash/Bank (or `2110` Payable) |
-| **Agent Commission Payment** | `5150` Commission Expense | `1010`/`1020` Cash/Bank |
 
 ### Banking & Treasury
 | Action | Debit (Dr.) | Credit (Cr.) |

@@ -19,7 +19,6 @@ export {
   REFERENCE_DATA_PRESETS,
   type ReferenceDataType,
   type ReferenceDataResponse,
-  type BranchRef,
   type CategoryRef,
   type BrandRef,
   type LocationRef,

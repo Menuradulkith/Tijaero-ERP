@@ -165,7 +165,8 @@ class UserCreate(UserBase):
     password: str = Field(..., min_length=8, max_length=128, description="Password policy: see app.core.password_policy")
     employee_id: _EmployeeId
     date_joined: Optional[date] = None
-    branch_ids: List[_Id] = Field(..., min_length=1)
+    # Not asked on the screens any more: empty means the company's one site.
+    branch_ids: List[_Id] = Field(default_factory=list)
     primary_branch_id: Optional[_Id] = None
     group_ids: List[_Id] = Field(..., min_length=1)
 
@@ -180,7 +181,7 @@ class UserCreate(UserBase):
     @classmethod
     def primary_branch_must_be_assigned(cls, value: Optional[int], info) -> Optional[int]:
         branch_ids = info.data.get("branch_ids")
-        if value is not None and branch_ids is not None and value not in branch_ids:
+        if value is not None and branch_ids and value not in branch_ids:
             raise ValueError("Primary branch must be one of the assigned branches")
         return value
 

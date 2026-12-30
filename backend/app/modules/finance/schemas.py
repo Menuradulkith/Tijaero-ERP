@@ -11,6 +11,7 @@ from app.core.money import MoneyIn, PositiveMoneyIn
 # Create/update (input) models cap money at MAX_MONEY and reject NaN/Infinity;
 # the *Base and response models stay lenient so legacy rows still serialise.
 from app.common.enums import DocumentStatus, PaymentStatus, ExpenseStatus
+from app.common.site import MAIN_SITE
 
 
 def _blank_to_none(v):
@@ -30,7 +31,7 @@ NonBlankName = Optional[Annotated[str, StringConstraints(strip_whitespace=True, 
 class BankDepositBase(BaseModel):
     deposits_amount: Decimal
     remarks: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     bank_name: Optional[str] = None
     payment_for: Optional[str] = None
     invoice_no: Optional[str] = None
@@ -73,7 +74,7 @@ CHEQUE_DATE_WINDOW_DAYS = 366
 
 class ChequePaymentBase(BaseModel):
     cheque_number: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     from_party: str = Field(alias="from")
     bank: str
     amount: Decimal
@@ -113,7 +114,7 @@ class ChequePayment(ChequePaymentBase, TijaeroBaseSchema):
 class CustomerAdvancePaymentBase(BaseModel):
     customer_id: int
     payment_method: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     payment_amount: Decimal
     remarks: Optional[str] = None
     cheque_date: date
@@ -175,7 +176,7 @@ class ExpenseBase(BaseModel):
     invoice_attachment: Optional[str] = None
     remarks: Optional[str] = None
     bill_reference: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     account_code: Optional[str] = None
     cost_center: Optional[str] = None
 
@@ -281,7 +282,7 @@ class CustomerCreditsSettleTransaction(CustomerCreditsSettleTransactionBase, Tij
 
 class CustomerCreditsSettleBase(BaseModel):
     customer_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
 
 class CustomerCreditsSettleCreate(CustomerCreditsSettleBase):
     transactions: List[CustomerCreditsSettleTransactionCreate]
@@ -429,7 +430,7 @@ class CashbookReport(BaseModel):
 class PettyCashFundCreate(BaseModel):
     """Open a new petty cash fund"""
     opening_balance: PositiveMoneyIn
-    branch_code: str
+    branch_code: str = MAIN_SITE
     opened_by: Optional[int] = None
     remarks: Optional[str] = None
 
@@ -439,7 +440,7 @@ class PettyCashFundResponse(TijaeroBaseSchema):
     opening_balance: Decimal
     current_balance: Decimal
     closing_balance: Optional[Decimal] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     opened_by: Optional[int] = None
     opened_date: date
     status: str
@@ -491,7 +492,7 @@ class PettyCashTransactionResponse(TijaeroBaseSchema):
     description: Optional[str] = None
     transaction_date: date
     recorded_by: Optional[int] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     remarks: Optional[str] = None
     created_date: datetime
 
@@ -525,7 +526,7 @@ class PettyCashSummary(BaseModel):
     """Summary of a petty cash fund"""
     fund_id: int
     petty_cash_no: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     status: str
     opening_balance: Decimal
     current_balance: Decimal
@@ -570,7 +571,7 @@ class CreditPaymentResponse(CreditPaymentBase, TijaeroBaseSchema):
 class CashPaymentResponse(TijaeroBaseSchema):
     id: int
     invoice_no: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     amount: Decimal
     customer_id: int
     customer_name: Optional[str] = None

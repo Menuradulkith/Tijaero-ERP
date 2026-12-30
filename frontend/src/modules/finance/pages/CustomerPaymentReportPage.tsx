@@ -40,7 +40,6 @@ import {
   TDatePicker,
   TSearchBar,
   TFilterDraft,
-  TBranchFilter,
   TAutocomplete,
 } from "@/components/tijaero";
 import {
@@ -55,14 +54,13 @@ import {
   OutstandingDocumentSummary,
 } from "@/modules/customers/api";
 import { Customer } from "@/modules/customers/types";
-import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { escapeHtml } from "@/utils/escapeHtml";
 import { todayISO, localDateISO, displayDate, formatDateTimeReadable } from "@/utils/formatters";
 
-type SortField = "date" | "customer_name" | "amount" | "branch_code" | "payment_method";
+type SortField = "date" | "customer_name" | "amount" | "payment_method";
 type SortDir = "asc" | "desc";
-type OutSortField = "invoice_date" | "customer_name" | "balance_due" | "days_overdue" | "branch_code";
+type OutSortField = "invoice_date" | "customer_name" | "balance_due" | "days_overdue";
 
 export default function CustomerPaymentReportPage() {
   const navigate = useNavigate();
@@ -82,7 +80,6 @@ export default function CustomerPaymentReportPage() {
   const [dateFrom, setDateFrom] = useState(defaultFrom);
   const [dateTo, setDateTo] = useState(defaultTo);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [selectedBranch, setSelectedBranch] = useState<string>("all");
 
   // Data
   const [items, setItems] = useState<CustomerPaymentReportItem[]>([]);
@@ -104,9 +101,6 @@ export default function CustomerPaymentReportPage() {
   const [sortField, setSortField] = useState<SortField>("date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
-  // Reference data
-  const { filteredBranches: branches = [] } = useReferenceData(["branches"]);
-
   // Load customers for autocomplete
   useEffect(() => {
     customersApi.getAll().then((data) => {
@@ -122,7 +116,6 @@ export default function CustomerPaymentReportPage() {
       if (dateFrom) params.date_from = dateFrom;
       if (dateTo) params.date_to = dateTo;
       if (selectedCustomer) params.customer_id = selectedCustomer.id;
-      if (selectedBranch !== "all") params.branch_code = selectedBranch;
 
       const data = await customersApi.getPaymentReport(params as any);
       setItems(data.items);
@@ -134,7 +127,7 @@ export default function CustomerPaymentReportPage() {
     } finally {
       setLoading(false);
     }
-  }, [dateFrom, dateTo, selectedCustomer, selectedBranch]);
+  }, [dateFrom, dateTo, selectedCustomer]);
 
   useEffect(() => {
     fetchReport();
@@ -146,7 +139,6 @@ export default function CustomerPaymentReportPage() {
       setOutLoading(true);
       const params: Record<string, string | number> = {};
       if (selectedCustomer) params.customer_id = selectedCustomer.id;
-      if (selectedBranch !== "all") params.branch_code = selectedBranch;
       const data = await customersApi.getOutstandingDocuments(params as any);
       setOutItems(data.items);
       setOutSummary(data.summary);
@@ -157,7 +149,7 @@ export default function CustomerPaymentReportPage() {
     } finally {
       setOutLoading(false);
     }
-  }, [selectedCustomer, selectedBranch]);
+  }, [selectedCustomer]);
 
   useEffect(() => {
     if (activeTab === 1) fetchOutstanding();
@@ -177,9 +169,6 @@ export default function CustomerPaymentReportPage() {
           break;
         case "amount":
           cmp = a.amount - b.amount;
-          break;
-        case "branch_code":
-          cmp = (a.branch_code || "").localeCompare(b.branch_code || "");
           break;
         case "payment_method":
           cmp = (a.payment_method || "").localeCompare(b.payment_method || "");
@@ -213,7 +202,6 @@ export default function CustomerPaymentReportPage() {
         case "customer_name": cmp = a.customer_name.localeCompare(b.customer_name); break;
         case "balance_due": cmp = a.balance_due - b.balance_due; break;
         case "days_overdue": cmp = a.days_overdue - b.days_overdue; break;
-        case "branch_code": cmp = (a.branch_code || "").localeCompare(b.branch_code || ""); break;
       }
       return outSortDir === "asc" ? cmp : -cmp;
     });
@@ -233,16 +221,16 @@ export default function CustomerPaymentReportPage() {
   const handleExportCSV = () => {
     if (activeTab === 1) {
       // Outstanding documents CSV
-      const headers = ["Invoice No.", "Date", "Customer", "Credit Amount", "Paid", "Balance Due", "Due Date", "Days Overdue", "Overdue", "Branch"];
+      const headers = ["Invoice No.", "Date", "Customer", "Credit Amount", "Paid", "Balance Due", "Due Date", "Days Overdue", "Overdue"];
       const rows = sortedOutItems.map((item) => [
         item.invoice_no, item.invoice_date, item.customer_name,
         item.credit_amount.toFixed(2), item.paid_amount.toFixed(2), item.balance_due.toFixed(2),
-        item.due_date, item.days_overdue.toString(), item.is_overdue ? "Yes" : "No", item.branch_code,
+        item.due_date, item.days_overdue.toString(), item.is_overdue ? "Yes" : "No",
       ]);
       exportToCSV({ filename: "customer_outstanding_documents", headers, rows });
       return;
     }
-    const headers = ["Date", "Customer", "Document No.", "Invoice(s)", "Payment Method", "Amount", "Branch", "Remarks"];
+    const headers = ["Date", "Customer", "Document No.", "Invoice(s)", "Payment Method", "Amount", "Remarks"];
     const rows = sortedItems.map((item) => [
       item.date,
       item.customer_name,
@@ -250,7 +238,6 @@ export default function CustomerPaymentReportPage() {
       item.invoice_refs,
       item.payment_method,
       item.amount.toFixed(2),
-      item.branch_code,
       item.remarks,
     ]);
     exportToCSV({
@@ -304,7 +291,6 @@ export default function CustomerPaymentReportPage() {
     <div class="detail-item"><div class="label">Customer</div><div class="value">${escapeHtml(item.customer_name)}</div></div>
     <div class="detail-item"><div class="label">Payment Method</div><div class="value">${escapeHtml(item.payment_method || "-")}</div></div>
     <div class="detail-item"><div class="label">Invoice(s)</div><div class="value">${escapeHtml(item.invoice_refs || "-")}</div></div>
-    <div class="detail-item"><div class="label">Branch</div><div class="value">${escapeHtml(item.branch_code || "-")}</div></div>
     ${item.remarks ? `<div class="detail-item" style="grid-column: span 2;"><div class="label">Remarks</div><div class="value">${escapeHtml(item.remarks)}</div></div>` : ""}
   </div>
   <div class="footer">
@@ -387,7 +373,6 @@ export default function CustomerPaymentReportPage() {
         <th>Invoice(s)</th>
         <th>Method</th>
         <th class="text-right">Amount (${currencySymbol})</th>
-        <th>Branch</th>
         <th>Remarks</th>
       </tr>
     </thead>
@@ -400,14 +385,13 @@ export default function CustomerPaymentReportPage() {
           <td>${escapeHtml(item.invoice_refs)}</td>
           <td>${escapeHtml(item.payment_method)}</td>
           <td class="text-right"><strong>${fmtLKR(item.amount)}</strong></td>
-          <td>${escapeHtml(item.branch_code)}</td>
           <td>${escapeHtml(item.remarks || "-")}</td>
         </tr>
       `).join("")}
       <tr class="totals-row">
         <td colspan="5" style="text-align: right;">TOTAL:</td>
         <td class="text-right">${currencySymbol} ${fmtLKR(summary?.total_amount || 0)}</td>
-        <td colspan="2"></td>
+        <td></td>
       </tr>
     </tbody>
   </table>
@@ -493,21 +477,19 @@ export default function CustomerPaymentReportPage() {
         </Tabs>
       </Box>
 
-      {/* Filters — shared between tabs (customer & branch apply to both; date only for payments) */}
+      {/* Filters — shared between tabs (customer applies to both; date only for payments) */}
       <Box sx={{ mx: 2, mt: 1 }}>
         <TSearchBar
           canClear={
             dateFrom !== defaultFrom ||
             dateTo !== defaultTo ||
             !!selectedCustomer ||
-            selectedBranch !== "all" ||
             outOverdueOnly
           }
           onClear={() => {
             setDateFrom(defaultFrom);
             setDateTo(defaultTo);
             setSelectedCustomer(null);
-            setSelectedBranch("all");
             setOutOverdueOnly(false);
           }}
         >
@@ -519,11 +501,6 @@ export default function CustomerPaymentReportPage() {
             getOptionLabel={(o) => o.customer_name}
             value={selectedCustomer}
             onChange={(v) => setSelectedCustomer(v as Customer | null)}
-          />
-          <TBranchFilter
-            branches={branches}
-            value={selectedBranch === "all" ? null : selectedBranch}
-            onChange={(v) => setSelectedBranch(v ?? "all")}
           />
           {activeTab === 1 && (
             <TFilterDraft value={outOverdueOnly} onChange={setOutOverdueOnly}>
@@ -592,7 +569,6 @@ export default function CustomerPaymentReportPage() {
                         <TableCell>Invoice(s)</TableCell>
                         <TableCell><TableSortLabel active={sortField === "payment_method"} direction={sortField === "payment_method" ? sortDir : "asc"} onClick={() => handleSort("payment_method")}>Method</TableSortLabel></TableCell>
                         <TableCell align="right"><TableSortLabel active={sortField === "amount"} direction={sortField === "amount" ? sortDir : "asc"} onClick={() => handleSort("amount")}>{`Amount (${currencySymbol})`}</TableSortLabel></TableCell>
-                        <TableCell><TableSortLabel active={sortField === "branch_code"} direction={sortField === "branch_code" ? sortDir : "asc"} onClick={() => handleSort("branch_code")}>Branch</TableSortLabel></TableCell>
                         <TableCell>Remarks</TableCell>
                         <TableCell align="center">Print</TableCell>
                       </TableRow>
@@ -606,7 +582,6 @@ export default function CustomerPaymentReportPage() {
                           <TableCell>{item.invoice_refs}</TableCell>
                           <TableCell><TChip label={item.payment_method} size="small" color="info" variant="outlined" /></TableCell>
                           <TableCell align="right" sx={{ fontWeight: 600 }}>{fmtLKR(item.amount)}</TableCell>
-                          <TableCell>{item.branch_code}</TableCell>
                           <TableCell sx={{ maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={item.remarks || ""}>{item.remarks || "-"}</TableCell>
                           <TableCell align="center"><Button size="small" variant="text" sx={{ minWidth: 32 }} onClick={() => handlePrintRow(item)}><PrintIcon fontSize="small" /></Button></TableCell>
                         </TableRow>
@@ -680,7 +655,6 @@ export default function CustomerPaymentReportPage() {
                         <TableCell align="right"><TableSortLabel active={outSortField === "balance_due"} direction={outSortField === "balance_due" ? outSortDir : "asc"} onClick={() => handleOutSort("balance_due")}>Balance Due</TableSortLabel></TableCell>
                         <TableCell>Due Date</TableCell>
                         <TableCell align="center"><TableSortLabel active={outSortField === "days_overdue"} direction={outSortField === "days_overdue" ? outSortDir : "asc"} onClick={() => handleOutSort("days_overdue")}>Overdue</TableSortLabel></TableCell>
-                        <TableCell><TableSortLabel active={outSortField === "branch_code"} direction={outSortField === "branch_code" ? outSortDir : "asc"} onClick={() => handleOutSort("branch_code")}>Branch</TableSortLabel></TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -700,7 +674,6 @@ export default function CustomerPaymentReportPage() {
                               <TChip label="Current" size="small" color="success" variant="outlined" />
                             )}
                           </TableCell>
-                          <TableCell>{item.branch_code}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

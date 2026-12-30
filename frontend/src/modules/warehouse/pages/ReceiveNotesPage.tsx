@@ -40,7 +40,6 @@ import useReferenceData from "@/hooks/useReferenceData";
 import {
   TChip,
   MasterDetailLayout,
-  TBranchFilter,
   TStatusFilter,
   TDataGrid,
   type TDataGridColumn,
@@ -117,8 +116,8 @@ export default function ReceiveNotesPage() {
   const submittingRef = useRef(false);
 
   // Reference data
-  const { filteredBranches } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
+  const { data: refData } = useReferenceData(["locations"]);
+  const locations = refData?.locations || [];
 
   // State
   const [selectedIRN, setSelectedIRN] = useState<ItemReceiveNote | null>(null);
@@ -126,10 +125,10 @@ export default function ReceiveNotesPage() {
   const [activeStep, setActiveStep] = useState(0);
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const canCreateReceiveNote = usePermission("receive_notes", "create");
-  const [branchFilter, setBranchFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Create Mode State
+  const [receivingLocationId, setReceivingLocationId] = useState<number | null>(null);
   const [selectedITN, setSelectedITN] = useState<ItemTransferNoteWithItems | null>(null);
   const [receivedItems, setReceivedItems] = useState<ReceivedItem[]>([]);
   const [useBarcodeScanning, setUseBarcodeScanning] = useState(true);
@@ -137,18 +136,17 @@ export default function ReceiveNotesPage() {
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [notes, setNotes] = useState("");
 
-  // Reset selection when branch filter changes during creation
+  // Reset selection when the receiving location changes during creation
   useEffect(() => {
     if (!isCreating) return;
     setSelectedITN(null);
     setReceivedItems([]);
     setActiveStep(0);
-  }, [branchFilter, isCreating]);
+  }, [receivingLocationId, isCreating]);
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setStatusFilter(null);
-    setBranchFilter("");
   }, []);
 
   // Fetch Item Receive Notes
@@ -158,12 +156,11 @@ export default function ReceiveNotesPage() {
     error: irnError,
     refetch: refetchIRNs,
   } = useQuery({
-    queryKey: ["itemReceiveNotes", statusFilter, branchFilter],
+    queryKey: ["itemReceiveNotes", statusFilter],
     queryFn: async () => {
       try {
         const response = await receiveNotesApi.getAll({
           approved_status: statusFilter ? (statusFilter === "approved" ? 1 : 0) : undefined,
-          to_location_branch: branchFilter || undefined,
           skip: 0,
           limit: 100,
         });
@@ -176,13 +173,13 @@ export default function ReceiveNotesPage() {
 
   // Fetch Available Transfer Notes (dispatched, not yet fully received)
   const { data: availableITNs, isLoading: isLoadingITNs } = useQuery<ItemTransferNoteWithItems[]>({
-    queryKey: ["availableTransferNotes", branchFilter],
+    queryKey: ["availableTransferNotes", receivingLocationId],
     queryFn: async () => {
       try {
         const response = await transferNotesApi.getAll({
           skip: 0,
           limit: 100,
-          to_location_branch: branchFilter || undefined,
+          to_location_id: receivingLocationId ?? undefined,
         });
         // An approved note must be dispatched before it can be received
         const receivable = (Array.isArray(response) ? response : []).filter((note) =>
@@ -262,6 +259,7 @@ export default function ReceiveNotesPage() {
   const handleNewIRN = useCallback(() => {
     setSelectedIRN(null);
     setIsCreating(true);
+    setReceivingLocationId(null);
     setActiveStep(0);
     setSelectedITN(null);
     setReceivedItems([]);
@@ -569,16 +567,16 @@ export default function ReceiveNotesPage() {
             <Box sx={{ maxWidth: 360, mb: 2 }}>
               <Autocomplete
                 size="small"
-                options={branches}
-                value={branches.find((b) => b.branch_code === branchFilter) || null}
-                getOptionLabel={(option) => `${option.branch_name} (${option.branch_code})`}
-                isOptionEqualToValue={(option, value) => option.branch_code === value.branch_code}
-                onChange={(_, value) => setBranchFilter(value?.branch_code || "")}
+                options={locations}
+                value={locations.find((l) => l.id === receivingLocationId) || null}
+                getOptionLabel={(option) => option.name || ""}
+                isOptionEqualToValue={(option, value) => option.id === value.id}
+                onChange={(_, value) => setReceivingLocationId(value?.id ?? null)}
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    label="Receiving Branch"
-                    placeholder="Search branch"
+                    label="Receiving Location"
+                    placeholder="All locations"
                   />
                 )}
               />
@@ -1268,15 +1266,9 @@ export default function ReceiveNotesPage() {
             Back to Item Receive Notes
           </Button>
         ) : (
-          <TSearchBar canClear={!!(searchQuery || statusFilter || branchFilter)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || statusFilter)} onClear={handleClearFilters}>
             <TSearchField label="Search receive notes" value={searchQuery} onChange={setSearchQuery} />
             <TStatusFilter label="Status" options={STATUS_FILTER_OPTIONS} value={statusFilter} onChange={setStatusFilter} />
-            <TBranchFilter
-              label="Branch"
-              branches={branches}
-              value={branchFilter || null}
-              onChange={(value) => setBranchFilter(value || "")}
-            />
           </TSearchBar>
         )
       }

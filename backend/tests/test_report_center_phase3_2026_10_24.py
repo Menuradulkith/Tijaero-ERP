@@ -61,7 +61,7 @@ class TestStock:
         expected = sum((Decimal(str(i["total_value"])) for i in summary["items"]), Decimal("0"))
         assert _metric(_run(superclient, "inventory.valuation"), "Stock value") == expected
 
-    @pytest.mark.parametrize("group_by", ["product", "product_branch", "category", "brand", "branch"])
+    @pytest.mark.parametrize("group_by", ["product", "category", "brand"])
     def test_every_grouping_gives_the_same_total(self, superclient, group_by):
         base = _metric(_run(superclient, "inventory.valuation"), "Stock value")
         assert _metric(_run(superclient, "inventory.valuation", {"group_by": group_by}), "Stock value") == base

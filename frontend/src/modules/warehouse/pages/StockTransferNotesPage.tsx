@@ -1,5 +1,5 @@
 /**
- * StockTransferNotesPage - Manage stock transfers between branches
+ * StockTransferNotesPage - Manage stock transfers between locations
  */
 
 import { Box, Typography, Paper } from "@mui/material";
@@ -15,7 +15,7 @@ export default function StockTransferNotesPage() {
             Transfer Notes
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Create and manage stock transfers between branches
+            Create and manage stock transfers between locations
           </Typography>
         </Box>
       </Box>
@@ -25,7 +25,7 @@ export default function StockTransferNotesPage() {
           Coming Soon
         </Typography>
         <Typography color="text.secondary">
-          This page will allow you to create transfer notes to move stock between branches.
+          This page will allow you to create transfer notes to move stock between locations.
         </Typography>
       </Paper>
     </Box>

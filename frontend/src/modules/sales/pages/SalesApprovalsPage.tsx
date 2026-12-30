@@ -1,8 +1,7 @@
 /**
  * Sales Approvals Page
  * 
- * Overview page for sales approval workflows including SO Approvals,
- * Return Approvals, and Commission Approvals.
+ * Overview page for the sales approval workflows (customers and sales orders).
  * Follows the same pattern as Finance ApprovalsPage.
  */
 
@@ -10,8 +9,8 @@ import { Box, Grid, Paper, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import {
   FactCheck as ApprovalIcon,
+  PeopleAlt as CustomerIcon,
   PointOfSale as SOIcon,
-  MonetizationOn as CommissionIcon,
 } from "@mui/icons-material";
 
 // Tijaero Components
@@ -27,18 +26,18 @@ interface ApprovalCard {
 
 const approvalTypes: ApprovalCard[] = [
   {
+    title: "Customer Approvals",
+    description: "Review and approve new customers",
+    icon: <CustomerIcon sx={{ fontSize: 48 }} />,
+    path: "/sales/approvals/customer-approvals",
+    color: "info",
+  },
+  {
     title: "Sales Order Approvals",
     description: "Review and approve pending sales orders",
     icon: <SOIcon sx={{ fontSize: 48 }} />,
     path: "/sales/approvals/so-approvals",
     color: "primary",
-  },
-  {
-    title: "Commission Approvals",
-    description: "Review and approve agent commission claims",
-    icon: <CommissionIcon sx={{ fontSize: 48 }} />,
-    path: "/sales/approvals/commission-approvals",
-    color: "success",
   },
 ];
 
@@ -50,7 +49,7 @@ export default function SalesApprovalsPage() {
       {/* Page Header */}
       <TPageHeader
         title="Sales Approvals"
-        subtitle="Manage sales order and commission approvals"
+        subtitle="Manage customer and sales order approvals"
         icon={<ApprovalIcon />}
       />
 

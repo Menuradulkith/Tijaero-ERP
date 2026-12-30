@@ -37,7 +37,6 @@ import {
   SearchableList,
   SelectableListItem,
   type SortOption,
-  TBranchFilter,
   TConfirmDialog,
   TDetailSkeleton,
   TRemarkField,
@@ -50,7 +49,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { usePermission } from "@/auth/permissions";
 import { useAuthStore } from "@/state/authStore";
 import { expensesApi } from "@/modules/finance/api";
@@ -92,7 +90,6 @@ export default function ExpenseApprovalsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [sortField, setSortField] = useState("created_date");
   const [filterStatus, setFilterStatus] = useState<string | null>("submitted");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
 
   // Activity History is opened on demand from a detail icon next to the
@@ -104,36 +101,20 @@ export default function ExpenseApprovalsPage() {
   const [rejectReason, setRejectReason] = useState("");
   const approveDialog = useTConfirmDialog();
 
-  // Ref data
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
   }, []);
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // ─── Data Fetching ─────────────────────────────────────────────────────────────────
 
   const { data: expensesData, isLoading } = useQuery({
-    queryKey: ["expense-approvals", filterStatus, filterBranch],
+    queryKey: ["expense-approvals", filterStatus],
     queryFn: () =>
       expensesApi.getAll({
         status: filterStatus || undefined,
-        branch_code: filterBranch ?? undefined,
         limit: 500,
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -474,10 +455,10 @@ export default function ExpenseApprovalsPage() {
               </FormSection>
             )}
 
-            {/* Branch & Submission Info */}
+            {/* Submission Info */}
             <FormSection
               title="Submission Info"
-              columns={3}
+              columns={2}
               titleAction={
                 <Tooltip title="View activity history">
                   <IconButton size="small" onClick={() => setActivityHistoryOpen(true)}>
@@ -486,12 +467,6 @@ export default function ExpenseApprovalsPage() {
                 </Tooltip>
               }
             >
-              <TextField
-                label="Branch"
-                size="small"
-                value={detail.branch_code}
-                disabled
-              />
               <TextField
                 label="Submitted By"
                 size="small"
@@ -562,9 +537,8 @@ export default function ExpenseApprovalsPage() {
         title="Expense Approvals"
         icon={<ReceiptLongIcon color="primary" />}
         titleSlot={
-          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
             <TSearchField label="Search expenses" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             <TSearchableSelect
               label="Status"
               value={filterStatus}

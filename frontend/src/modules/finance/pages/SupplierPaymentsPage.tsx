@@ -81,7 +81,6 @@ import {
   TDatePicker,
   TSearchBar,
   TSearchField,
-  TBranchFilter,
 } from "@/components/tijaero";
 
 import {
@@ -105,7 +104,6 @@ import {
   purchaseInvoicesApi,
   PurchaseInvoiceListItem,
 } from "@/modules/purchasing/purchaseInvoiceApi";
-import { useReferenceData } from "@/hooks";
 import { usePermission } from "@/auth/permissions";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { displayDate, todayISO } from "@/utils/formatters";
@@ -232,7 +230,6 @@ interface OutstandingDocument {
   remaining_amount: number;
   days_overdue: number;
   is_overdue: boolean;
-  branch_code: string;
   has_grn?: boolean;
   grn_id?: number | null;
 }
@@ -297,10 +294,6 @@ export default function SupplierPaymentsPage() {
 
   // Payment type filter
   const [paymentTypeTab, setPaymentTypeTab] = useState<PaymentTypeTab>("all");
-
-  // Branch filter
-  const { filteredBranches: branches = [] } = useReferenceData(["branches"]);
-  const [selectedBranch, setSelectedBranch] = useState<string>("all");
 
   // Document search filter
   const [documentSearchQuery, setDocumentSearchQuery] = useState<string>("");
@@ -439,7 +432,6 @@ export default function SupplierPaymentsPage() {
       remaining_amount: Math.max(0, inv.balance_due - (inv.advance_amount || 0)),
       days_overdue: inv.days_overdue,
       is_overdue: inv.is_overdue,
-      branch_code: inv.branch_code,
     }));
   }, [payableInvoices]);
 
@@ -453,11 +445,6 @@ export default function SupplierPaymentsPage() {
     // Filter by payment type tab
     if (paymentTypeTab !== "all") {
       filtered = filtered.filter((d) => d.payment_type === paymentTypeTab);
-    }
-
-    // Filter by branch
-    if (selectedBranch !== "all") {
-      filtered = filtered.filter((d) => d.branch_code === selectedBranch);
     }
 
     // Filter by document search (PO number, invoice number)
@@ -477,7 +464,7 @@ export default function SupplierPaymentsPage() {
     });
 
     return filtered;
-  }, [purchaseDocuments, paymentTypeTab, selectedBranch, documentSearchQuery]);
+  }, [purchaseDocuments, paymentTypeTab, documentSearchQuery]);
 
   const creditPurchaseCount = useMemo(
     () => purchaseDocuments.filter((d) => d.payment_type === "credit").length,
@@ -882,8 +869,6 @@ export default function SupplierPaymentsPage() {
           allocated_amount: l.allocated_amount,
         }));
 
-      const firstLine = paymentLines[0];
-
       await purchaseInvoicesApi.payInvoices({
         supplier_id: selectedSupplier.id,
         payment_date: paymentDate,
@@ -891,7 +876,6 @@ export default function SupplierPaymentsPage() {
         payment_amount: totalPaymentAmount,
         reference_number: referenceNumber.trim() || undefined,
         bank_name: paymentMethod === "cash" ? undefined : bankName.trim() || undefined,
-        branch_code: firstLine?.document.branch_code || "",
         remarks: remarks || undefined,
         allocations,
       });
@@ -1210,7 +1194,7 @@ export default function SupplierPaymentsPage() {
           Unpaid Bills
         </Typography>
         {(() => {
-          const filtered = paymentTypeTab !== "all" || selectedBranch !== "all" || !!documentSearchQuery.trim();
+          const filtered = paymentTypeTab !== "all" || !!documentSearchQuery.trim();
           if (filtered && outstandingDocuments.length > 0) {
             return (
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
@@ -1233,18 +1217,12 @@ export default function SupplierPaymentsPage() {
         {/* Filters Section */}
         <Box sx={{ mb: 1.5 }}>
           <TSearchBar
-            canClear={!!documentSearchQuery || selectedBranch !== "all"}
+            canClear={!!documentSearchQuery}
             onClear={() => {
               setDocumentSearchQuery("");
-              setSelectedBranch("all");
             }}
           >
             <TSearchField label="Search bill or PO number" value={documentSearchQuery} onChange={setDocumentSearchQuery} />
-            <TBranchFilter
-              branches={branches}
-              value={selectedBranch === "all" ? null : selectedBranch}
-              onChange={(v) => setSelectedBranch(v ?? "all")}
-            />
           </TSearchBar>
         </Box>
 
@@ -1403,31 +1381,6 @@ export default function SupplierPaymentsPage() {
         <Typography variant="h6" gutterBottom>
           Select Documents to Pay
         </Typography>
-
-        {/* Branch Filter */}
-        <Autocomplete
-          options={[{ branch_code: "all", branch_name: "All Branches" }, ...branches]}
-            isOptionEqualToValue={(option, value) => option.branch_code === value.branch_code}
-          getOptionLabel={(option) =>
-            option.branch_code === "all"
-              ? option.branch_name
-              : `${option.branch_name} (${option.branch_code})`
-          }
-          value={branches.find(b => b.branch_code === selectedBranch) || { branch_code: "all", branch_name: "All Branches" }}
-          onChange={(_, newValue) => {
-            setSelectedBranch(newValue?.branch_code || "all");
-            setSelectedDocumentIds(new Set());
-          }}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              label="Filter by Branch"
-              size="small"
-            />
-          )}
-          sx={{ minWidth: 200, mb: 2 }}
-          disableClearable
-        />
 
         {/* Payment Type Tabs */}
         <Tabs

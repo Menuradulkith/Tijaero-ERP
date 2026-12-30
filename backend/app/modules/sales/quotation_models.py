@@ -14,20 +14,27 @@ class QuoteType(str, enum.Enum):
 
 class QuoteStatus(str, enum.Enum):
 
-    DRAFT = "draft"
+    CREATED = "created"  # saved, not sent yet; the only status that can be edited
     PENDING_APPROVAL = "pending_approval"
     SUBMITTED = "submitted"  # Sent/submitted to customer
     UNDER_REVIEW = "under_review"  # Customer reviewing
     APPROVED = "approved"
-    SENT = "sent"
+    SENT = "sent"  # sent to the customer, waiting for the answer
+    CONFIRMED = "confirmed"  # the customer accepted it
     ACCEPTED = "accepted"
     REJECTED = "rejected"
     EXPIRED = "expired"
     PARTIALLY_PROCESSED = "partially_processed"  # Some items converted/procured
     COMPLETED = "completed"  # All items fulfilled/cancelled/converted — the real terminal "done" state
     SO_CREATED = "so_created"  # Sales Order created from this quotation
-    CANCELLED = "cancelled"
-    REVISED = "revised"
+
+
+# A quotation in one of these is past the point of expiring: closed, being processed, or accepted by the customer
+NOT_EXPIRING_STATUSES = tuple(s.value for s in (
+    QuoteStatus.EXPIRED, QuoteStatus.COMPLETED, QuoteStatus.REJECTED, QuoteStatus.SO_CREATED,
+    QuoteStatus.PARTIALLY_PROCESSED, QuoteStatus.ACCEPTED, QuoteStatus.CONFIRMED,
+))
+
 
 class DiscountType(str, enum.Enum):
     NONE = "none"
@@ -48,13 +55,14 @@ class SalesQuote(Base, AuditMixin):
     branch_code = Column(String(200), nullable=False) 
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
     sale_rep_id = Column(Integer, ForeignKey("employees.id"), nullable=True)  # Optional
-    customer_agent_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     created_date = Column(Date, nullable=False)
     created_date_time = Column(TIMESTAMP, nullable=False)
-    valid_until = Column(Date, nullable=False)  
-    expected_delivery_date = Column(Date, nullable=True)  
+    valid_until = Column(Date, nullable=False)  # shown as "Expiry Date"
+    expected_delivery_date = Column(Date, nullable=True)  # shown as "Requested Delivery Date"
+    payment_term_days = Column(Integer, nullable=True)  # days after invoicing, like customers.credit_days; 0 = due on receipt
+    shipment_method = Column(String(10), nullable=True)  # app.common.enums.ShipmentMethod
 
-    status = Column(String(30), nullable=False, default=QuoteStatus.DRAFT.value)
+    status = Column(String(30), nullable=False, default=QuoteStatus.CREATED.value)
     approval = Column(Boolean, nullable=False, default=False)
     approval_id = Column(Integer, ForeignKey("approvals.id"), nullable=True)
     special = Column(Boolean, nullable=False, default=False)
@@ -102,9 +110,6 @@ class SalesQuote(Base, AuditMixin):
     customer = relationship(
         "Customer", foreign_keys=[customer_id], backref="sales_quotes"
     )
-    customer_agent = relationship(
-        "Customer", foreign_keys=[customer_agent_id], backref="agent_sales_quotes"
-    )
     sale_rep = relationship("Employee", backref="sales_quotes")
     approval_record = relationship(
         "Approvals", backref="sales_quotes", foreign_keys=[approval_id]
@@ -127,6 +132,14 @@ class SalesQuote(Base, AuditMixin):
         """Header discount as entered (percentage or fixed amount), stored in discount_percentage."""
         return self.discount_percentage
 
+    def is_due_to_expire(self, today) -> bool:
+        """Past its expiry date without the customer having accepted it (same rule as get_expired_quotes)."""
+        return self.valid_until < today and self.confirmed_date is None and self.status not in NOT_EXPIRING_STATUSES
+
+    def expired_message(self) -> str:
+        return (f"Quotation {self.quote_no} expired on {self.valid_until.isoformat()}. "
+                "Create a revision with a new expiry date.")
+
 
 class SalesQuoteItem(Base, AuditMixin):
 
@@ -142,6 +155,8 @@ class SalesQuoteItem(Base, AuditMixin):
     minimum_selling_price = Column(
         Numeric(60, 2), nullable=False
     )  
+    # Pre-cost of one when the line was priced (see quotation_costs); set by the server, never in the quotation response
+    unit_cost = Column(Numeric(18, 2), nullable=True)
     discount_percentage = Column(Numeric(60, 2), nullable=False, default=0) 
     warrenty_month = Column(String(30), nullable=False)
     created_date = Column(TIMESTAMP, nullable=False)

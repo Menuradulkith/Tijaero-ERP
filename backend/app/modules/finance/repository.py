@@ -13,6 +13,7 @@ from app.modules.customers.models import (
     CustomerCreditsSettle,
     CustomerCreditsSettleTransaction
 )
+from app.common.site import MAIN_SITE, doc_prefix
 
 
 def _day_after(day):
@@ -197,7 +198,7 @@ class ExpenseRepository:
     def create(self, expense: schemas.ExpenseCreate, submitted_by: int = None) -> models.Expenses:
         data = expense.model_dump(exclude_none=True)
         # The number is always the server's: a client-chosen one could clash or skip the sequence.
-        data["expenses_no"] = self._generate_expense_no(data.get("branch_code") or "HQ")
+        data["expenses_no"] = self._generate_expense_no(data.get("branch_code") or MAIN_SITE)
         if not data.get("expense_date"):
             data["expense_date"] = tz.today()
         db_expense = models.Expenses(
@@ -271,10 +272,10 @@ class ExpenseRepository:
         from app.core import timezone as tz
         
         # Extract branch code with default
-        branch_code = branch_code or "HQ"
+        branch_code = branch_code or MAIN_SITE
         
         year = tz.year()
-        prefix = f"EXP-{branch_code}-{year}"
+        prefix = f"{doc_prefix('EXP', branch_code)}-{year}"
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:prefix))"), {"prefix": prefix})
         last = self.db.query(models.Expenses).filter(
             models.Expenses.expenses_no.like(f"{prefix}-%")

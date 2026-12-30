@@ -19,7 +19,6 @@ import {
   QUOTATION_STATUS_FILTER_OPTIONS,
   showErrorToast,
   showSuccessToast,
-  TBranchFilter,
   TConfirmDialog,
   TCurrency,
   TDate,
@@ -40,12 +39,12 @@ import {
   TFilterDraft,
   TDatePicker,
   TSearchBar,
+  getPaymentTermsLabel,
 } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { minimumPriceApi } from "@/modules/inventory/api";
-import { customersApi } from "@/modules/customers/api";
+import { SHIPMENT_METHODS, getShipmentMethodLabel } from "@/modules/customers/shipping";
 import { customerDisplayName } from "@/modules/customers/types";
-import { procurementQueueApi } from "@/modules/purchasing/api";
 import { EntityLink, EntityPeekButton } from "@/components/tijaero/peek";
 import {
   Add as AddIcon,
@@ -53,9 +52,7 @@ import {
   Delete as DeleteIcon,
   Save as SaveIcon,
   Description as QuoteIcon,
-  Inventory as StockIcon,
   LocalShipping as POIcon,
-  Receipt as InvoiceIcon,
   Receipt as TaxIcon,
   Send as SendIcon,
   ThumbDown as RejectIcon,
@@ -63,10 +60,8 @@ import {
   Email as EmailIcon,
   History as HistoryIcon,
   OpenInNew as OpenInNewIcon,
-  Restore as RevisionIcon,
 } from "@mui/icons-material";
 import {
-  Alert,
   Autocomplete,
   Box,
   Button,
@@ -75,12 +70,10 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
-  FormControlLabel,
   IconButton,
   InputAdornment,
-  LinearProgress,
+  MenuItem,
   Paper,
-  Switch,
   Table,
   TableBody,
   TableCell,
@@ -101,21 +94,19 @@ import { format } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { quotationApi } from "../quotation-api";
-import SupplierSelectionDialog, {
-  type ProcurementCandidate,
-  type SupplierSelection,
-} from "../components/SupplierSelectionDialog";
+import { type PricedLine, priceForProfit, profitPercent, totalProfit } from "../quoteCost";
+import PaymentTermField from "../components/PaymentTermField";
+import ProfitPercentField from "../components/ProfitPercentField";
 import {
   QUOTE_TYPE_LABELS,
   QuoteType,
   SalesQuote,
   SalesQuoteCreate,
   SalesQuoteItemCreate,
-  StockAvailabilityItem,
-  CreateRevisionResponse,
 } from "../quotation-types";
 
 import CancelIcon from "@mui/icons-material/Cancel";
+import CloneIcon from "@mui/icons-material/ContentCopy";
 // Line item type
 interface ItemFormData {
   product_id: number;
@@ -135,17 +126,21 @@ interface ItemFormData {
 // Initial form data
 const getEmptyQuoteForm = (quoteType: QuoteType): Partial<SalesQuoteCreate> => ({
   quote_type: quoteType,
-  branch_code: "MAIN",
   customer_id: 0,
-  sale_rep_id: undefined,
-  customer_agent_id: undefined,
   valid_until: "",
+  expected_delivery_date: "",
+  payment_term_days: null,
+  shipment_method: null,
   is_estimate: quoteType === "quotation",
   remarks: "",
   customer_notes: "",
   special: false,
   items: [],
 });
+
+// A quotation needs no approval: it is printed / emailed to send it. Rejected and expired ones stay in.
+const canPrintQuote = (status?: string) =>
+  status === "created" || status === "confirmed" || canPrintDocument(status, ["rejected", "expired"]);
 
 export default function QuotationsPage() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
@@ -168,7 +163,6 @@ export default function QuotationsPage() {
 
   // Filter states - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
   const [filterCustomerId, setFilterCustomerId] = useState<number | null>(null);
   const [filterDateFrom, setFilterDateFrom] = useState("");
@@ -179,33 +173,12 @@ export default function QuotationsPage() {
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [selectedQuoteForPrint, setSelectedQuoteForPrint] = useState<SalesQuote | null>(null);
 
-  // Workflow Dialog States
-  const [stockCheckDialogOpen, setStockCheckDialogOpen] = useState(false);
-  const [stockAvailability, setStockAvailability] = useState<StockAvailabilityItem[]>([]);
-  const [stockCheckedQuoteId, setStockCheckedQuoteId] = useState<number | null>(null);
-  const [stockCheckLoading, setStockCheckLoading] = useState(false);
-  const [stockAllSufficient, setStockAllSufficient] = useState(false);
-  // Per-item qty overrides for partial SO dialog (item_id → qty to convert)
-  const [partialQtyMap, setPartialQtyMap] = useState<Record<number, number>>({});
-  const [partialSOSubmitting, setPartialSOSubmitting] = useState(false);
-  // Cancel item state
-  const [cancelItemDialogOpen, setCancelItemDialogOpen] = useState(false);
-  const [cancelItemTarget, setCancelItemTarget] = useState<{ quoteId: number; itemId: number; productName: string } | null>(null);
-  const [cancelItemReason, setCancelItemReason] = useState("");
-  const [cancelItemLoading, setCancelItemLoading] = useState(false);
-
-  // Derived: whether any items need a PO, and whether any items are in stock (can go to SO)
-  const hasItemsNeedingPO = stockAvailability.some(sa => !sa.is_sufficient);
-  const hasItemsInStock = stockAvailability.some(sa => (sa.current_branch_available || 0) > 0);
-
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
-  const [cancelLinkedPO, setCancelLinkedPO] = useState(false);
 
   // Permissions
   const canCreate = usePermission("quotations", "create");
   const canUpdate = usePermission("quotations", "update");
-  const canCancelQuote = usePermission("quotations", "delete");  // POST /quotes/{id}/cancel needs quotations:delete
   // Cost/margin is sensitive — only shown to users with cost_price:view
   // (same permission gate used on the Sales Stock dashboard).
   const canViewCost = usePermission("cost_price", "view");
@@ -229,7 +202,7 @@ export default function QuotationsPage() {
     formData,
     setFormData,
     handleSelectItem: handleSelectQuote,
-    handleNew: handleNewQuoteBase,
+    handleNew: handleNewQuote,
     handleCancel: baseHandleCancel,
     handleStartEdit,
     markAsSaved,
@@ -254,45 +227,13 @@ export default function QuotationsPage() {
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
   // OPTIMIZED: Use aggregated reference data endpoint instead of separate API calls
-  const { data: refData, filteredBranches, defaultBranchCode } = useReferenceData(["products", "branches", "customers"], { productsLimit: 2000 });
+  const { data: refData } = useReferenceData(["products", "customers"], { productsLimit: 2000 });
   const products = refData?.products || [];
-  const branches = filteredBranches || [];
   const customers = refData?.customers || [];
-
-  const handleNewQuote = useCallback(() => {
-    handleNewQuoteBase();
-    if (defaultBranchCode) {
-      setFormData((prev) => ({
-        ...prev,
-        branch_code: defaultBranchCode,
-      }));
-    }
-  }, [handleNewQuoteBase, setFormData, defaultBranchCode]);
-
-  // Fetch all customers to filter customer agents (is_customer_agent=true)
-  const { data: allCustomers } = useQuery({
-    queryKey: ["customers-all"],
-    queryFn: () => customersApi.getAll(0, 500),
-  });
-  const customerAgents = useMemo(
-    () => (allCustomers || []).filter((c) => c.is_customer_agent && c.active),
-    [allCustomers]
-  );
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
     setFilterCustomerId(null);
     setFilterDateFrom("");
     setFilterDateTo("");
@@ -306,17 +247,16 @@ export default function QuotationsPage() {
 
   useEffect(() => {
     setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 }));
-  }, [debouncedSearch, filterBranch, filterStatus, filterCustomerId, filterDateFrom, filterDateTo, sort]);
+  }, [debouncedSearch, filterStatus, filterCustomerId, filterDateFrom, filterDateTo, sort]);
 
   // Grid column -> sortable server column
   const SERVER_SORT: Record<string, string> = {
-    quote_no: "quote_no", customer_display_name: "customer_name", branch_display_name: "branch_code",
+    quote_no: "quote_no", customer_display_name: "customer_name",
     created_date: "created_date", valid_until: "valid_until", status: "status", total_amount: "total_amount",
   };
   const pageParams = (page: number, size: number) => ({
     quote_type: pageQuoteType,
     search: debouncedSearch.trim(),
-    branch_code: filterBranch ?? undefined,
     status: (filterStatus ?? undefined) as never,
     customer_id: filterCustomerId ?? undefined,
     date_from: filterDateFrom || undefined,
@@ -329,11 +269,10 @@ export default function QuotationsPage() {
 
   const { data: quotesData, isFetching: isLoading } = useQuery({
     queryKey: [
-      "sales-quotes", pageQuoteType, "paged", paging.page, paging.pageSize, debouncedSearch.trim(), filterBranch, filterStatus,
+      "sales-quotes", pageQuoteType, "paged", paging.page, paging.pageSize, debouncedSearch.trim(), filterStatus,
       filterCustomerId, filterDateFrom, filterDateTo, sort?.field, sort?.sort,
     ],
     queryFn: () => quotationApi.getAll(pageParams(paging.page, paging.pageSize)),
-    enabled: branchResolved,
     placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
   });
@@ -350,7 +289,7 @@ export default function QuotationsPage() {
   const { data: procurementSummary } = useQuery({
     queryKey: ["sales-quote-procurement-summary", selectedQuote?.id],
     queryFn: () => quotationApi.getProcurementSummary(selectedQuote!.id),
-    enabled: !!selectedQuote?.id && !isCreating && !isEditing,
+    enabled: !!selectedQuote?.id && !!selectedQuote.approval && !isCreating && !isEditing,
   });
 
   // Reset selection and form on mount
@@ -359,32 +298,6 @@ export default function QuotationsPage() {
     setLineItems([]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageQuoteType]);
-
-  // Auto-fetch stock availability silently whenever a quote is selected (no dialog)
-  useEffect(() => {
-    // Reset previous results immediately
-    setStockAvailability([]);
-    setStockAllSufficient(false);
-    setStockCheckedQuoteId(null);
-
-    if (!selectedQuote?.id || isCreating || isEditing) return;
-    // Only auto-check for non-terminal statuses
-    const terminalStatuses = ['cancelled', 'completed', 'revised'];
-    if (terminalStatuses.includes(selectedQuote.status)) return;
-
-    let cancelled = false;
-    quotationApi.checkStockAvailability(selectedQuote.id)
-      .then(result => {
-        if (cancelled) return;
-        setStockAvailability(result.items);
-        setStockAllSufficient(result.all_sufficient);
-        setStockCheckedQuoteId(selectedQuote.id);
-      })
-      .catch(() => { /* silent — user can still manually click Stock for details */ });
-
-    return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedQuote?.id, isCreating, isEditing]);
 
   // Populate line items when quote details are loaded
   useEffect(() => {
@@ -428,10 +341,6 @@ export default function QuotationsPage() {
   // No tab changes, form reset handled elsewhere
 
   // Helper functions
-  const getBranchName = (branchCode: string) => {
-    return branches.find((b) => b.branch_code === branchCode)?.branch_name || branchCode;
-  };
-
   const getCustomerName = (customerId: number) => {
     return customerDisplayName(customers?.find((c) => c.id === customerId)) || `Customer #${customerId}`;
   };
@@ -454,16 +363,39 @@ export default function QuotationsPage() {
       return sum + gross * (1 - (item.discount_percent || 0) / 100);
     }, 0);
 
-  // Calculate total cost (buying price) of all line items, for margin display.
-  // Only meaningful for users permitted to see cost_price at all.
-  const calculateLineItemsCostTotal = () =>
-    lineItems.reduce((sum, item) => {
-      const cost = products?.find((p) => p.id === item.product_id)?.cost_price ?? 0;
-      return sum + item.quantity * cost;
-    }, 0);
-
-  const marginPercent = (sellingTotal: number, costTotal: number) =>
-    sellingTotal > 0 ? ((sellingTotal - costTotal) / sellingTotal) * 100 : 0;
+  // Pre-costs, only for users with cost_price:view. A saved line keeps the cost it was priced on; the server
+  // gives a new one today's.
+  const isForm = isCreating || isEditing;
+  const { data: savedCosts } = useQuery({
+    queryKey: ["sales-quote-details", selectedQuote?.id, "costs"],
+    queryFn: () => quotationApi.getCosts(selectedQuote!.id),
+    enabled: canViewCost && !!selectedQuote?.id && !isCreating,
+  });
+  const lineProductIds = [...new Set(lineItems.map((i) => i.product_id).filter(Boolean))].sort((a, b) => a - b);
+  const { data: preCosts } = useQuery({
+    queryKey: ["quote-pre-costs", lineProductIds],
+    queryFn: () => quotationApi.getPreCosts(lineProductIds),
+    enabled: canViewCost && isForm && lineProductIds.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+  });
+  /** undefined = still loading, null = no cost is known */
+  const costOf = (productId: number): number | null | undefined => {
+    const saved = isCreating ? undefined : savedCosts?.find((c) => c.product_id === productId)?.unit_cost;
+    if (saved != null) return saved;
+    if (!isForm) return savedCosts ? null : undefined;
+    return preCosts?.find((c) => c.product_id === productId)?.unit_cost;
+  };
+  const pricedLine = (item: ItemFormData): PricedLine => ({
+    quantity: item.quantity,
+    price: item.selling_price,
+    discountPercent: item.discount_percent || 0,
+    includedTaxRate: taxMode === "inclusive" ? effectiveTaxRate : 0,
+  });
+  const costText = (cost: number | null | undefined) =>
+    cost === undefined ? "" : cost ? <TCurrency value={cost} showSymbol={false} /> : (
+      <Typography variant="body2" color="warning.main" noWrap>No cost</Typography>
+    );
 
   // Mutations
   const createMutation = useCrudMutation({
@@ -498,7 +430,7 @@ export default function QuotationsPage() {
   // ==================== Workflow Mutations ====================
 
   const rejectMutation = useCrudMutation({
-    mutationFn: ({ id, data }: { id: number; data: { reason?: string; cancel_linked_po?: boolean } }) =>
+    mutationFn: ({ id, data }: { id: number; data: { reason: string } }) =>
       quotationApi.rejectWithOptions(id, data),
     getInvalidateQueryKeys: () => [["sales-quotes", pageQuoteType], ["sales-quote-details"]],
     successMessage: "Quote rejected",
@@ -507,18 +439,6 @@ export default function QuotationsPage() {
       handleSelectQuote(updatedQuote);
       setRejectDialogOpen(false);
       setRejectReason("");
-      setCancelLinkedPO(false);
-    },
-  });
-
-  const cancelMutation = useCrudMutation({
-    mutationFn: ({ id, reason }: { id: number; reason?: string }) =>
-      quotationApi.cancel(id, reason),
-    getInvalidateQueryKeys: () => [["sales-quotes", pageQuoteType], ["sales-quote-details"]],
-    successMessage: "Quote cancelled",
-    errorMessage: "Failed to cancel",
-    onSuccess: (updatedQuote: SalesQuote) => {
-      handleSelectQuote(updatedQuote);
     },
   });
 
@@ -542,49 +462,7 @@ export default function QuotationsPage() {
     },
   });
 
-  const createRevisionMutation = useCrudMutation({
-    mutationFn: (id: number) => quotationApi.createRevision(id),
-    getInvalidateQueryKeys: () => [["sales-quotes", pageQuoteType]],
-    getSuccessMessage: (data: CreateRevisionResponse) => data.message,
-    errorMessage: "Failed to create revision",
-    onSuccess: async (data: CreateRevisionResponse) => {
-      const newQuote = await quotationApi.getById(data.new_quote_id);
-      handleSelectQuote(newQuote);
-    },
-  });
-
   // ==================== Workflow Handlers ====================
-
-  const handleCheckStock = useCallback(async () => {
-    if (!selectedQuote) return;
-    setStockCheckLoading(true);
-    setStockCheckDialogOpen(true);
-    try {
-      const result = await quotationApi.checkStockAvailability(selectedQuote.id);
-      setStockAvailability(result.items);
-      setStockAllSufficient(result.all_sufficient);
-      setStockCheckedQuoteId(selectedQuote.id);
-      queryClient.invalidateQueries({ queryKey: ["sales-quote-details", selectedQuote.id] });
-    } catch (error) {
-      showErrorToast(handleApiError(error as Error, "Failed to check stock"));
-    } finally {
-      setStockCheckLoading(false);
-    }
-  }, [selectedQuote, queryClient]);
-
-  const handleCancel = useCallback(async () => {
-    if (!selectedQuote) return;
-    setCancelReason("");
-    setCancelDialogOpen(true);
-  }, [selectedQuote]);
-
-  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
-  const [cancelReason, setCancelReason] = useState("");
-  const submitCancel = useCallback(() => {
-    if (!selectedQuote || !cancelReason.trim()) return;
-    cancelMutation.mutate({ id: selectedQuote.id, reason: cancelReason.trim() });
-    setCancelDialogOpen(false);
-  }, [selectedQuote, cancelReason, cancelMutation]);
 
   const [releasingReservation, setReleasingReservation] = useState(false);
 
@@ -613,281 +491,78 @@ export default function QuotationsPage() {
     }
   }, [selectedQuote, confirmDialog, queryClient]);
 
-  // Items already queued (supplier chosen, no PO yet) for this quote — kept
-  // out of the candidate list so the same line can't be queued twice.
-  const { data: procurementQueue = [] } = useQuery({
-    queryKey: ["procurementQueue"],
-    queryFn: procurementQueueApi.list,
-  });
-  const queuedQuoteItemIds = useMemo(
-    () => new Set(procurementQueue.map(q => q.quote_item_id)),
-    [procurementQueue],
-  );
-
-  // Items on the quotation that still need procurement — the candidate set
-  // for the Create Purchase Orders (multi-supplier) workflow. Only items
-  // actually short of stock (not already in_stock / covered by a transfer)
-  // belong here — everything else doesn't need a PO at all.
-  const procurementCandidates = useMemo((): ProcurementCandidate[] => {
-    if (!selectedQuoteDetails?.items) return [];
-    return selectedQuoteDetails.items
-      // mo_created: a production order is making it
-      .filter(item => !['completed', 'cancelled', 'so_created', 'po_created', 'mo_created', 'itn_created'].includes(item.item_status))
-      .filter(item => !queuedQuoteItemIds.has(item.id))
-      .filter(item => {
-        // Prefer a live stock check result; fall back to the stored value.
-        const liveStock = stockAvailability.find(sa => sa.product_id === item.product_id);
-        const stockStatus = liveStock
-          ? (liveStock.is_sufficient ? 'in_stock'
-
-              : 'needs_procurement')
-          : item.stock_status;
-        return stockStatus === 'needs_procurement';
-      })
-      .map(item => {
-        const product = products.find(p => p.id === item.product_id);
-        const remaining = item.quantity - (item.converted_qty || 0);
-        // Partial availability: only the shortfall needs to be purchased —
-        // e.g. customer wants 100, 40 already in stock, so only 60 to buy.
-        const liveStock = stockAvailability.find(sa => sa.product_id === item.product_id);
-        const toPurchase = liveStock
-          ? liveStock.to_purchase_quantity
-          : Math.max(remaining, 0);
-        return {
-          quote_item_id: item.id,
-          product_id: item.product_id,
-          product_name: product?.name || `Product #${item.product_id}`,
-          quantity: toPurchase > 0 ? toPurchase : (remaining > 0 ? remaining : item.quantity),
-          unit_price: product?.cost_price ?? Number(item.selling_price),
-          warrenty_month: item.warrenty_month || "0",
-        };
-      })
-      .filter(item => item.quantity > 0);
-  }, [selectedQuoteDetails, products, queuedQuoteItemIds, stockAvailability]);
-
-  const [supplierSelectionOpen, setSupplierSelectionOpen] = useState(false);
-
-  const handleOpenCreatePurchaseOrders = useCallback(() => {
-    if (!selectedQuote) return;
-    setSupplierSelectionOpen(true);
-  }, [selectedQuote]);
-
-  const handleSupplierSelectionContinue = useCallback(
-    async (selections: SupplierSelection[]) => {
-      if (!selectedQuote || selections.length === 0) return;
-      try {
-        await procurementQueueApi.add(
-          selections.map(s => ({
-            quote_item_id: s.quote_item_id,
-            supplier_id: s.supplier_id,
-            quantity: s.quantity,
-            unit_price: s.unit_price,
-          })),
-        );
-        queryClient.invalidateQueries({ queryKey: ["procurementQueue"] });
-        setSupplierSelectionOpen(false);
-        showSuccessToast("Added to the Procurement Queue — select suppliers there to create purchase orders.");
-      } catch (err: unknown) {
-        showErrorToast(handleApiError(err, "Failed to queue items for procurement"));
-      }
-    },
-    [selectedQuote, queryClient],
-  );
-
-  // Create a Sales Order for whichever items the live stock check just
-  // confirmed have real physical stock at this branch right now —
-  // current_branch_available comes straight from the sales_stock table, so
-  // this can't be fooled by an item merely having a PO/ITN in progress with
-  // nothing actually received yet.
-  const handleCreatePartialSO = useCallback(async () => {
-    if (!selectedQuote || !selectedQuoteDetails?.items) return;
-
-    const itemsToConvert = stockAvailability
-      .filter(sa => (sa.current_branch_available || 0) > 0)
-      .map(sa => {
-        const quoteItem = selectedQuoteDetails.items.find(i => i.product_id === sa.product_id);
-        if (!quoteItem) return null;
-        if (['completed', 'cancelled', 'so_created'].includes(quoteItem.item_status)) return null;
-        const remaining = quoteItem.quantity - (quoteItem.converted_qty || 0);
-        const maxQty = Math.min(remaining, sa.current_branch_available || 0);
-        const qty = partialQtyMap[quoteItem.id] ?? maxQty;
-        if (qty <= 0) return null;
-        return { item_id: quoteItem.id, quantity: qty };
-      })
-      .filter(Boolean) as { item_id: number; quantity: number }[];
-
-    if (itemsToConvert.length === 0) {
-      showErrorToast("No items with available stock to convert to a Sales Order.");
-      return;
-    }
-
-    setPartialSOSubmitting(true);
-    try {
-      await quotationApi.createPartialSO(selectedQuote.id, { items: itemsToConvert });
-      queryClient.invalidateQueries({ queryKey: ["sales-quotes"] });
-      queryClient.invalidateQueries({ queryKey: ["sales-quote-details", selectedQuote.id] });
-      showSuccessToast(`Sales Order created from ${selectedQuote.quote_no}.`);
-      setStockCheckDialogOpen(false);
-      setPartialQtyMap({});
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to create Sales Order";
-      showErrorToast(msg);
-    } finally {
-      setPartialSOSubmitting(false);
-    }
-  }, [selectedQuote, selectedQuoteDetails, stockAvailability, partialQtyMap, queryClient]);
-
-  const handleCancelItemSubmit = useCallback(async () => {
-    if (!cancelItemTarget) return;
-    setCancelItemLoading(true);
-    try {
-      await quotationApi.cancelItem(cancelItemTarget.quoteId, cancelItemTarget.itemId, cancelItemReason || undefined);
-      queryClient.invalidateQueries({ queryKey: ["sales-quotes"] });
-      queryClient.invalidateQueries({ queryKey: ["sales-quote-details", cancelItemTarget.quoteId] });
-      showSuccessToast(`Item "${cancelItemTarget.productName}" cancelled.`);
-      setCancelItemDialogOpen(false);
-      setCancelItemTarget(null);
-      setCancelItemReason("");
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to cancel item";
-      showErrorToast(msg);
-    } finally {
-      setCancelItemLoading(false);
-    }
-  }, [cancelItemTarget, cancelItemReason, queryClient]);
-
-  const handleCreateSONavigate = useCallback(() => {
-    if (!selectedQuote || !selectedQuoteDetails?.items) return;
-
-    // Only include items that have sufficient stock (skip items needing procurement)
-    const sufficientProductIds = stockAvailability.length > 0
-      ? new Set(stockAvailability.filter(sa => sa.is_sufficient).map(sa => sa.product_id))
-      : null; // null = no stock check done yet, include all
-
-    const itemsForSO = selectedQuoteDetails.items
-      .filter(item => {
-        // Skip items already fulfilled or cancelled
-        if (['completed', 'cancelled', 'so_created'].includes(item.item_status)) return false;
-        // po_created / itn_created items always qualify for SO (stock was procured/transferred)
-        if (['po_created', 'itn_created'].includes(item.item_status)) {
-          return (item.quantity - (item.converted_qty || 0)) > 0;
-        }
-        // For pending/procurement items, only include if stock check shows sufficient
-        if (sufficientProductIds !== null && !sufficientProductIds.has(item.product_id)) return false;
-        // Must have remaining qty
-        const remaining = item.quantity - (item.converted_qty || 0);
-        return remaining > 0;
-      })
-      .map(item => {
-        const remaining = item.quantity - (item.converted_qty || 0);
-        return {
-          product_id: item.product_id,
-          product_name: products.find(p => p.id === item.product_id)?.name || "",
-          quantity: remaining,
-          selling_price: Number(item.selling_price),
-          minimum_selling_price: Number(item.minimum_selling_price),
-          warrenty_month: item.warrenty_month || "0",
-          discount_percent: item.discount_percentage || 0,
-        };
-      });
-
-    if (itemsForSO.length === 0) {
-      showErrorToast("No in-stock items available to create a Sales Order.");
-      return;
-    }
-
-    navigate("/sales/orders", {
-      state: {
-        fromQuotation: true,
-        createNew: true,
-        quoteId: selectedQuote.id,
-        quoteNo: selectedQuote.quote_no,
-        customerId: selectedQuote.customer_id,
-        customer_agent_id: selectedQuote.customer_agent_id,
-        branchCode: selectedQuote.branch_code,
-        remarks: `SO from Quotation ${selectedQuote.quote_no}`,
-        items: itemsForSO,
-        taxMode: selectedQuote.tax_mode ?? taxMode,
-        taxRate: selectedQuote.tax_rate ?? effectiveTaxRate,
-        advance_payment_id: selectedQuote.advance_payment_id,
-        advance_amount: selectedQuote.advance_amount,
-      },
-    });
-  }, [selectedQuote, selectedQuoteDetails, stockAvailability, navigate, taxMode, effectiveTaxRate]);
-
   const handleRejectSubmit = useCallback(() => {
     if (!selectedQuote) return;
     rejectMutation.mutate({
       id: selectedQuote.id,
-      data: { reason: rejectReason.trim(), cancel_linked_po: cancelLinkedPO },
+      data: { reason: rejectReason.trim() },
     });
-  }, [selectedQuote, rejectReason, cancelLinkedPO, rejectMutation]);
+  }, [selectedQuote, rejectReason, rejectMutation]);
 
-  // Determine which workflow actions are available based on current status
-  const getAvailableActions = useCallback(() => {
+  // Created -> Mark as Sent -> Confirm / Reject. A rejected or expired quotation can be cloned into a new one.
+  // Purchase / sales orders are not made from quotations.
+  const getAvailableActions = useCallback((): string[] => {
     if (!selectedQuote || isCreating || isEditing) return [];
-    const s = selectedQuote.status;
-    const actions: string[] = [];
-
-    // Flow: approved -> Mark Sent -> Confirm / Reject -> everything else.
-    // Approved but not sent yet (and nothing already converted): only Mark Sent.
-    const alreadyInProgress =
-      !!selectedQuote.linked_po_id ||
-      !!selectedQuote.po_created_date ||
-      !!selectedQuoteDetails?.items?.some(i => (i.item_status ?? 'pending') !== 'pending');
-    if (
-      selectedQuote.approval &&
-      !selectedQuote.submitted_date &&
-      !alreadyInProgress &&
-      ['approved', 'accepted'].includes(s)
-    ) return ['send'];
-
-    // Sent to the customer but not answered yet: the only moves are Confirm (customer
-    // accepted) or Reject (with a reason) — nothing else until then.
-    const awaitingCustomer =
-      !!selectedQuote.approval &&
-      !!selectedQuote.submitted_date &&
-      !selectedQuote.confirmed_date &&
-      !['rejected', 'cancelled', 'revised', 'completed'].includes(s);
-    if (awaitingCustomer) return ['confirm', 'reject'];
-
-    // Mark as sent — only once the quote has cleared internal approval
-    // (same `approval` gate as create_po/create_so below). "Sent" is not a
-    // status value at all (see submitted_date), so this doesn't need to
-    // special-case an already-"sent" status the way it used to.
-    if (selectedQuote.approval && !selectedQuote.submitted_date && !['rejected', 'cancelled', 'revised'].includes(s)) actions.push('send');
-    // Check stock — allowed for any non-terminal status
-    if (!['completed', 'cancelled'].includes(s)) actions.push('check_stock');
-    // Create PO / SO — only once the quotation has been approved. `approval`
-    // (not `status`) is the gate: once some items are converted the header
-    // status moves on to partially_processed, but `approval` stays true from
-    // the original sign-off.
-    const isApprovedAndActive =
-      selectedQuote.approval && !['rejected', 'cancelled', 'revised'].includes(s);
-    if (isApprovedAndActive) actions.push('create_po');
-    if (isApprovedAndActive) actions.push('create_so');
-    // Cancel — allowed from any non-final status
-    if (!['completed', 'cancelled'].includes(s)) actions.push('cancel');
-    // Revise — creates a new draft copy and marks this one "revised", so
-    // exclude statuses where that would make no sense (already revised/
-    // converted/cancelled/completed).
-    if (!['revised', 'so_created', 'cancelled', 'completed'].includes(s)) actions.push('revise');
-
-    return actions;
-  }, [selectedQuote, selectedQuoteDetails, isCreating, isEditing]);
-
-  const handleCreateRevision = useCallback(async () => {
-    if (!selectedQuote) return;
-    const confirmed = await confirmDialog.confirm({
-      title: "Create Revision",
-      message: `This creates a new draft copy of ${selectedQuote.quote_no} for you to edit, and marks this quotation as "Revised". Continue?`,
-      confirmText: "Create Revision",
-    });
-    if (confirmed) {
-      createRevisionMutation.mutate(selectedQuote.id);
+    switch (selectedQuote.status) {
+      case "created":
+        return ["send"];
+      case "sent":
+        return ["confirm", "reject"];
+      case "rejected":
+      case "expired":
+        return ["clone"];
+      default:
+        return [];
     }
-  }, [selectedQuote, confirmDialog, createRevisionMutation]);
+  }, [selectedQuote, isCreating, isEditing]);
 
+  // Opens New Quotation filled in from this one; the expiry date is picked again.
+  const handleClone = useCallback(async () => {
+    const source = selectedQuoteDetails;
+    if (!source || !(await handleNewQuote())) return;
+    const today = format(new Date(), "yyyy-MM-dd");
+    setFormData({
+      ...getEmptyQuoteForm(pageQuoteType),
+      customer_id: source.customer_id,
+      expected_delivery_date:
+        source.expected_delivery_date && source.expected_delivery_date >= today ? source.expected_delivery_date : "",
+      payment_term_days: source.payment_term_days ?? null,
+      shipment_method: source.shipment_method ?? null,
+      customer_notes: source.customer_notes || "",
+      special: source.special,
+    });
+    setTaxMode((source.tax_mode as "none" | "inclusive" | "exclusive") || "none");
+    setTaxRate(source.tax_rate || 0);
+    setLineItems(
+      source.items
+        .filter((item) => item.item_status !== "cancelled")
+        .map((item) => ({
+          product_id: item.product_id,
+          quantity: item.quantity,
+          selling_price: Number(item.selling_price),
+          minimum_selling_price: Number(item.minimum_selling_price),
+          warrenty_month: item.warrenty_month,
+          min_price: Number(item.minimum_selling_price),
+          max_price: 0,
+          is_price_estimate: item.is_price_estimate,
+          description: item.description || "",
+          discount_percent: item.discount_percentage || 0,
+          tax_rate: 0,
+        })),
+    );
+    setLineItemsDirty(true);
+    showSuccessToast(`Copied from ${source.quote_no}. Pick an expiry date and save.`);
+  }, [selectedQuoteDetails, handleNewQuote, setFormData, pageQuoteType]);
+
+  const handleMarkSent = async () => {
+    if (!selectedQuote || markSentMutation.isPending) return;
+    const confirmed = await confirmDialog.confirm({
+      title: "Mark as sent",
+      message: `Mark ${selectedQuote.quote_no} as sent to the customer? It cannot be edited after that.`,
+      confirmText: "Mark Sent",
+    });
+    if (confirmed) markSentMutation.mutate(selectedQuote.id);
+  };
 
   // Handlers
   const handleDiscardChanges = useCallback(async () => {
@@ -935,11 +610,11 @@ export default function QuotationsPage() {
     if (selectedQuote) {
       setFormData({
         quote_type: selectedQuote.quote_type,
-        branch_code: selectedQuote.branch_code,
         customer_id: selectedQuote.customer_id,
-        sale_rep_id: selectedQuote.sale_rep_id,
-        customer_agent_id: selectedQuote.customer_agent_id,
         valid_until: selectedQuote.valid_until,
+        expected_delivery_date: selectedQuote.expected_delivery_date || "",
+        payment_term_days: selectedQuote.payment_term_days ?? null,
+        shipment_method: selectedQuote.shipment_method ?? null,
         is_estimate: selectedQuote.is_estimate,
         remarks: selectedQuote.remarks || "",
         customer_notes: selectedQuote.customer_notes || "",
@@ -996,11 +671,12 @@ export default function QuotationsPage() {
       price_tier_id: item.price_tier_id,
     }));
 
+    const header = { ...formData, expected_delivery_date: formData.expected_delivery_date || null };
     const releaseGuard = { onSettled: () => { saveInFlightRef.current = false; } };
     if (isCreating) {
       saveInFlightRef.current = true;
       createMutation.mutate({
-        ...formData,
+        ...header,
         items,
         tax_mode: taxMode,
         tax_rate: effectiveTaxRate,
@@ -1009,7 +685,7 @@ export default function QuotationsPage() {
       saveInFlightRef.current = true;
       updateMutation.mutate({
         id: selectedQuote.id,
-        data: { ...formData, items, tax_mode: taxMode, tax_rate: effectiveTaxRate, expected_version: selectedQuote.version } as never,
+        data: { ...header, items, tax_mode: taxMode, tax_rate: effectiveTaxRate, expected_version: selectedQuote.version } as never,
       }, releaseGuard);
     }
   }, [formData, lineItems, isCreating, isEditing, selectedQuote, createMutation, updateMutation]);
@@ -1093,12 +769,8 @@ export default function QuotationsPage() {
     setLineItems(lineItems.filter((_, i) => i !== index));
   };
 
-  // Check if actions are allowed based on status.
-  // Only a quotation that is not approved yet can be edited; once approved, changes go through
-  // Create Revision (which keeps the original on record).
-  const canEditQuote =
-    !selectedQuote?.approval &&
-    !["completed", "cancelled", "rejected", "revised"].includes(selectedQuote?.status || "");
+  // Only a quotation that was not sent yet can be edited.
+  const canEditQuote = selectedQuote?.status === "created";
 
   // Whether we're showing a single quote's detail view (selected or being
   // created) instead of the browse table.
@@ -1112,8 +784,6 @@ export default function QuotationsPage() {
       filteredQuotes.map((quote) => ({
         ...quote,
         customer_display_name: getCustomerName(quote.customer_id),
-        agent_display_name: quote.customer_agent_id ? getCustomerName(quote.customer_agent_id) : "",
-        branch_display_name: getBranchName(quote.branch_code),
       })),
     [filteredQuotes, customers] // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -1125,8 +795,6 @@ export default function QuotationsPage() {
     () => [
       { field: "quote_no", header: "Quote No", width: 150 },
       { field: "customer_display_name", header: "Customer", flex: 1, minWidth: 180 },
-      { field: "branch_display_name", header: "Branch", width: 130 },
-      { field: "agent_display_name", header: "Sales Agent", width: 160 },
       {
         field: "created_date",
         header: "Date",
@@ -1137,7 +805,7 @@ export default function QuotationsPage() {
       },
       {
         field: "valid_until",
-        header: "Valid Until",
+        header: "Expiry Date",
         width: 130,
         renderCell: (params: GridRenderCellParams<(typeof quoteRows)[number]>) => (
           <TDate value={params.row.valid_until} format="short" />
@@ -1202,8 +870,6 @@ export default function QuotationsPage() {
               rows.map((quote) => ({
                 ...quote,
                 customer_display_name: getCustomerName(quote.customer_id),
-                agent_display_name: quote.customer_agent_id ? getCustomerName(quote.customer_agent_id) : "",
-                branch_display_name: getBranchName(quote.branch_code),
               }))
             )
           }
@@ -1238,7 +904,7 @@ export default function QuotationsPage() {
           chips={
             selectedQuote
               ? (() => {
-                const s = getStatusProps(selectedQuote.status || "draft", "quoteStatus");
+                const s = getStatusProps(selectedQuote.status || "created", "quoteStatus");
                 return [{ label: s.label, color: s.color }];
               })()
               : []
@@ -1269,7 +935,7 @@ export default function QuotationsPage() {
                   color="success"
                   onClick={() =>
                     continueOrReveal(
-                      !!(formData.customer_id && formData.branch_code && formData.valid_until && lineItems.length > 0),
+                      !!(formData.customer_id && formData.valid_until && lineItems.length > 0),
                       handleSave,
                     )
                   }
@@ -1288,39 +954,11 @@ export default function QuotationsPage() {
                   </Tooltip>
                 )}
                 {getAvailableActions().includes('send') && (
-                  <Tooltip title="Mark as Sent to Customer">
+                  <Tooltip title="Mark as sent to the customer. It cannot be edited after that.">
                     <Button size="small" variant="contained" color="primary" startIcon={<SendIcon />}
-                      onClick={() => markSentMutation.mutate(selectedQuote.id)}
+                      onClick={handleMarkSent}
                       disabled={markSentMutation.isPending}>
-                      {selectedQuote.submitted_date ? '✓ Sent' : 'Mark Sent'}
-                    </Button>
-                  </Tooltip>
-                )}
-                {getAvailableActions().includes('check_stock') && (
-                  <Tooltip title="Check Stock Availability">
-                    <Button size="small" variant="contained" color="primary" startIcon={<StockIcon />}
-                      onClick={handleCheckStock}>
-                      Stock
-                    </Button>
-                  </Tooltip>
-                )}
-                {getAvailableActions().includes('create_po') &&
-                  stockCheckedQuoteId === selectedQuote.id &&
-                  hasItemsNeedingPO && (
-                  <Tooltip title="Select suppliers and create purchase orders for unavailable items">
-                    <Button size="small" variant="contained" color="primary" startIcon={<POIcon />}
-                      onClick={handleOpenCreatePurchaseOrders}>
-                      Create PO
-                    </Button>
-                  </Tooltip>
-                )}
-                {getAvailableActions().includes('create_so') &&
-                  stockCheckedQuoteId === selectedQuote.id &&
-                  hasItemsInStock && (
-                  <Tooltip title={hasItemsNeedingPO ? "Create Sales Order for in-stock items" : "Create Sales Order from this quote"}>
-                    <Button size="small" variant="contained" color="primary" startIcon={<InvoiceIcon />}
-                      onClick={handleCreateSONavigate}>
-                      Create SO
+                      Mark as Sent
                     </Button>
                   </Tooltip>
                 )}
@@ -1332,32 +970,22 @@ export default function QuotationsPage() {
                     </Button>
                   </Tooltip>
                 )}
-                {getAvailableActions().includes('revise') && (
-                  <Tooltip title="Create an editable draft revision of this quotation">
-                    <Button size="small" variant="outlined" color="primary" startIcon={<RevisionIcon />}
-                      onClick={handleCreateRevision}
-                      disabled={createRevisionMutation.isPending}>
-                      Create Revision
-                    </Button>
-                  </Tooltip>
-                )}
-                {/* FE-6: the cancel dialog existed but no button opened it */}
-                {getAvailableActions().includes('cancel') && canCancelQuote && (
-                  <Tooltip title="Cancel this quotation (a reason is required)">
-                    <Button size="small" variant="outlined" color="error" startIcon={<CancelIcon />}
-                      onClick={handleCancel}
-                      disabled={cancelMutation.isPending}>
-                      Cancel Quote
+                {getAvailableActions().includes('clone') && (
+                  <Tooltip title="Copy this quotation into a new one">
+                    <Button size="small" variant="outlined" color="primary" startIcon={<CloneIcon />}
+                      onClick={handleClone}
+                      disabled={!selectedQuoteDetails}>
+                      Clone
                     </Button>
                   </Tooltip>
                 )}
                 {/* While the sent quotation awaits Confirm / Reject, no other button shows */}
                 {!getAvailableActions().includes('confirm') && (<>
-                {/* Customer advance — only once the quotation is approved */}
-                {canPrintDocument(selectedQuote.status, ["cancelled"]) && (<Tooltip title={!canPrintDocument(selectedQuote.status, ["cancelled"]) ? `Cannot email: quotation is ${(selectedQuote.status || "").replace(/_/g, " ")}` : "Send via Email"}>
+                {/* Customer advance — only once the quotation was sent */}
+                {canPrintQuote(selectedQuote.status) && (<Tooltip title={!canPrintQuote(selectedQuote.status) ? `Cannot email: quotation is ${(selectedQuote.status || "").replace(/_/g, " ")}` : "Send via Email"}>
                   <span>
                     <Button size="small" variant="outlined" color="primary" startIcon={<EmailIcon />}
-                      disabled={!canPrintDocument(selectedQuote.status, ["cancelled"])}
+                      disabled={!canPrintQuote(selectedQuote.status)}
                       onClick={() => setEmailDialogOpen(true)}>
                       Email
                     </Button>
@@ -1367,8 +995,8 @@ export default function QuotationsPage() {
                 <TPrintButton
                   documentType="quotation"
                   documentId={selectedQuote.id}
-                  disabled={!canPrintDocument(selectedQuote.status, ["cancelled"])}
-                  disabledReason={selectedQuote.status === "cancelled" ? "Cannot print: quotation is cancelled" : `Cannot print: quotation is ${(selectedQuote.status || "").replace(/_/g, " ")}`}
+                  disabled={!canPrintQuote(selectedQuote.status)}
+                  disabledReason={`Cannot print: quotation is ${(selectedQuote.status || "").replace(/_/g, " ")}`}
                   onClick={() => {
                     setSelectedQuoteForPrint(selectedQuote);
                     setPrintDialogOpen(true);
@@ -1409,22 +1037,21 @@ export default function QuotationsPage() {
         return sum + lineGross * (1 - (item.discount_percentage || 0) / 100);
       }, 0);
     };
+    const savedLine = (item: { quantity: number; selling_price: number; discount_percentage?: number }): PricedLine => ({
+      quantity: item.quantity,
+      price: Number(item.selling_price),
+      discountPercent: Number(item.discount_percentage || 0),
+      includedTaxRate: quote.tax_mode === "inclusive" ? Number(quote.tax_rate || 0) : 0,
+    });
 
     return (
       <>
         {/* Quote Information */}
-        <FormSection title="Quote Information" columns={3}>
+        <FormSection title="Quote Information" columns={2}>
           <TextField
             label="Quote Number"
             size="small"
             value={quote.quote_no}
-            disabled
-            InputProps={{ readOnly: true }}
-          />
-          <TextField
-            label="Branch"
-            size="small"
-            value={getBranchName(quote.branch_code)}
             disabled
             InputProps={{ readOnly: true }}
           />
@@ -1443,9 +1070,30 @@ export default function QuotationsPage() {
             InputProps={{ readOnly: true }}
           />
           <TextField
-            label="Valid Until"
+            label="Expiry Date"
             size="small"
             value={new Date(quote.valid_until).toLocaleDateString()}
+            disabled
+            InputProps={{ readOnly: true }}
+          />
+          <TextField
+            label="Requested Delivery Date"
+            size="small"
+            value={quote.expected_delivery_date ? new Date(quote.expected_delivery_date).toLocaleDateString() : "-"}
+            disabled
+            InputProps={{ readOnly: true }}
+          />
+          <TextField
+            label="Payment Terms"
+            size="small"
+            value={getPaymentTermsLabel(quote.payment_term_days)}
+            disabled
+            InputProps={{ readOnly: true }}
+          />
+          <TextField
+            label="Shipment Method"
+            size="small"
+            value={getShipmentMethodLabel(quote.shipment_method)}
             disabled
             InputProps={{ readOnly: true }}
           />
@@ -1511,10 +1159,12 @@ export default function QuotationsPage() {
                 <TableCell align="right" sx={{ width: 120 }}>Unit Price ({currencySymbol})</TableCell>
                 <TableCell align="right" sx={{ width: 90 }}>Discount</TableCell>
                 <TableCell sx={{ width: 100 }}>Warranty</TableCell>
-                <TableCell align="center" sx={{ width: 140 }}>Item Status</TableCell>
                 <TableCell align="right" sx={{ width: 120 }}>Amount ({currencySymbol})</TableCell>
                 {canViewCost && (
-                  <TableCell align="right" sx={{ width: 90 }}>Margin</TableCell>
+                  <>
+                    <TableCell align="right" sx={{ width: 120 }}>Unit Cost ({currencySymbol})</TableCell>
+                    <TableCell align="right" sx={{ width: 90 }}>Profit</TableCell>
+                  </>
                 )}
               </TableRow>
             </TableHead>
@@ -1522,14 +1172,6 @@ export default function QuotationsPage() {
               {selectedQuoteDetails?.items && selectedQuoteDetails.items.length > 0 ? (
                 selectedQuoteDetails.items.map((item, index) => {
                   const product = products?.find(p => p.id === item.product_id);
-                  // Prefer live stock check result; fall back to stored stock_status from DB
-                  const liveStock = stockAvailability.find(sa => sa.product_id === item.product_id);
-                  // Derive stock status: live check overrides stored value
-                  const stockStatus = liveStock
-                    ? (liveStock.is_sufficient ? 'in_stock'
-
-                        : 'needs_procurement')
-                    : item.stock_status;
                   const itemStatus = item.item_status ?? 'pending';
                   return (
                     <TableRow key={index} sx={{
@@ -1550,46 +1192,21 @@ export default function QuotationsPage() {
                           : <Typography variant="body2" color="text.disabled">-</Typography>}
                       </TableCell>
                       <TableCell>{item.warrenty_month || "-"}</TableCell>
-                      {/* ── Item Status Column ── */}
-                      <TableCell align="center">
-                        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.5 }}>
-                          {itemStatus === 'so_created' || itemStatus === 'completed' ? (
-                            <TChip label="SO Created" color="success" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'po_created' ? (
-                            <TChip label="PO Created" color="info" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'mo_created' ? (
-                            <TChip label="MO Created" color="secondary" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'itn_created' ? (
-                            <TChip label="ITN Created" color="info" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'procurement' ? (
-                            // PO/ITN in progress — show what was initiated
-                            <TChip label="Need PO" color="warning" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'cancelled' ? (
-                            <TChip label="Cancelled" color="default" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : (
-                            // Pending — show based on stock availability
-                            stockStatus === 'needs_procurement'
-                                ? <TChip label="Need PO" color="warning" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                                : stockStatus === 'in_stock'
-                                  ? <TChip label="Need SO" color="info" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                                  : <TChip label="Need SO" color="info" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          )}
-                        </Box>
-                      </TableCell>
                       <TableCell align="right">
                         <TCurrency value={item.quantity * Number(item.selling_price) * (1 - (item.discount_percentage || 0) / 100)} showSymbol={false} />
                       </TableCell>
                       {canViewCost && (() => {
-                        const cost = product?.cost_price ?? 0;
-                        const lineSelling = item.quantity * Number(item.selling_price) * (1 - (item.discount_percentage || 0) / 100);
-                        const lineCost = item.quantity * cost;
-                        const pct = marginPercent(lineSelling, lineCost);
+                        const cost = costOf(item.product_id);
+                        const pct = profitPercent(cost, savedLine(item));
                         return (
-                          <TableCell align="right">
-                            <Typography variant="body2" color={pct >= 0 ? "success.main" : "error.main"}>
-                              {pct.toFixed(0)}%
-                            </Typography>
-                          </TableCell>
+                          <>
+                            <TableCell align="right">{costText(cost)}</TableCell>
+                            <TableCell align="right">
+                              <Typography variant="body2" color={pct == null ? "text.disabled" : pct >= 0 ? "success.main" : "error.main"}>
+                                {pct == null ? "-" : `${pct.toFixed(1)}%`}
+                              </Typography>
+                            </TableCell>
+                          </>
                         );
                       })()}
                     </TableRow>
@@ -1597,31 +1214,36 @@ export default function QuotationsPage() {
                 })
               ) : (
                 <TableRow>
-                  <TableCell colSpan={canViewCost ? 8 : 7} sx={modernTableStyles.emptyCell}>
+                  <TableCell colSpan={canViewCost ? 8 : 6} sx={modernTableStyles.emptyCell}>
                     No items in this quote
                   </TableCell>
                 </TableRow>
               )}
               {/* Total Row */}
               <TableRow sx={modernTableStyles.footerRow}>
-                <TableCell colSpan={6} align="right">
+                <TableCell colSpan={5} align="right">
                   <Typography fontWeight="bold">Total:</Typography>
                 </TableCell>
                 <TableCell align="right">
                   <Typography fontWeight="bold"><TCurrency value={calculateTotal()} showSymbol={false} /></Typography>
                 </TableCell>
                 {canViewCost && (() => {
-                  const totalCost = (selectedQuoteDetails?.items || []).reduce((sum, item) => {
-                    const cost = products?.find(p => p.id === item.product_id)?.cost_price ?? 0;
-                    return sum + item.quantity * cost;
-                  }, 0);
-                  const pct = marginPercent(calculateTotal(), totalCost);
+                  const { cost, percent } = totalProfit(
+                    (selectedQuoteDetails?.items || []).map((item) => ({ ...savedLine(item), cost: costOf(item.product_id) })),
+                  );
                   return (
-                    <TableCell align="right">
-                      <Typography fontWeight="bold" color={pct >= 0 ? "success.main" : "error.main"}>
-                        {pct.toFixed(1)}%
-                      </Typography>
-                    </TableCell>
+                    <>
+                      <TableCell align="right">
+                        {percent != null && <Typography fontWeight="bold"><TCurrency value={cost} showSymbol={false} /></Typography>}
+                      </TableCell>
+                      <TableCell align="right">
+                        {percent != null && (
+                          <Typography fontWeight="bold" color={percent >= 0 ? "success.main" : "error.main"}>
+                            {percent.toFixed(1)}%
+                          </Typography>
+                        )}
+                      </TableCell>
+                    </>
                   );
                 })()}
               </TableRow>
@@ -1631,7 +1253,7 @@ export default function QuotationsPage() {
 
         {/* Procurement / Inventory traceability — required vs. ordered vs.
             received vs. reserved vs. available vs. outstanding per item */}
-        {(procurementSummary?.items?.length ?? 0) > 0 && (
+        {!!quote.approval && (procurementSummary?.items?.length ?? 0) > 0 && (
           <FormSection
             title="Procurement & Stock Reservation"
             columns={1}
@@ -1865,18 +1487,6 @@ export default function QuotationsPage() {
             <FormSection title="Basic Information" columns={3}>
               <Autocomplete
                 size="small"
-                options={branches}
-                getOptionLabel={(option) => `${option.branch_code} - ${option.branch_name}`}
-                value={branches.find((b) => b.branch_code === formData.branch_code) || undefined}
-                onChange={(_, newValue) => setFormData({ ...formData, branch_code: newValue?.branch_code || "" })}
-                renderInput={(params) => (
-                  <TextField {...params} label="Branch" required />
-                )}
-                disableClearable
-              />
-
-              <Autocomplete
-                size="small"
                 options={customers || []}
                 getOptionLabel={(option) => customerDisplayName(option)}
                 isOptionEqualToValue={(option, value) => option.id === value.id}
@@ -1888,10 +1498,28 @@ export default function QuotationsPage() {
                         {option.mobile_contact_number}
                       </Typography>
                     ) : null}
+                    {option.is_draft && (
+                      <TChip
+                        label={option.pending_approval ? "Pending Approval" : "Draft"}
+                        size="small"
+                        color={option.pending_approval ? "info" : "warning"}
+                        sx={{ ml: "auto" }}
+                      />
+                    )}
                   </li>
                 )}
                 value={customers?.find((c) => c.id === formData.customer_id) || null}
-                onChange={(_, newValue) => setFormData({ ...formData, customer_id: newValue?.id || 0 })}
+                onChange={(_, newValue) =>
+                  setFormData({
+                    ...formData,
+                    customer_id: newValue?.id || 0,
+                    // The customer's own terms are the starting point
+                    ...(newValue && {
+                      payment_term_days: newValue.credit_days ?? null,
+                      shipment_method: newValue.shipment_method ?? null,
+                    }),
+                  })
+                }
                 renderInput={(params) => (
                   <TextField
                     {...params}
@@ -1911,7 +1539,40 @@ export default function QuotationsPage() {
               />
 
               <TextField
-                label="Valid Until"
+                label="Requested Delivery Date"
+                type="date"
+                value={formData.expected_delivery_date || ""}
+                onChange={(e) => setFormData({ ...formData, expected_delivery_date: e.target.value })}
+                size="small"
+                InputLabelProps={{ shrink: true }}
+                inputProps={{ min: format(new Date(), "yyyy-MM-dd") }}
+              />
+
+              <PaymentTermField
+                key={formData.customer_id}
+                value={formData.payment_term_days}
+                onChange={(days) => setFormData({ ...formData, payment_term_days: days })}
+              />
+
+              <TextField
+                select
+                label="Shipment Method"
+                size="small"
+                value={formData.shipment_method ?? ""}
+                onChange={(e) => setFormData({ ...formData, shipment_method: e.target.value || null })}
+              >
+                <MenuItem value="">
+                  <em>None</em>
+                </MenuItem>
+                {SHIPMENT_METHODS.map((o) => (
+                  <MenuItem key={o.value} value={o.value}>
+                    {o.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+
+              <TextField
+                label="Expiry Date"
                 type="date"
                 value={formData.valid_until || ""}
                 onChange={(e) => setFormData({ ...formData, valid_until: e.target.value })}
@@ -1921,20 +1582,6 @@ export default function QuotationsPage() {
                 required
               />
 
-              <Autocomplete
-                size="small"
-                options={customerAgents}
-                getOptionLabel={(option) =>
-                  `${option.customer_name}${option.commission_rate ? ` (${option.commission_rate}%)` : ""}`
-                }
-                value={customerAgents.find((c) => c.id === formData.customer_agent_id) || null}
-                onChange={(_, newValue) =>
-                  setFormData({ ...formData, customer_agent_id: newValue?.id || undefined })
-                }
-                renderInput={(params) => (
-                  <TextField {...params} label="Sales Representative / Agent (Optional)" />
-                )}
-              />
             </FormSection>
 
         </>
@@ -1959,16 +1606,15 @@ export default function QuotationsPage() {
                     <TableRow>
                       <TableCell sx={{ width: "30%" }}>Product</TableCell>
                       <TableCell align="right" sx={{ width: 90 }}>Qty</TableCell>
+                      {canViewCost && (
+                        <>
+                          <TableCell align="right" sx={{ width: 110 }}>Cost ({currencySymbol})</TableCell>
+                          <TableCell align="right" sx={{ width: 130 }}>Profit %</TableCell>
+                        </>
+                      )}
                       <TableCell align="right" sx={{ width: 130 }}>Price ({currencySymbol})</TableCell>
                       <TableCell align="right" sx={{ width: 110 }}>Disc %</TableCell>
-                      <TableCell align="right" sx={{ width: 110 }}>Warranty (Months)</TableCell>
-                      {formData.quote_type === "quotation" && (
-                        <TableCell align="right" sx={{ width: 130 }}>Min Price ({currencySymbol})</TableCell>
-                      )}
                       <TableCell align="right" sx={{ width: 120 }}>Total ({currencySymbol})</TableCell>
-                      {canViewCost && (
-                        <TableCell align="right" sx={{ width: 90 }}>Margin</TableCell>
-                      )}
                       <TableCell align="center" sx={{ width: 60 }}>Del</TableCell>
                     </TableRow>
                   </TableHead>
@@ -2023,6 +1669,26 @@ export default function QuotationsPage() {
                             inputProps={{ min: 1, style: { textAlign: "right" } }}
                           />
                         </TableCell>
+                        {canViewCost && (() => {
+                          const cost = item.product_id ? costOf(item.product_id) : undefined;
+                          const line = pricedLine(item);
+                          return (
+                            <>
+                              <TableCell align="right">{costText(cost)}</TableCell>
+                              <TableCell align="right">
+                                <ProfitPercentField
+                                  label={`Profit % of line ${index + 1}`}
+                                  value={item.selling_price > 0 ? profitPercent(cost, line) : null}
+                                  disabled={!cost}
+                                  onChange={(percent) => {
+                                    const price = cost ? priceForProfit(cost, percent, line) : null;
+                                    if (price != null && price >= 0) handleUpdateLineItem(index, "selling_price", price);
+                                  }}
+                                />
+                              </TableCell>
+                            </>
+                          );
+                        })()}
                         <TableCell align="right">
                           <TextField
                             type="number"
@@ -2057,34 +1723,6 @@ export default function QuotationsPage() {
                           />
                         </TableCell>
                         <TableCell align="right">
-                          <TextField
-                            type="number"
-                            value={item.warrenty_month || ""}
-                            onChange={(e) =>
-                              handleUpdateLineItem(index, "warrenty_month", e.target.value)
-                            }
-                            size="small"
-                            sx={{ width: "100%" }}
-                            placeholder="0"
-                            inputProps={{ min: 0, step: 1 }}
-                          />
-                        </TableCell>
-                        {formData.quote_type === "quotation" && (
-                          <TableCell align="right">
-                            <TextField
-                              type="number"
-                              value={item.min_price || ""}
-                              size="small"
-                              sx={{ width: "100%" }}
-                              placeholder="Min"
-                              disabled
-                              InputProps={{
-                                readOnly: true,
-                              }}
-                            />
-                          </TableCell>
-                        )}
-                        <TableCell align="right">
                           <Typography fontWeight="medium" noWrap>
                             <TCurrency
                               value={item.quantity * item.selling_price * (1 - (item.discount_percent || 0) / 100)}
@@ -2092,19 +1730,6 @@ export default function QuotationsPage() {
                             />
                           </Typography>
                         </TableCell>
-                        {canViewCost && (() => {
-                          const cost = products?.find((p) => p.id === item.product_id)?.cost_price ?? 0;
-                          const lineSelling = item.quantity * item.selling_price * (1 - (item.discount_percent || 0) / 100);
-                          const lineCost = item.quantity * cost;
-                          const pct = marginPercent(lineSelling, lineCost);
-                          return (
-                            <TableCell align="right">
-                              <Typography variant="body2" color={pct >= 0 ? "success.main" : "error.main"} noWrap>
-                                {pct.toFixed(0)}%
-                              </Typography>
-                            </TableCell>
-                          );
-                        })()}
                         <TableCell align="center">
                           <IconButton size="small" color="error" onClick={() => handleRemoveLineItem(index)}>
                             <DeleteIcon fontSize="small" />
@@ -2221,11 +1846,29 @@ export default function QuotationsPage() {
                     return taxMode === "exclusive" ? subtotal * (1 + effectiveTaxRate / 100) : subtotal;
                   })()} />
                 </Typography>
-                {canViewCost && (
-                  <Typography variant="body2" color="text.secondary">
-                    Margin: {marginPercent(calculateLineItemsTotal(), calculateLineItemsCostTotal()).toFixed(1)}%
-                  </Typography>
-                )}
+                {canViewCost && (() => {
+                  const lines = lineItems.filter((i) => i.product_id);
+                  const { profit, percent, missing } = totalProfit(
+                    lines.map((item) => ({ ...pricedLine(item), cost: costOf(item.product_id) })),
+                  );
+                  if (percent == null) return null;
+                  return (
+                    <>
+                      <Typography
+                        variant="body2"
+                        color={profit >= 0 ? "text.secondary" : "error.main"}
+                        sx={{ display: "flex", gap: 0.5 }}
+                      >
+                        Profit: <TCurrency value={profit} /> ({percent.toFixed(1)}%)
+                      </Typography>
+                      {missing > 0 && (
+                        <Typography variant="caption" color="warning.main">
+                          {missing} {missing === 1 ? "item has" : "items have"} no cost and {missing === 1 ? "is" : "are"} not in the profit
+                        </Typography>
+                      )}
+                    </>
+                  );
+                })()}
               </Box>
             </Paper >
 
@@ -2268,7 +1911,7 @@ export default function QuotationsPage() {
               Back to Quotations
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterCustomerId || filterDateFrom || filterDateTo)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterCustomerId || filterDateFrom || filterDateTo)} onClear={handleClearFilters}>
               <TSearchField label="Search quotes" value={searchQuery} onChange={setSearchQuery} />
               <TStatusFilter
                 label="Status"
@@ -2276,7 +1919,6 @@ export default function QuotationsPage() {
                 value={filterStatus}
                 onChange={setFilterStatus}
               />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TFilterDraft
                 value={customers?.find((c) => c.id === filterCustomerId) || null}
                 onChange={(newValue) => setFilterCustomerId(newValue?.id || null)}
@@ -2335,115 +1977,6 @@ export default function QuotationsPage() {
         />
       )}
 
-      {/* ==================== Stock Availability Dialog ==================== */}
-      <Dialog open={stockCheckDialogOpen} onClose={() => setStockCheckDialogOpen(false)} maxWidth="lg" fullWidth>
-        <DialogTitle>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            <StockIcon color="info" />
-            Stock Availability Check
-          </Box>
-        </DialogTitle>
-        <DialogContent>
-          {stockCheckLoading ? (
-            <Box sx={{ py: 4 }}>
-              <LinearProgress />
-              <Typography align="center" sx={{ mt: 2 }}>Checking stock availability...</Typography>
-            </Box>
-          ) : (
-            <>
-              <Alert severity={stockAllSufficient ? "success" : "warning"} sx={{ mb: 2 }}>
-                {stockAllSufficient
-                  ? "All items are available in stock. Ready to proceed."
-                  : "Some items are not available in stock and need procurement."}
-              </Alert>
-              <Table size="small">
-                <TableHead>
-                  <TableRow sx={modernTableStyles.headerRow}>
-                    <TableCell>Product</TableCell>
-                    <TableCell align="right">Required</TableCell>
-                    <TableCell align="right">Available</TableCell>
-                    <TableCell align="center">Other Branches</TableCell>
-                    <TableCell align="center">Stock</TableCell>
-                    <TableCell align="center">Item Status</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {stockAvailability.map((item, index) => {
-                    const quoteItem = selectedQuoteDetails?.items?.find(i => i.product_id === item.product_id);
-                    const itemStatus = quoteItem?.item_status ?? 'pending';
-                    const currentAvailable = item.current_branch_available ?? item.available_quantity;
-                    // Derive stockStatus from live check
-                    const stockStatus = item.is_sufficient ? 'in_stock'
-
-                      : 'needs_procurement';
-                    return (
-                      <TableRow key={index} sx={modernTableStyles.bodyRow}>
-                        <TableCell>{item.product_name || `Product #${item.product_id}`}</TableCell>
-                        <TableCell align="right">{item.requested_quantity}</TableCell>
-                        <TableCell align="right">{currentAvailable}</TableCell>
-                        <TableCell align="center">
-                          {item.other_branches && item.other_branches.length > 0 ? (
-                            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, justifyContent: "center" }}>
-                              {item.other_branches.map((b) => (
-                                <TChip key={`${item.product_id}-${b.branch_code}`} label={`${b.branch_code}: ${b.available_quantity}`} size="small" />
-                              ))}
-                            </Box>
-                          ) : (
-                            <Typography variant="caption" color="text.disabled">–</Typography>
-                          )}
-                        </TableCell>
-                        {/* Stock: In Stock / Out of Stock */}
-                        <TableCell align="center">
-                          {itemStatus === 'cancelled' ? (
-                            <Typography variant="caption" color="text.disabled">—</Typography>
-                          ) : ['so_created', 'completed', 'po_created', 'itn_created'].includes(itemStatus) ? (
-                            <TChip label="In Stock" color="success" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : stockStatus === 'in_stock' ? (
-                            <TChip label="In Stock" color="success" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : (
-                            <TChip label="Out of Stock" color="error" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          )}
-                        </TableCell>
-                        {/* Item Status */}
-                        <TableCell align="center">
-                          {itemStatus === 'so_created' || itemStatus === 'completed' ? (
-                            <TChip label="SO Created" color="success" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'po_created' ? (
-                            <TChip label="PO Created" color="info" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'mo_created' ? (
-                            <TChip label="MO Created" color="secondary" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'itn_created' ? (
-                            <TChip label="ITN Created" color="info" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'procurement' ? (
-                            <TChip label="Need PO" color="warning" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : itemStatus === 'cancelled' ? (
-                            <TChip label="Cancelled" color="default" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          ) : (
-                            stockStatus === 'needs_procurement'
-                                ? <TChip label="Need PO" color="warning" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                                : <TChip label="Need SO" color="info" size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setStockCheckDialogOpen(false)}>Close</Button>
-          <Button
-            variant="contained"
-            onClick={handleCreatePartialSO}
-            disabled={stockCheckLoading || partialSOSubmitting || !stockAvailability.some(sa => (sa.current_branch_available || 0) > 0)}
-          >
-            {partialSOSubmitting ? "Creating..." : "Create Sales Order"}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
       {/* ==================== Reject Dialog ==================== */}
       <Dialog open={rejectDialogOpen} onClose={() => setRejectDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>
@@ -2464,12 +1997,6 @@ export default function QuotationsPage() {
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder="e.g., Customer declined, pricing not competitive..."
             />
-            {selectedQuote?.linked_po_id && (
-              <FormControlLabel
-                control={<Switch checked={cancelLinkedPO} onChange={(e) => setCancelLinkedPO(e.target.checked)} />}
-                label="Also cancel the linked Purchase Order"
-              />
-            )}
           </Box>
         </DialogContent>
         <DialogActions>
@@ -2477,50 +2004,6 @@ export default function QuotationsPage() {
           <Button variant="contained" color="error" onClick={handleRejectSubmit}
             disabled={rejectMutation.isPending || !rejectReason.trim()}>
             {rejectMutation.isPending ? "Rejecting..." : "Reject"}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* ==================== Cancel Quotation Dialog ==================== */}
-      <Dialog open={cancelDialogOpen} onClose={() => setCancelDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Cancel Quotation</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Cancel {selectedQuote?.quote_no}? This cannot be undone. A reason is required.
-          </Typography>
-          <TextField
-            label="Reason" size="small" multiline rows={3} fullWidth required autoFocus
-            value={cancelReason}
-            onChange={(e) => setCancelReason(e.target.value)}
-            inputProps={{ maxLength: 500 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setCancelDialogOpen(false)}>Keep Quote</Button>
-          <Button variant="contained" color="error" onClick={submitCancel} disabled={!cancelReason.trim() || cancelMutation.isPending}>
-            Cancel Quote
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* ==================== Cancel Item Dialog ==================== */}
-      <Dialog open={cancelItemDialogOpen} onClose={() => { setCancelItemDialogOpen(false); setCancelItemTarget(null); setCancelItemReason(""); }} maxWidth="sm" fullWidth>
-        <DialogTitle>Cancel Item</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Cancel <strong>{cancelItemTarget?.productName}</strong> from this quotation? This item will no longer be converted to a Sales Order.
-          </Typography>
-          <TextField
-            label="Reason (optional)" size="small" fullWidth multiline rows={2}
-            value={cancelItemReason}
-            onChange={(e) => setCancelItemReason(e.target.value)}
-            placeholder="e.g., Customer no longer needs this item"
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => { setCancelItemDialogOpen(false); setCancelItemTarget(null); setCancelItemReason(""); }}>Back</Button>
-          <Button variant="contained" color="error" onClick={handleCancelItemSubmit} disabled={cancelItemLoading}>
-            {cancelItemLoading ? "Cancelling..." : "Cancel Item"}
           </Button>
         </DialogActions>
       </Dialog>
@@ -2534,6 +2017,7 @@ export default function QuotationsPage() {
           create: "Quote created",
           update: "Quote updated",
           status_change: "Status changed",
+          confirm: "Confirmed by the customer",
           approve: "Quote approved",
           reject: "Quote rejected",
           convert: "Converted to invoice",
@@ -2542,12 +2026,6 @@ export default function QuotationsPage() {
         }}
       />
 
-      <SupplierSelectionDialog
-        open={supplierSelectionOpen}
-        candidates={procurementCandidates}
-        onClose={() => setSupplierSelectionOpen(false)}
-        onContinue={handleSupplierSelectionContinue}
-      />
     </>
   );
 }

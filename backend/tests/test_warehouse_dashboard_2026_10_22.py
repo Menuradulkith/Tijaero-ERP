@@ -7,6 +7,7 @@ import pytest
 from app.common.enums import StockStatus
 from app.modules.inventory.models import SalesStock
 from app.modules.inventory.service import SalesStockService
+from tests.conftest import allow_orders
 
 Q = "/api/v1/sales/quotes"
 S = "/api/v1/sales"
@@ -20,7 +21,7 @@ def world(db, make_branch, make_customer, make_product, make_sales_stock):
     return {"branch": branch, "customer": make_customer(), "product": product, "units": units}
 
 
-def _approved_quote(c, w, qty):
+def _sent_quote(c, w, qty):
     r = c.post(f"{Q}/", json={
         "branch_code": w["branch"].branch_code, "customer_id": w["customer"].id,
         "valid_until": (date.today() + timedelta(days=14)).isoformat(),
@@ -28,14 +29,20 @@ def _approved_quote(c, w, qty):
                    "minimum_selling_price": 100, "warrenty_month": "12"}],
     })
     assert r.status_code == 201, r.text
-    assert c.post(f"{A}/{r.json()['approval_id']}/approve", json={}).status_code == 200
+    assert c.post(f"{Q}/{r.json()['id']}/send").status_code == 200
+    allow_orders(r.json()["id"])  # an older quotation: orders can still be made from it
     return c.get(f"{Q}/{r.json()['id']}").json()
 
 
 def _partial_so(c, quote, qty):
-    return c.post(f"{Q}/{quote['id']}/partial-so", json={
+    """A draft order from the quotation, submitted for approval."""
+    r = c.post(f"{Q}/{quote['id']}/partial-so", json={
         "items": [{"item_id": quote["items"][0]["id"], "quantity": qty}], "payment_method": "cash",
     })
+    if r.status_code != 200:
+        return r
+    assert r.json()["approval_status"] == "draft"
+    return c.post(f"{S}/{r.json()['id']}/submit")
 
 
 def _statuses(db, w):
@@ -50,7 +57,7 @@ def _kpi(db, w):
 
 class TestPendingQuotationOrderReservesStock:
     def test_units_are_reserved_not_sold_until_the_order_is_approved(self, superclient, db, world):
-        quote = _approved_quote(superclient, world, qty=2)
+        quote = _sent_quote(superclient, world, qty=2)
         r = _partial_so(superclient, quote, 2)
         assert r.status_code == 200, r.text
         assert r.json()["approval_status"] == "pending_approval"
@@ -71,12 +78,12 @@ class TestPendingQuotationOrderReservesStock:
 
 class TestSoldToday:
     def test_cancelled_order_is_not_counted(self, superclient, db, world):
-        quote = _approved_quote(superclient, world, qty=2)
+        quote = _sent_quote(superclient, world, qty=2)
         inv = _partial_so(superclient, quote, 2).json()
         assert superclient.post(f"{S}/{inv['id']}/approve").status_code == 200
         assert _kpi(db, world)["sold_today"] == 2
 
-        quote2 = _approved_quote(superclient, world, qty=1)
+        quote2 = _sent_quote(superclient, world, qty=1)
         inv2 = _partial_so(superclient, quote2, 1).json()
         assert _kpi(db, world)["sold_today"] == 2  # pending: held, not sold
         assert superclient.post(f"{S}/{inv2['id']}/cancel").status_code == 200
@@ -85,7 +92,7 @@ class TestSoldToday:
         assert k["in_stock"] == 1
 
     def test_processed_return_is_not_counted(self, superclient, db, world):
-        quote = _approved_quote(superclient, world, qty=2)
+        quote = _sent_quote(superclient, world, qty=2)
         inv = _partial_so(superclient, quote, 2).json()
         assert superclient.post(f"{S}/{inv['id']}/approve").status_code == 200
         assert _kpi(db, world)["sold_today"] == 2
@@ -100,13 +107,13 @@ class TestSoldToday:
 
 class TestCancelledOrderReopensQuotation:
     def test_cancel_releases_the_quote_line_and_allows_a_new_order(self, superclient, db, world):
-        quote = _approved_quote(superclient, world, qty=2)
+        quote = _sent_quote(superclient, world, qty=2)
         inv = _partial_so(superclient, quote, 2).json()
         assert superclient.get(f"{Q}/{quote['id']}").json()["status"] == "completed"
 
         assert superclient.post(f"{S}/{inv['id']}/cancel").status_code == 200
         after = superclient.get(f"{Q}/{quote['id']}").json()
-        assert after["status"] == "approved"
+        assert after["status"] == "sent"
         assert after["items"][0]["item_status"] == "pending"
         assert after["items"][0]["converted_qty"] == 0
         assert _statuses(db, world) == ["available"] * 3
@@ -116,19 +123,19 @@ class TestCancelledOrderReopensQuotation:
         assert superclient.get(f"{Q}/{quote['id']}").json()["status"] == "completed"
 
     def test_partial_quantity_cancel_returns_only_what_the_order_took(self, superclient, db, world):
-        quote = _approved_quote(superclient, world, qty=3)
+        quote = _sent_quote(superclient, world, qty=3)
         so = _partial_so(superclient, quote, 1).json()
         item = superclient.get(f"{Q}/{quote['id']}").json()["items"][0]
         assert (item["converted_qty"], item["item_status"]) == (1, "so_created")
         assert superclient.post(f"{S}/{so['id']}/cancel").status_code == 200
         item = superclient.get(f"{Q}/{quote['id']}").json()["items"][0]
         assert (item["converted_qty"], item["item_status"]) == (0, "pending")
-        assert superclient.get(f"{Q}/{quote['id']}").json()["status"] == "approved"
+        assert superclient.get(f"{Q}/{quote['id']}").json()["status"] == "sent"
 
     def test_quantity_ordered_from_suppliers_stays_after_cancel(self, superclient, db, world):
         from app.modules.sales.quotation_models import SalesQuoteItem
 
-        quote = _approved_quote(superclient, world, qty=3)
+        quote = _sent_quote(superclient, world, qty=3)
         item_id = quote["items"][0]["id"]
         qi = db.query(SalesQuoteItem).filter(SalesQuoteItem.id == item_id).one()
         qi.converted_qty, qi.item_status = 1, "procurement"  # 1 unit already on a PO
@@ -141,11 +148,11 @@ class TestCancelledOrderReopensQuotation:
         assert superclient.get(f"{Q}/{quote['id']}").json()["status"] == "partially_processed"
 
     def test_reject_also_releases(self, superclient, db, world):
-        quote = _approved_quote(superclient, world, qty=1)
+        quote = _sent_quote(superclient, world, qty=1)
         inv = _partial_so(superclient, quote, 1).json()
         r = superclient.post(f"{S}/{inv['id']}/reject", json={"reason": "no"})
         assert r.status_code == 200, r.text
-        assert superclient.get(f"{Q}/{quote['id']}").json()["status"] == "approved"
+        assert superclient.get(f"{Q}/{quote['id']}").json()["status"] == "sent"
         assert _statuses(db, world) == ["available"] * 3
 
 

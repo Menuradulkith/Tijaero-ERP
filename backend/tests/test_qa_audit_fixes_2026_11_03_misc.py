@@ -29,12 +29,12 @@ def test_reference_data_lists_need_a_permission(make_user, api, make_product):
     make_product()
     _u, token = make_user()
     r = api(token).get(f"{API}/common/reference-data",
-                       params={"include": "branches,products,customers,suppliers,employees,sales_stock"})
+                       params={"include": "locations,products,customers,suppliers,employees,sales_stock"})
     assert r.status_code == 200, r.text
     body = r.json()
     for key in ("products", "customers", "suppliers", "employees", "sales_stock"):
         assert body[key] == [], key
-    assert body["branches"] is not None
+    assert body["locations"] is not None
 
 
 def test_reference_data_pricing_only_with_products_view(make_user, api, make_product):
@@ -110,13 +110,11 @@ def test_location_write_is_branch_scoped(make_user, api, make_branch, make_locat
     assert c.delete(f"{API}/common/locations/{loc.id}").status_code == 403
 
 
-def test_location_in_use_cannot_move_or_be_deleted(superclient, make_branch, make_location, make_sales_stock):
+def test_location_in_use_cannot_be_deleted(superclient, make_branch, make_location, make_sales_stock):
     branch = make_branch()
     loc = make_location(branch=branch)
     make_sales_stock(branch=branch, location=loc)
     r = superclient.delete(f"{API}/common/locations/{loc.id}")
-    assert r.status_code == 400 and "in use" in r.json()["detail"]
-    r = superclient.put(f"{API}/common/locations/{loc.id}", json={"name": loc.name, "branch_code": make_branch().branch_code})
     assert r.status_code == 400 and "in use" in r.json()["detail"]
 
 
@@ -196,8 +194,7 @@ def test_dashboard_scoped_and_cached_per_scope(db, superclient, make_user, api, 
 def test_reports_branch_scope_and_validation(make_user, api, make_branch):
     own, other = make_branch(), make_branch()
     _u, token = make_user(
-        permissions=[P.REPORTING_SALES_VIEW, P.REPORTING_BRANCH_SUMMARY_VIEW,
-                     P.REPORTING_BRANCH_SUMMARY_GENERATE],
+        permissions=[P.REPORTING_SALES_VIEW],
         branches=[own],
     )
     c = api(token)
@@ -213,11 +210,6 @@ def test_reports_branch_scope_and_validation(make_user, api, make_branch):
     assert orders == 0
     assert run_sales({**center_span, "branch_code": other.branch_code}).status_code == 403
     assert run_sales({"date_from": "2026-02-01", "date_to": "2026-01-01"}).status_code == 422
-    assert {b["branch_code"] for b in c.get(f"{API}/reporting/branches").json()} <= {own.branch_code}
-    r = c.get(f"{API}/reporting/branch-summary", params={**span, "branch_codes": other.branch_code})
-    assert r.status_code == 403
-    r = c.get(f"{API}/reporting/branch-summary", params=span)
-    assert r.status_code == 200 and {b.get("branch_code") for b in r.json()} <= {own.branch_code}
 
 
 def test_custom_remarks_bounded(superclient):

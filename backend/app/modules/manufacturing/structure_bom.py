@@ -13,9 +13,8 @@ from app.common.audit import log_audit
 from app.common.enums import BOMStatus
 from app.core.concurrency import next_document_number
 from app.modules.manufacturing import models as m
-from app.modules.manufacturing.items import item_standard_cost, made_key, product_standard_cost
+from app.modules.manufacturing.items import made_key
 from app.modules.manufacturing.service import BOMService
-from app.modules.materials.models import Material
 from app.modules.products.bom_structure_models import ProductBomStep, ProductBomStructure
 from app.modules.products.models import Product
 
@@ -104,11 +103,9 @@ def sync_structure_bom(db: Session, product_id: int, user_id: int) -> Optional[m
     log_audit(db, user_id, "create", "bom", bom.id, {"bom_no": bom.bom_no, "structure_id": structure.id,
                                                      "material_id": bom.material_id, "product_id": bom.product_id})
     service.batch_tracking_for_first_bom(bom, user_id)
-    # Output enters stock at the standard cost: a new product without one starts at its BOM's cost.
-    item = db.get(Material, product.material_id) if product.material_id else None
-    if (item_standard_cost(db, item) if item else product_standard_cost(product)) <= 0:
-        bom = service.get(bom.id)
-        unit_cost = service.rollup(bom)["unit_cost"]
-        if unit_cost > 0:
-            service.set_standard_cost(bom, unit_cost, user_id)
+    # Output enters stock at the standard cost, so a newly approved BOM sets it. Stock already on hand keeps its cost.
+    bom = service.get(bom.id)
+    unit_cost = service.rollup(bom)["unit_cost"]
+    if unit_cost > 0:
+        service.set_standard_cost(bom, unit_cost, user_id)
     return bom

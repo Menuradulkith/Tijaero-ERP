@@ -12,15 +12,14 @@
 import { useMemo, useState } from "react";
 import { Alert, Box, Button, CircularProgress, FormControlLabel, IconButton, Switch, TextField, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
-import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  TEditButton,
   fmtLKR,
   handleApiError,
   TAutocomplete,
-  TButton,
   TConfirmDialog,
   TDataGrid,
   TFormSection,
@@ -318,15 +317,12 @@ export default function ProductSuppliersList({
               headerAlign: "center" as const,
               renderCell: (params: GridRenderCellParams<MappingRow>) => (
                 <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", gap: 0.5 }}>
-                  <IconButton
-                    size="small"
+                  <TEditButton
                     onClick={(e) => {
                       e.stopPropagation();
                       openEdit(params.row);
                     }}
-                  >
-                    <EditIcon fontSize="small" />
-                  </IconButton>
+                  />
                   {isPending && (
                     <IconButton
                       size="small"
@@ -398,9 +394,7 @@ export default function ProductSuppliersList({
         submitText={panelMode === "edit" ? "Save Changes" : "Add Supplier"}
         extraActions={
           panelMode === "view" && canEdit ? (
-            <TButton variant="secondary" onClick={() => activeMapping && openEdit(activeMapping)}>
-              Edit
-            </TButton>
+            <TEditButton onClick={() => activeMapping && openEdit(activeMapping)} />
           ) : undefined
         }
       >

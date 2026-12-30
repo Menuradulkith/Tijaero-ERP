@@ -14,7 +14,6 @@ import AssessmentIcon from "@mui/icons-material/Assessment";
 import AssignmentReturnIcon from "@mui/icons-material/AssignmentReturn";
 import BalanceIcon from "@mui/icons-material/Balance";
 import BookIcon from "@mui/icons-material/Book";
-import BusinessIcon from "@mui/icons-material/Business";
 import BusinessCenterIcon from "@mui/icons-material/BusinessCenter";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import CategoryIcon from "@mui/icons-material/Category";
@@ -27,6 +26,7 @@ import InventoryIcon from "@mui/icons-material/Inventory";
 import Inventory2Icon from "@mui/icons-material/Inventory2";
 import TimelineIcon from "@mui/icons-material/Timeline";
 import LocalShippingIcon from "@mui/icons-material/LocalShipping";
+import LocationOnOutlinedIcon from "@mui/icons-material/LocationOnOutlined";
 import LocalShippingOutlinedIcon from "@mui/icons-material/LocalShippingOutlined";
 import MonetizationOnIcon from "@mui/icons-material/MonetizationOn";
 import PaymentIcon from "@mui/icons-material/Payment";
@@ -125,10 +125,10 @@ const menuItems: MenuItem[] = [
         path: "/sales/approvals",
         subItems: [
           {
-            text: "Quotation Approvals",
+            text: "Customer Approvals",
             icon: <FactCheckIcon />,
-            path: "/sales/approvals/quotation-approvals",
-            permission: PERMISSIONS.QUOTATION_APPROVALS_VIEW,
+            path: "/sales/approvals/customer-approvals",
+            permission: PERMISSIONS.CUSTOMER_APPROVALS_VIEW,
           },
           {
             text: "Credit SO Approvals",
@@ -136,19 +136,7 @@ const menuItems: MenuItem[] = [
             path: "/sales/approvals/so-approvals",
             permission: PERMISSIONS.SO_APPROVALS_VIEW,
           },
-          {
-            text: "Commission Approvals",
-            icon: <FactCheckIcon />,
-            path: "/sales/approvals/commission-approvals",
-            permission: PERMISSIONS.COMMISSION_APPROVALS_VIEW,
-          },
         ],
-      },
-      {
-        text: "Agent Commissions",
-        icon: <MonetizationOnIcon />,
-        path: "/sales/agent-commissions",
-        permission: PERMISSIONS.AGENT_COMMISSIONS_VIEW,
       },
     ],
   },
@@ -238,6 +226,7 @@ const menuItems: MenuItem[] = [
       { text: "Product Stock", icon: <Inventory2Icon />, path: "/warehouse/product-stock", permission: PERMISSIONS.SALES_STOCK_VIEW },
       { text: "Stock Movements", icon: <TimelineIcon />, path: "/warehouse/movements", permission: PERMISSIONS.SALES_STOCK_VIEW },
       { text: "Stock Counts", icon: <PlaylistAddCheckIcon />, path: "/warehouse/stock-counts", permission: PERMISSIONS.STOCK_COUNT_VIEW },
+      { text: "Stock Locations", icon: <LocationOnOutlinedIcon />, path: "/warehouse/locations", permission: PERMISSIONS.SALES_STOCK_VIEW },
       {
         text: "Sales Track",
         icon: <ReceiptLongIcon />,
@@ -369,7 +358,6 @@ const menuItems: MenuItem[] = [
           // Backend gates petty cash by the cashbook permission — there is no
           // separate petty_cash permission (see backend/app/auth/rbac.py).
           { text: "Petty Cash", icon: <MonetizationOnIcon />, path: "/finance/petty-cash", permission: PERMISSIONS.CASHBOOK_VIEW },
-          { text: "Commission Payments", icon: <PaymentIcon />, path: "/finance/commission-payments", permission: PERMISSIONS.COMMISSION_PAYMENTS_VIEW },
         ],
       },
       {
@@ -419,7 +407,6 @@ const menuItems: MenuItem[] = [
           { text: "Payment Approvals", icon: <FactCheckIcon />, path: "/finance/approvals/payment-approvals", permission: PERMISSIONS.PAYMENT_APPROVALS_VIEW },
           { text: "Expense Approvals", icon: <FactCheckIcon />, path: "/finance/approvals/expense-approvals", permission: PERMISSIONS.EXPENSE_APPROVALS_VIEW },
           { text: "Bank Transfer Verify", icon: <AccountBalanceIcon />, path: "/finance/approvals/bank-transfer-verify", permission: PERMISSIONS.BANK_TRANSFER_VERIFY_VIEW },
-          { text: "Commission Payment Approvals", icon: <FactCheckIcon />, path: "/finance/approvals/commission-payment-approvals", permission: PERMISSIONS.COMMISSION_PAYMENT_APPROVALS_VIEW },
         ],
       },
       // Payment Vouchers stays out of the menu until its page saves anything.
@@ -490,12 +477,6 @@ const menuItems: MenuItem[] = [
     icon: <AssessmentIcon />,
     path: "/reporting",
     permission: PERMISSIONS.REPORTING_DASHBOARD_VIEW,
-  },
-  {
-    text: "Branches",
-    icon: <BusinessIcon />,
-    path: "/branches",
-    permission: PERMISSIONS.BRANCH_VIEW,
   },
   {
     text: "Users",

@@ -120,6 +120,12 @@ def update_reimbursement(reimbursement_id: RowId, reimbursement: schemas.Reimbur
     return service.ReimbursementService(db).update_reimbursement(reimbursement_id, reimbursement, current_user)
 
 
+@router.post("/reimbursements/{reimbursement_id}/submit", response_model=schemas.Reimbursement,
+             dependencies=[Depends(require_any_permission(P.REIMBURSEMENT_CREATE, P.REIMBURSEMENT_UPDATE))])
+def submit_reimbursement(reimbursement_id: RowId, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return service.ReimbursementService(db).submit_reimbursement(reimbursement_id, current_user)
+
+
 @router.post("/reimbursements/{reimbursement_id}/approve", response_model=schemas.Reimbursement, dependencies=[_need(P.REIMBURSEMENT_APPROVAL_APPROVE)])
 def approve_reimbursement(reimbursement_id: RowId, data: schemas.ReimbursementApprove, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     result = service.ReimbursementService(db).approve_reimbursement(reimbursement_id, data, current_user)

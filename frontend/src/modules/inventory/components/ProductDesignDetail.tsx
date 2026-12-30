@@ -553,7 +553,7 @@ export function useProductDesignDetail(
               editing
                 ? 'Click "Add Item" to add one.'
                 : canChange
-                  ? 'Click "Edit" — the confirmed brief\'s items are filled in for you.'
+                  ? 'Click the edit icon — the confirmed brief\'s items are filled in for you.'
                   : "Nothing has been added to this design detail."
             }
           />

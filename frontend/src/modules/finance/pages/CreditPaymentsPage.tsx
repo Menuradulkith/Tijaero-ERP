@@ -3,7 +3,7 @@
  * Follows the standard ERP master-detail pattern using Tijaero components.
  */
 
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -30,7 +30,6 @@ import {
   useMasterDetailState,
   useRecordParam,
   TDetailSkeleton,
-  TBranchFilter,
   fmtLKR,
   TActivityHistoryPanel,
   TDataGrid,
@@ -41,14 +40,8 @@ import {
 
 import { creditPaymentsApi } from "@/modules/finance/api";
 import { CreditPayment } from "@/modules/finance/types";
-import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { displayDate, formatDateTimeReadable } from "@/utils/formatters";
-
-interface Branch {
-  branch_code: string;
-  branch_name: string;
-}
 
 const INITIAL_FORM_DATA: Partial<CreditPayment> = {
   customer_name: "",
@@ -82,10 +75,6 @@ const getStatusColor = (status: string): "warning" | "success" | "error" | "defa
 
 export default function CreditPaymentsPage() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
-  // Filter state - all filters apply live as the user types/selects, no
-  // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
-
   const {
     searchQuery,
     setSearchQuery,
@@ -105,30 +94,14 @@ export default function CreditPaymentsPage() {
   // Metadata & Audit section title, rather than shown inline.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches: Branch[] = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const { data: payments = [], isLoading, refetch } = useQuery({
-    queryKey: ["credit-payments", filterBranch],
+    queryKey: ["credit-payments"],
     queryFn: () =>
-      creditPaymentsApi.getAll({
-        branch_code: filterBranch || undefined,
-      }),
-    enabled: branchResolved,
+      creditPaymentsApi.getAll(),
     placeholderData: (prev) => prev,
   });
 
@@ -396,9 +369,8 @@ export default function CreditPaymentsPage() {
             Back to Credit Payments
           </Button>
           ) : (
-          <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!searchQuery} onClear={handleClearFilters}>
             <TSearchField label="Search credit payments" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
           </TSearchBar>
         )
       }

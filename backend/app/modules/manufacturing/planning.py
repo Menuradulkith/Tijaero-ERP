@@ -64,7 +64,7 @@ D = Decimal
 Key = Tuple[int, str]  # (material_id, branch_code)
 
 # Quotations whose open lines count as demand: signed off and not closed
-CLOSED_QUOTE_STATUSES = ("rejected", "cancelled", "revised", "expired", "completed", "so_created")
+CLOSED_QUOTE_STATUSES = ("rejected", "expired", "completed", "so_created")
 OPEN_QUOTE_ITEM_STATUSES = ("pending", "procurement", "mo_created")
 
 
@@ -208,7 +208,7 @@ class ReorderRuleService:
         self._check_supplier(data.preferred_supplier_id)
         if self.db.query(m.MfgReorderRule.id).filter(m.MfgReorderRule.material_id == data.material_id,
                                                      m.MfgReorderRule.branch_code == data.branch_code).first():
-            raise _bad("This item already has a reordering rule for the branch")
+            raise _bad("This item already has a reordering rule")
         rule = m.MfgReorderRule(**data.model_dump(), created_by=user_id, updated_by=user_id)
         self.db.add(rule)
         self.db.flush()

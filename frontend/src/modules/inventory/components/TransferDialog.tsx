@@ -110,20 +110,11 @@ export const TransferDialog: React.FC<TransferDialogProps> = ({
                 </Typography>
               </Box>
 
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                 <Typography variant="body2">
                   <strong>Status:</strong>
                 </Typography>
                 <TChip label={item.status || 'available'} size="small" color="success" />
-              </Box>
-
-              <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                <Typography variant="body2">
-                  <strong>Branch:</strong>
-                </Typography>
-                <Typography variant="body2">
-                  {item.branch_code || 'HQ'}
-                </Typography>
               </Box>
             </Box>
           )}

@@ -6,9 +6,10 @@ from datetime import datetime, date
 from decimal import Decimal
 
 from app.common.base_schemas import TijaeroBaseSchema, VersionedSchema
-from app.modules.customers.enums import CustomerType, CustomerCategory, CustomerAccountingGroup
-from app.common.enums import SupplierTaxArea as TaxArea
-from app.core.money import MoneyIn, PositiveMoneyIn
+from app.modules.customers.enums import CustomerAddressType, CustomerType, CustomerCategory, CustomerAccountingGroup
+from app.common.enums import Incoterm, ShipmentMethod, SupplierTaxArea as TaxArea
+from app.core.money import MAX_MONEY, MoneyIn, PositiveMoneyIn
+from app.common.site import MAIN_SITE
 
 
 # ---- input hygiene ----------------------------------------------------------
@@ -99,9 +100,8 @@ def _reject_null(*names):
 # Person-only fields that an individual must supply but a business need not.
 _INDIVIDUAL_REQUIRED = ("title", "gender", "civil_status", "no_of_kids", "mobile_contact_number")
 
-def _check_distinct_phones(first, second):
-    if first and second and first.strip() == second.strip():
-        raise ValueError("Contact No 1 and Contact No 2 must be different")
+# Fields of the general contact person; none is required, but details need a name to belong to.
+CONTACT_PERSON_FIELDS = tuple(f"contact_person_{f}" for f in ("title", "name", "designation", "phone", "email"))
 
 
 class CustomerBase(BaseModel):
@@ -112,12 +112,17 @@ class CustomerBase(BaseModel):
     title: Optional[str] = Field(None, description="Title (Mr/Ms/Mrs); required for individuals")
     email: Optional[str] = Field(None, description="Customer email address")
     mobile_contact_number: Optional[str] = Field(None, description="Mobile contact number; required for individuals")
-    home_contact_number: Optional[str] = Field(None, description="Home contact number")
+    extra_contact_numbers: List[str] = Field(default_factory=list, description="More contact numbers of the customer")
+    contact_person_title: Optional[str] = Field(None, description="General contact person at the customer")
+    contact_person_name: Optional[str] = None
+    contact_person_designation: Optional[str] = None
+    contact_person_phone: Optional[str] = None
+    contact_person_email: Optional[str] = None
     company_name: Optional[str] = Field(None, description="Company name; required for businesses")
     tax_registration_number: Optional[str] = Field(None, description="Tax registration number")
-    vat_registration_number: Optional[str] = Field(None, description="VAT registration number; required on create")
-    tax_area: Optional[str] = Field(None, description="Tax treatment; required on create")
-    accounting_group: Optional[str] = Field(None, description="Receivables group; required on create")
+    vat_registration_number: Optional[str] = Field(None, description="VAT registration number; needed to submit for approval")
+    tax_area: Optional[str] = Field(None, description="Tax treatment; needed to submit for approval")
+    accounting_group: Optional[str] = Field(None, description="Receivables group; needed to submit for approval")
     customer_category: Optional[str] = Field("customer", description="customer / prospect / end_customer")
     company_registration_number: Optional[str] = Field(None, description="Company registration number")
     occupation: Optional[str] = Field(None, description="Occupation")
@@ -127,20 +132,6 @@ class CustomerBase(BaseModel):
     birthdate: Optional[date] = Field(None, description="Birth date")
     id_card_number: Optional[str] = Field(None, description="ID card number")
     passport_no: Optional[str] = Field(None, description="Passport number")
-    billing_address_line1: Optional[str] = Field(None, description="Payment address line 1")
-    billing_address_line2: Optional[str] = Field(None)
-    billing_city: Optional[str] = Field(None)
-    billing_state: Optional[str] = Field(None)
-    billing_postal_code: Optional[str] = Field(None)
-    billing_country_id: Optional[int] = Field(None)
-    shipping_address_line1: Optional[str] = Field(None, description="Delivery address line 1; empty = same as payment address")
-    shipping_address_line2: Optional[str] = Field(None)
-    shipping_city: Optional[str] = Field(None)
-    shipping_state: Optional[str] = Field(None)
-    shipping_postal_code: Optional[str] = Field(None)
-    shipping_country_id: Optional[int] = Field(None)
-    payment_address: Optional[str] = Field(None, description="Payment address")
-    delivery_address: Optional[str] = Field(None, description="Delivery address")
     bank_details: Optional[str] = Field(None, description="Bank details")
     bank_account_name: Optional[str] = Field(None, description="Bank account name; required on create")
     bank_name: Optional[str] = Field(None, description="Bank name; required on create")
@@ -159,21 +150,112 @@ class CustomerBase(BaseModel):
     left_credit_amount: Optional[int] = Field(None, description="Left credit amount")
     initial_credit_amount: Optional[int] = Field(None, description="Initial credit amount")
     active: bool = Field(default=True, description="Is active")
-    is_customer_agent: bool = Field(default=False, description="Is customer agent")
-    commission_rate: Optional[float] = Field(None, description="Default commission rate (%)")
+    agent_user_id: Optional[int] = Field(None, description="The sales user who looks after this customer")
+    incoterm: Optional[str] = Field(None, description="Incoterms 2020 code")
+    shipment_method: Optional[str] = Field(None, description="sea or air")
+    shipping_agent_id: Optional[int] = Field(None, description="The freight company used for this customer")
     country_id: Optional[int] = Field(None, description="Country ID")
     default_currency: Optional[str] = Field(None, description="Currency code (ISO 4217)")
+
+class CustomerContactPerson(TijaeroBaseSchema):
+    title: Optional[str] = None
+    full_name: str
+    designation: Optional[str] = None
+    email: Optional[str] = None  # lenient on read; validated on input
+    phone: Optional[str] = None
+
+
+class CustomerAddress(TijaeroBaseSchema):
+    address_type: CustomerAddressType
+    is_primary: bool = False
+    address_line1: Optional[str] = None
+    address_line2: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    postal_code: Optional[str] = None
+    country_id: Optional[int] = None
+    contact: Optional[CustomerContactPerson] = None
+
+
+class ShippingAgent(TijaeroBaseSchema):
+    id: int
+    name: str
+    company: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+
+
+class CustomerContactPersonInput(BaseModel):
+    _v_phone = field_validator("phone", mode="before")(normalize_phone_number)
+    title: ReqStr(30)
+    full_name: ReqStr(255)
+    designation: OptStr(255) = None
+    email: OptStr(75) = None
+    phone: Optional[str] = Field(None, max_length=20)
+
+    @field_validator("email")
+    @classmethod
+    def _email_ok(cls, v):
+        return _check_email(v)
+
+    @model_validator(mode="after")
+    def check_phone(self):
+        if not (self.phone or "").strip():
+            raise ValueError("Contact No is required")
+        return self
+
+
+class CustomerAddressInput(BaseModel):
+    """One address with the person to contact there."""
+    address_type: CustomerAddressType
+    is_primary: bool = False
+    address_line1: OptStr(1000) = None
+    address_line2: OptStr(255) = None
+    city: OptStr(120) = None
+    state: OptStr(120) = None
+    postal_code: OptStr(20) = None
+    country_id: Optional[int] = Field(None, ge=1, le=INT4_MAX)
+    contact: Optional[CustomerContactPersonInput] = None
+
+
+class ShippingAgentInput(BaseModel):
+    """A new shipping agent, or (with `id`) corrected details of the one this customer already has."""
+    _v_phone = field_validator("phone", mode="before")(normalize_phone_number)
+    id: Optional[int] = Field(None, ge=1, le=INT4_MAX)
+    name: ReqStr(255)
+    company: OptStr(255) = None
+    phone: Optional[str] = Field(None, max_length=20)
+    email: OptStr(75) = None
+    address: OptStr(1000) = None
+
+    @field_validator("email")
+    @classmethod
+    def _email_ok(cls, v):
+        return _check_email(v)
+
+
+class CustomerAgent(BaseModel):
+    """A user who can be picked as a customer's agent."""
+    id: int
+    name: str
+
 
 class _CustomerInput(BaseModel):
     """Fields shared by create and update (all optional here; create adds the required ones).
     The credit balances (left_/initial_credit_amount) are NOT accepted: they are
     derived from max_credit_limit and the customer's documents."""
-    _v_phone = field_validator("mobile_contact_number", "home_contact_number", mode="before")(normalize_phone_number)
+    _v_phone = field_validator("mobile_contact_number", "contact_person_phone", mode="before")(normalize_phone_number)
 
     title: OptStr(30) = None
     email: OptStr(75) = None
     mobile_contact_number: Optional[str] = Field(None, max_length=20)
-    home_contact_number: Optional[str] = Field(None, max_length=20)
+    extra_contact_numbers: List[Annotated[str, StringConstraints(max_length=20)]] = Field(default_factory=list, max_length=20)
+    contact_person_title: OptStr(30) = None
+    contact_person_name: OptStr(255) = None
+    contact_person_designation: OptStr(255) = None
+    contact_person_phone: Optional[str] = Field(None, max_length=20)
+    contact_person_email: OptStr(75) = None
     company_name: OptStr(255) = None
     tax_registration_number: OptStr(50) = None
     vat_registration_number: OptStr(50) = None
@@ -188,20 +270,6 @@ class _CustomerInput(BaseModel):
     birthdate: Annotated[Optional[date], BeforeValidator(_blank_to_none)] = None
     id_card_number: OptStr(12, pattern=r"^[A-Za-z0-9-]{4,12}$") = None
     passport_no: OptStr(50, pattern=r"^[A-Za-z0-9-]{4,50}$") = None
-    billing_address_line1: OptStr(255) = None
-    billing_address_line2: OptStr(255) = None
-    billing_city: OptStr(120) = None
-    billing_state: OptStr(120) = None
-    billing_postal_code: OptStr(20) = None
-    billing_country_id: Optional[int] = Field(None, ge=1, le=INT4_MAX)
-    shipping_address_line1: OptStr(255) = None
-    shipping_address_line2: OptStr(255) = None
-    shipping_city: OptStr(120) = None
-    shipping_state: OptStr(120) = None
-    shipping_postal_code: OptStr(20) = None
-    shipping_country_id: Optional[int] = Field(None, ge=1, le=INT4_MAX)
-    payment_address: OptStr(1000) = None
-    delivery_address: OptStr(1000) = None
     bank_details: OptStr(1000) = None
     bank_account_name: OptStr(255) = None
     bank_name: OptStr(255) = None
@@ -216,10 +284,36 @@ class _CustomerInput(BaseModel):
     name_in_cheque_card: OptStr(255) = None
     country_id: Optional[int] = Field(None, ge=1, le=INT4_MAX)
     default_currency: Optional[str] = None
-    commission_rate: Optional[float] = Field(None, ge=0, le=100, allow_inf_nan=False)
-    is_customer_agent: Optional[bool] = None
+    agent_user_id: Optional[int] = Field(None, ge=1, le=INT4_MAX)
+    incoterm: Annotated[Optional[Incoterm], BeforeValidator(_blank_to_none)] = None
+    shipment_method: Annotated[Optional[ShipmentMethod], BeforeValidator(_blank_to_none)] = None
+    shipping_agent_id: Optional[int] = Field(None, ge=1, le=INT4_MAX, description="Pick an existing shipping agent")
+    shipping_agent: Optional[ShippingAgentInput] = Field(None, description="Or enter one; not together with shipping_agent_id")
+    # The whole list: an address type that is left out is removed.
+    addresses: Optional[List[CustomerAddressInput]] = None
 
     _v_cur = field_validator("default_currency", mode="before")(_currency)
+
+    @field_validator("addresses")
+    @classmethod
+    def _one_address_per_type(cls, v):
+        kinds = [a.address_type for a in v or []]
+        if len(kinds) != len(set(kinds)):
+            raise ValueError("A customer can have only one address of each type")
+        if sum(a.is_primary for a in v or []) > 1:
+            raise ValueError("Only one address can be the primary address")
+        return v
+
+    @field_validator("extra_contact_numbers", mode="before")
+    @classmethod
+    def _v_extra_numbers(cls, v):
+        return [n for n in map(normalize_phone_number, v) if n] if isinstance(v, list) else v
+
+    @model_validator(mode="after")
+    def _one_way_to_give_a_shipping_agent(self):
+        if self.shipping_agent and self.shipping_agent_id:
+            raise ValueError("Pick an existing shipping agent or enter a new one, not both")
+        return self
 
     @field_validator("bank_swift_code", mode="before")
     @classmethod
@@ -252,7 +346,7 @@ class _CustomerInput(BaseModel):
             raise ValueError("Correspondent IBAN must be a 2-letter country code, 2 check digits and the account number (15-34 characters)")
         return v
 
-    @field_validator("email")
+    @field_validator("email", "contact_person_email")
     @classmethod
     def _email_ok(cls, v):
         return _check_email(v)
@@ -283,16 +377,11 @@ class CustomerCreate(_CustomerInput):
     credit_days: int = Field(default=0, ge=0, le=3650)
     max_credit_limit: int = Field(default=0, ge=0, le=INT4_MAX)
     active: bool = True
-    is_customer_agent: bool = False
-    # Mandatory on a new customer.
-    tax_area: TaxArea
-    accounting_group: CustomerAccountingGroup
-    vat_registration_number: ReqStr(50)
+    # Mandatory on a new customer. (Tax area, accounting group and VAT no are on the Payment tab: needed to submit it.)
     customer_category: CustomerCategory
 
     @model_validator(mode="after")
     def check_required_for_type(self):
-        _check_distinct_phones(self.mobile_contact_number, self.home_contact_number)
         if self.customer_type == CustomerType.BUSINESS:
             if not (self.company_name or "").strip():
                 raise ValueError("company_name is required for business customers")
@@ -314,13 +403,13 @@ class CustomerUpdate(_CustomerInput):
     # Optimistic concurrency: the `version` token from the Customer response.
     expected_version: Optional[str] = Field(None, max_length=64)
 
-    _no_nulls = _reject_null("customer_name", "customer_type", "credit_days", "max_credit_limit", "active", "is_customer_agent",
+    _no_nulls = _reject_null("customer_name", "customer_type", "credit_days", "max_credit_limit", "active", "addresses", "extra_contact_numbers",
                              "tax_area", "accounting_group", "vat_registration_number", "customer_category")
 
-    @model_validator(mode="after")
-    def check_distinct_phones(self):
-        _check_distinct_phones(self.mobile_contact_number, self.home_contact_number)
-        return self
+
+class CustomerSubmit(BaseModel):
+    expected_version: Optional[str] = Field(None, max_length=64)
+
 
 class Customer(CustomerBase, TijaeroBaseSchema, VersionedSchema):
     id: int
@@ -332,68 +421,18 @@ class Customer(CustomerBase, TijaeroBaseSchema, VersionedSchema):
     updated_by: Optional[int] = None
     created_by_name: Optional[str] = None
     updated_by_name: Optional[str] = None
-
-class CustomerContactPersonBase(BaseModel):
-    title: Optional[str] = Field(None)
-    full_name: str = Field(...)
-    designation: Optional[str] = Field(None)
-    email: Optional[str] = None  # lenient on read; validated on create/update
-    phone: Optional[str] = Field(None)
-    is_primary: bool = False
-    active: bool = True
-
-class CustomerContactPersonCreate(BaseModel):
-    _v_phone = field_validator("phone", mode="before")(normalize_phone_number)
-    title: ReqStr(30)
-    full_name: ReqStr(255)
-    designation: OptStr(255) = None
-    email: OptStr(75) = None
-    phone: Optional[str] = Field(None, max_length=20)
-    is_primary: bool = False
-    active: bool = True
-
-    @field_validator("email")
-    @classmethod
-    def _email_ok(cls, v):
-        return _check_email(v)
-
-    @model_validator(mode="after")
-    def check_phone(self):
-        if not (self.phone or "").strip():
-            raise ValueError("Contact No is required")
-        return self
-
-
-class CustomerContactPersonUpdate(BaseModel):
-    _v_phone = field_validator("phone", mode="before")(normalize_phone_number)
-    title: Optional[ReqStr(30)] = None
-    full_name: Optional[ReqStr(255)] = None
-    designation: OptStr(255) = None
-    email: OptStr(75) = None
-    phone: Optional[str] = Field(None, max_length=20)
-    is_primary: Optional[bool] = None
-    active: Optional[bool] = None
-
-    _no_nulls = _reject_null("title", "full_name", "phone", "is_primary", "active")
-
-    @field_validator("email")
-    @classmethod
-    def _email_ok(cls, v):
-        return _check_email(v)
-
-    @field_validator("phone")
-    @classmethod
-    def _phone_required(cls, v):
-        if v is None:
-            raise ValueError("Contact No cannot be blank")
-        return v
-
-
-class CustomerContactPerson(CustomerContactPersonBase, TijaeroBaseSchema):
-    id: int
-    customer_id: int
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
+    agent_name: Optional[str] = None
+    addresses: List[CustomerAddress] = []
+    shipping_agent: Optional[ShippingAgent] = None
+    shipping_agent_shared: bool = False  # other customers use it too: its details are not edited from here
+    is_draft: bool = False
+    pending_approval: bool = False
+    approval_id: Optional[int] = None
+    submitted_at: Optional[datetime] = None
+    submitted_by_name: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    # Tabs with required fields still empty (read only)
+    missing_tabs: List[str] = []
 
 class CustomerList(BaseModel):
     total: int
@@ -402,7 +441,7 @@ class CustomerList(BaseModel):
 class CustomerAdvancePaymentsBase(BaseModel):
     advance_payments_no: Optional[str] = None
     payment_method: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     payment_amount: Decimal
     remarks: Optional[str] = None
     customer_id: int
@@ -460,7 +499,7 @@ class CustomerCreditsSettleTransaction(CustomerCreditsSettleTransactionBase, Tij
 
 class CustomerCreditsSettleBase(BaseModel):
     customer_credits_settle_no: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     customer_id: int
 
 class CustomerCreditsSettleCreate(CustomerCreditsSettleBase):
@@ -487,7 +526,7 @@ class CustomerPaymentReportItem(BaseModel):
     invoice_refs: str
     payment_method: str
     amount: float
-    branch_code: str
+    branch_code: str = MAIN_SITE
     remarks: str
 
     class Config:
@@ -519,7 +558,7 @@ class OutstandingDocumentItem(BaseModel):
     due_date: str
     days_overdue: int
     is_overdue: bool
-    branch_code: str
+    branch_code: str = MAIN_SITE
 
 
 class OutstandingDocumentSummary(BaseModel):
@@ -675,7 +714,7 @@ class CustomerSupportBase(BaseModel):
     date: date
     job_description: Optional[str] = None
     contact_person: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     assigned_user_id: int
     customer_id: Optional[int] = None
     invoice_id: Optional[int] = None
@@ -716,7 +755,7 @@ def _voucher_amount_cents(v):
         d = Decimal(str(v).strip())
     except Exception:
         return v
-    if d.is_finite() and abs(d - d.quantize(Decimal("0.01"))) > Decimal("0.000001"):
+    if d.is_finite() and abs(d) <= MAX_MONEY and abs(d - d.quantize(Decimal("0.01"))) > Decimal("0.000001"):
         raise ValueError("Amount can have at most 2 decimal places")
     return v
 

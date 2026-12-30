@@ -309,13 +309,12 @@ export const minimumPriceApi = {
 
 // Sales Stock API - items available for sale from GRN
 export const salesStockApi = {
-  getAll: async (params?: { branch_code?: string; product_id?: number; status?: string }) => {
+  getAll: async (params?: { product_id?: number; status?: string }) => {
     const response = await apiClient.get<SalesStock[]>("/inventory/sales-stock", { params });
     return response.data;
   },
 
   getPaginated: async (params?: {
-    branch_code?: string;
     product_id?: number;
     /** Stock rows of this Item Catalog item (the stock key). */
     material_id?: number;
@@ -338,7 +337,6 @@ export const salesStockApi = {
   },
 
   getStockSummary: async (params?: {
-    branch_code?: string;
     brand_id?: number;
     search?: string;
     skip?: number;
@@ -376,13 +374,6 @@ export const salesStockApi = {
     return response.data;
   },
 
-  getAvailableByBranch: async (branchCode: string) => {
-    const response = await apiClient.get<SalesStock[]>(
-      `/inventory/sales-stock/branch/${branchCode}`
-    );
-    return response.data;
-  },
-
   getByBarcode: async (barcode: string) => {
     const response = await apiClient.get<SalesStock>(
       `/inventory/sales-stock/barcode/${barcode}`
@@ -409,7 +400,7 @@ export const salesStockApi = {
 
 // Company Assets API - Real table for company-owned items
 export const companyAssetsApi = {
-  getAll: async (params?: { branch_code?: string; product_id?: number; status?: string; source?: string }) => {
+  getAll: async (params?: { product_id?: number; status?: string; source?: string }) => {
     const response = await apiClient.get<CompanyAsset[]>("/inventory/company-assets", { params });
     return response.data;
   },
@@ -424,13 +415,6 @@ export const companyAssetsApi = {
   getByGRN: async (grnId: number) => {
     const response = await apiClient.get<CompanyAsset[]>(
       `/inventory/company-assets/grn/${grnId}`
-    );
-    return response.data;
-  },
-
-  getByBranch: async (branchCode: string) => {
-    const response = await apiClient.get<CompanyAsset[]>(
-      `/inventory/company-assets/branch/${branchCode}`
     );
     return response.data;
   },
@@ -587,7 +571,15 @@ export const bomStructureApi = {
     return response.data;
   },
 
-  /** Saves and sends it for approval. Approve / reject go through approvalsApi with its approval_id. */
+  /** Sends a draft for approval. Approve / reject go through approvalsApi with its approval_id. */
+  submit: async (productId: number, expectedVersion: string | null): Promise<BomStructure> => {
+    const response = await apiClient.post<BomStructure>(`/inventory/products/${productId}/bom-structure/submit`, {
+      expected_version: expectedVersion,
+    });
+    return response.data;
+  },
+
+  /** Saves it. A rejected one goes for approval again by itself. */
   save: async (productId: number, data: BomStructureSave): Promise<BomStructure> => {
     const response = await apiClient.put<BomStructure>(`/inventory/products/${productId}/bom-structure`, data);
     return response.data;

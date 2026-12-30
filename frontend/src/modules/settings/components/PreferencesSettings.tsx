@@ -57,7 +57,6 @@ export default function PreferencesSettings() {
           notifications_enabled: data.notifications_enabled,
           email_notifications: data.email_notifications,
           desktop_notifications: data.desktop_notifications,
-          default_branch: data.default_branch,
           items_per_page: data.items_per_page,
           date_format: data.date_format,
           currency_format: data.currency_format,

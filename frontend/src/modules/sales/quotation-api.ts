@@ -3,10 +3,9 @@ import {
   ConvertToInvoiceRequest,
   ConvertToInvoiceResponse,
   CreatePartialSORequest,
-  CreateRevisionRequest,
-  CreateRevisionResponse,
   CustomerApprovalRequest,
   ProcurementSummaryResponse,
+  QuoteUnitCost,
   QuoteStatus,
   QuoteType,
   RejectQuoteRequest,
@@ -34,8 +33,6 @@ export const quotationApi = {
     quote_type?: QuoteType;
     status?: QuoteStatus;
     customer_id?: number;
-    sale_rep_id?: number;
-    branch_code?: string;
     search?: string;
     date_from?: string;
     date_to?: string;
@@ -126,17 +123,6 @@ export const quotationApi = {
   },
 
   /**
-   * Submit quote for approval
-   */
-  submitForApproval: async (id: number): Promise<SalesQuote> => {
-    const response = await apiClient.post<SalesQuote>(`${BASE_URL}/${id}/submit`);
-    return response.data;
-  },
-
-  // Approving/rejecting a quotation flows only through the generic
-  // /common/approvals dashboard now (see approvalsApi in @/modules/common/api).
-
-  /**
    * Confirm a sent quotation (the customer accepted it)
    */
   confirm: async (id: number): Promise<SalesQuote> => {
@@ -160,15 +146,6 @@ export const quotationApi = {
     return response.data;
   },
 
-  /**
-   * Cancel a quote
-   */
-  cancel: async (id: number, reason?: string): Promise<SalesQuote> => {
-    const response = await apiClient.post<SalesQuote>(`${BASE_URL}/${id}/cancel`, null, {
-      params: { reason },
-    });
-    return response.data;
-  },
 
   // ==================== New Workflow Actions ====================
 
@@ -264,19 +241,19 @@ export const quotationApi = {
     return response.data;
   },
 
-  // ==================== Revision ====================
 
-  /**
-   * Create a new revision of a quotation
-   */
-  createRevision: async (
-    id: number,
-    data?: CreateRevisionRequest
-  ): Promise<CreateRevisionResponse> => {
-    const response = await apiClient.post<CreateRevisionResponse>(
-      `${BASE_URL}/${id}/revise`,
-      data
-    );
+  // ==================== Cost (cost_price:view) ====================
+
+  /** Today's pre-cost of products: BOM cost, else standard cost */
+  getPreCosts: async (productIds: number[]): Promise<QuoteUnitCost[]> => {
+    const query = productIds.map((id) => `product_ids=${id}`).join("&");
+    const response = await apiClient.get<QuoteUnitCost[]>(`${BASE_URL}/pre-costs?${query}`);
+    return response.data;
+  },
+
+  /** The cost each product of a quotation was priced on */
+  getCosts: async (id: number): Promise<QuoteUnitCost[]> => {
+    const response = await apiClient.get<QuoteUnitCost[]>(`${BASE_URL}/${id}/costs`);
     return response.data;
   },
 

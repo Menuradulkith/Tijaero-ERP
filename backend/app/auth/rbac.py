@@ -117,6 +117,9 @@ class Permissions:
     QUOTATION_CREATE = ("quotations", "create")
     QUOTATION_UPDATE = ("quotations", "update")
     QUOTATION_DELETE = ("quotations", "delete")
+    # Customer Approvals
+    CUSTOMER_APPROVAL_VIEW = ("customer_approvals", "view")
+    CUSTOMER_APPROVAL_APPROVE = ("customer_approvals", "approve")
     # Quotation Approvals
     QUOTATION_APPROVAL_VIEW = ("quotation_approvals", "view")
     QUOTATION_APPROVAL_APPROVE = ("quotation_approvals", "approve")
@@ -146,14 +149,6 @@ class Permissions:
     GIFT_VOUCHER_CREATE = ("gift_vouchers", "create")
     GIFT_VOUCHER_UPDATE = ("gift_vouchers", "update")
     GIFT_VOUCHER_DELETE = ("gift_vouchers", "delete")
-    # Agent Commissions
-    AGENT_COMMISSION_VIEW = ("agent_commissions", "view")
-    AGENT_COMMISSION_CREATE = ("agent_commissions", "create")
-    AGENT_COMMISSION_UPDATE = ("agent_commissions", "update")
-    AGENT_COMMISSION_DELETE = ("agent_commissions", "delete")
-    # Commission Approvals
-    COMMISSION_APPROVAL_VIEW = ("commission_approvals", "view")
-    COMMISSION_APPROVAL_APPROVE = ("commission_approvals", "approve")
     # Sales Settings
     SALES_SETTINGS_VIEW = ("sales_settings", "view")
     SALES_SETTINGS_UPDATE = ("sales_settings", "update")
@@ -290,11 +285,6 @@ class Permissions:
     EXPENSE_APPROVAL_APPROVE = ("expense_approvals", "approve")
     BANK_TRANSFER_VERIFY_VIEW = ("bank_transfer_verify", "view")
     BANK_TRANSFER_VERIFY_APPROVE = ("bank_transfer_verify", "approve")
-    COMMISSION_PAYMENT_VIEW = ("commission_payments", "view")
-    COMMISSION_PAYMENT_CREATE = ("commission_payments", "create")
-    COMMISSION_PAYMENT_UPDATE = ("commission_payments", "update")
-    COMMISSION_PAYMENT_APPROVAL_VIEW = ("commission_payment_approvals", "view")
-    COMMISSION_PAYMENT_APPROVAL_APPROVE = ("commission_payment_approvals", "approve")
 
     # ═══════════════════════════════════════════════════════════════════
     # HR — per sub-page
@@ -319,6 +309,7 @@ class Permissions:
     HR_SALES_COMMISSION_VIEW = ("hr_sales_commissions", "view")
     HR_SALES_COMMISSION_CREATE = ("hr_sales_commissions", "create")
     HR_SALES_COMMISSION_UPDATE = ("hr_sales_commissions", "update")
+    HR_SALES_COMMISSION_APPROVE = ("hr_sales_commissions", "approve")
     REIMBURSEMENT_VIEW = ("reimbursements", "view")
     REIMBURSEMENT_CREATE = ("reimbursements", "create")
     REIMBURSEMENT_UPDATE = ("reimbursements", "update")
@@ -429,8 +420,6 @@ class Permissions:
     REPORTING_WAREHOUSE_GENERATE = ("reporting_warehouse", "generate")
     REPORTING_SUPPORT_VIEW = ("reporting_support", "view")
     REPORTING_SUPPORT_GENERATE = ("reporting_support", "generate")
-    REPORTING_BRANCH_SUMMARY_VIEW = ("reporting_branch_summary", "view")
-    REPORTING_BRANCH_SUMMARY_GENERATE = ("reporting_branch_summary", "generate")
 
     # ═══════════════════════════════════════════════════════════════════
     # ADMINISTRATION
@@ -443,10 +432,6 @@ class Permissions:
     GROUP_CREATE = ("groups", "create")
     GROUP_UPDATE = ("groups", "update")
     GROUP_DELETE = ("groups", "delete")
-    BRANCH_VIEW = ("branches", "view")
-    BRANCH_CREATE = ("branches", "create")
-    BRANCH_UPDATE = ("branches", "update")
-    BRANCH_DELETE = ("branches", "delete")
     COMMON_VIEW = ("common", "view")
     COMMON_CREATE = ("common", "create")
     COMMON_UPDATE = ("common", "update")

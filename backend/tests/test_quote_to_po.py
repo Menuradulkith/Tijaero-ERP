@@ -3,6 +3,8 @@ from datetime import date, timedelta
 
 import pytest
 
+from tests.conftest import allow_orders
+
 Q = "/api/v1/sales/quotes"
 PUR = "/api/v1/purchasing"
 A = "/api/v1/common/approvals"
@@ -18,7 +20,7 @@ def world(make_branch, make_customer, make_product, make_supplier, make_purchasa
     return w
 
 
-def _quote(c, world, branch=None, qty=5, approve=True, price=300):
+def _quote(c, world, branch=None, qty=5, sent=True, price=300):
     b = branch or world["branch"]
     r = c.post(f"{Q}/", json={
         "branch_code": b.branch_code, "customer_id": world["customer"].id,
@@ -27,8 +29,9 @@ def _quote(c, world, branch=None, qty=5, approve=True, price=300):
     })
     assert r.status_code == 201, r.text
     j = r.json()
-    if approve:
-        assert c.post(f"{A}/{j['approval_id']}/approve", json={}).status_code == 200
+    if sent:
+        assert c.post(f"{Q}/{j['id']}/send").status_code == 200
+        allow_orders(j["id"])  # an older quotation: orders can still be made from it
     return c.get(f"{Q}/{j['id']}").json()
 
 
@@ -58,13 +61,11 @@ class TestLegacyEndpointRemoved:
 
 
 class TestQueueGate:
-    @pytest.mark.parametrize("state", ["pending", "rejected", "cancelled"])
-    def test_unapproved_or_closed_quotes_cannot_be_queued(self, superclient, world, state):
-        q = _quote(superclient, world, approve=(state == "cancelled"))
+    @pytest.mark.parametrize("state", ["created", "rejected"])
+    def test_unsent_or_closed_quotes_cannot_be_queued(self, superclient, world, state):
+        q = _quote(superclient, world, sent=(state != "created"))
         if state == "rejected":
-            assert superclient.post(f"{A}/{q['approval_id']}/reject", json={"remarks": "no"}).status_code == 200
-        if state == "cancelled":
-            assert superclient.patch(f"{Q}/{q['id']}/status", json={"status": "cancelled", "reason": "x"}).status_code == 200
+            assert superclient.post(f"{Q}/{q['id']}/reject-quote", json={"reason": "no"}).status_code == 200
         r = superclient.post(f"{PUR}/procurement-queue", json={"items": [_qi(world, q)]})
         assert r.status_code == 400, r.text
 
@@ -83,7 +84,7 @@ class TestQueueGate:
         db.flush()
         assert keep["items"][0]["id"] not in ids()
 
-    def test_approved_quote_can_be_queued_and_listed(self, superclient, world):
+    def test_sent_quote_can_be_queued_and_listed(self, superclient, world):
         q = _quote(superclient, world)
         r = superclient.post(f"{PUR}/procurement-queue", json={"items": [_qi(world, q)]})
         assert r.status_code == 201, r.text
@@ -159,7 +160,7 @@ class TestBatchPo:
         po = _batch(superclient, _group(world, q, qty=2)).json()["orders"][0]
         assert superclient.post(f"{PUR}/orders/{po['id']}/cancel", json={"reason": "qa"}).status_code == 200
         g = superclient.get(f"{Q}/{q['id']}").json()
-        assert g["items"][0]["converted_qty"] == 0 and g["items"][0]["item_status"] == "pending" and g["status"] == "approved"
+        assert g["items"][0]["converted_qty"] == 0 and g["items"][0]["item_status"] == "pending" and g["status"] == "sent"
         assert _batch(superclient, _group(world, q, qty=5)).status_code == 201
 
     def test_rejecting_a_po_gives_the_quantity_back(self, superclient, world):

@@ -46,7 +46,6 @@ import {
   EmptyState,
   fmtLKR,
   getPaymentTermsLabel,
-  TBranchFilter,
   TStatusFilter,
   PO_STATUS_FILTER_OPTIONS,
   getStatusProps,
@@ -74,7 +73,6 @@ import { approvalsApi } from "@/modules/common/api";
 import { usePermission } from "@/auth/permissions";
 import ApproverAuthDialog from "../components/ApproverAuthDialog";
 import { useReferenceData, useDebounce } from "@/hooks";
-// OPTIMIZED: Removed individual imports for productsApi, branchApi - using aggregated endpoint
 import { PurchasingOrder, PurchasingOrderWithItems, Supplier } from "@/modules/purchasing/types";
 import { Product } from "@/modules/inventory/types";
 
@@ -103,7 +101,6 @@ export default function POApprovalsPage() {
 
   // Filter states (applied - drives the actual list filtering)
   const [filterStatus, setFilterStatus] = useState<string | null>("pending_approval");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
   const [filterRequestedBy, setFilterRequestedBy] = useState("");
@@ -113,29 +110,16 @@ export default function POApprovalsPage() {
   const [rejectReason, setRejectReason] = useState("");
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
-  // OPTIMIZED: Single API call for products and branches (was 2 calls)
-  const { data: refData, filteredBranches, defaultBranchCode } = useReferenceData(["products", "branches"]);
+  const { data: refData } = useReferenceData(["products"]);
   const products = (refData?.products || []) as Product[];
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
     setFilterDateFrom("");
     setFilterDateTo("");
     setFilterRequestedBy("");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // Server-side paging: only the visible page is fetched (the old unbounded
   // list stopped at 100 orders, so a pending PO beyond that could not be
@@ -147,14 +131,13 @@ export default function POApprovalsPage() {
 
   useEffect(() => {
     setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 }));
-  }, [debouncedSearch, filterStatus, filterBranch, filterDateFrom, filterDateTo, debouncedRequestedBy, sort]);
+  }, [debouncedSearch, filterStatus, filterDateFrom, filterDateTo, debouncedRequestedBy, sort]);
 
   const pageParams = (page: number, size: number) => ({
     page,
     size,
     q: debouncedSearch.trim(),
     status: filterStatus ?? undefined,
-    branch_code: filterBranch ?? undefined,
     added_from: filterDateFrom || undefined,
     added_to: filterDateTo || undefined,
     requested_by: debouncedRequestedBy.trim(),
@@ -164,11 +147,10 @@ export default function POApprovalsPage() {
 
   const { data: ordersPage, isFetching: isLoading, refetch } = useQuery({
     queryKey: [
-      "purchase-orders", "paged", paging.page, paging.pageSize, debouncedSearch.trim(), filterStatus, filterBranch,
+      "purchase-orders", "paged", paging.page, paging.pageSize, debouncedSearch.trim(), filterStatus,
       filterDateFrom, filterDateTo, debouncedRequestedBy.trim(), sort?.field, sort?.sort,
     ],
     queryFn: () => purchaseOrdersApi.getPage(pageParams(paging.page, paging.pageSize)),
-    enabled: branchResolved,
     placeholderData: keepPreviousData,
     staleTime: 15 * 1000,
   });
@@ -402,11 +384,6 @@ export default function POApprovalsPage() {
         minWidth: 180,
       },
       {
-        field: "branch_code",
-        header: "Branch",
-        width: 110,
-      },
-      {
         field: "purchasing_order_date",
         header: "Order Date",
         type: "date",
@@ -593,7 +570,6 @@ export default function POApprovalsPage() {
                 })()}
                 disabled
               />
-              <TextField label="Branch" size="small" value={selectedOrder.branch_code} disabled />
               <TextField
                 label="Payment Term"
                 size="small"
@@ -791,10 +767,9 @@ export default function POApprovalsPage() {
               Back to PO Approvals
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterDateFrom || filterDateTo || filterRequestedBy)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterDateFrom || filterDateTo || filterRequestedBy)} onClear={handleClearFilters}>
               <TSearchField label="Search orders" value={searchQuery} onChange={setSearchQuery} />
               <TStatusFilter label="Status" options={PO_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TDatePicker label="Date From" value={filterDateFrom} onChange={(v) => setFilterDateFrom(v ?? "")} />
               <TDatePicker label="Date To" value={filterDateTo} onChange={(v) => setFilterDateTo(v ?? "")} />
               <TSearchField label="Requested By" value={filterRequestedBy} onChange={setFilterRequestedBy} />

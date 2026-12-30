@@ -136,8 +136,10 @@ export const STATUS_MAPS = {
 
   // Quote status
   quoteStatus: {
-    draft: { label: "Draft", color: "default" as StatusColor },
+    created: { label: "Created", color: "default" as StatusColor },
     pending_approval: { label: "Pending Approval", color: "warning" as StatusColor },
+    sent: { label: "Sent", color: "info" as StatusColor },
+    confirmed: { label: "Confirmed", color: "success" as StatusColor },
     submitted: { label: "Submitted", color: "info" as StatusColor },
     under_review: { label: "Under Review", color: "secondary" as StatusColor },
     approved: { label: "Approved", color: "primary" as StatusColor },
@@ -147,8 +149,6 @@ export const STATUS_MAPS = {
     so_created: { label: "SO Created", color: "primary" as StatusColor },
     rejected: { label: "Rejected", color: "error" as StatusColor },
     expired: { label: "Expired", color: "default" as StatusColor },
-    cancelled: { label: "Cancelled", color: "error" as StatusColor },
-    revised: { label: "Revised", color: "default" as StatusColor },
   },
 
   // Purchase return status
@@ -224,18 +224,11 @@ export const STATUS_MAPS = {
     closed: { label: "Closed", color: "default" as StatusColor },
   },
 
-  // Commission status
+  // HR sales commission status
   commissionStatus: {
     pending: { label: "Pending", color: "warning" as StatusColor },
     approved: { label: "Approved", color: "info" as StatusColor },
     paid: { label: "Paid", color: "success" as StatusColor },
-    cancelled: { label: "Cancelled", color: "error" as StatusColor },
-  },
-
-  // Commission payment status
-  commissionPaymentStatus: {
-    pending: { label: "Pending", color: "warning" as StatusColor },
-    verified: { label: "Verified", color: "success" as StatusColor },
     cancelled: { label: "Cancelled", color: "error" as StatusColor },
   },
 
@@ -265,6 +258,7 @@ export const STATUS_MAPS = {
 
   // Reimbursement status
   reimbursementStatus: {
+    draft: { label: "Draft", color: "default" as StatusColor },
     pending: { label: "Pending", color: "warning" as StatusColor },
     approved: { label: "Approved", color: "info" as StatusColor },
     partial_approved: { label: "Partial Approved", color: "secondary" as StatusColor },
@@ -305,6 +299,7 @@ export const STATUS_MAPS = {
 
   // HR leave request status
   leaveStatus: {
+    draft: { label: "Draft", color: "default" as StatusColor },
     pending: { label: "Pending", color: "warning" as StatusColor },
     approved: { label: "Approved", color: "success" as StatusColor },
     rejected: { label: "Rejected", color: "error" as StatusColor },

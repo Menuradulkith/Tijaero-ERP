@@ -41,28 +41,25 @@ class LocationService:
             )
         return location
     
-    def _ensure_branch_has_no_location(self, branch_code: str, exclude_id: Optional[int] = None) -> None:
-        """Each branch has exactly one location. The branch row is locked first
-        so two concurrent creates cannot both pass the check."""
-        from app.auth.models import Branch
+    def _ensure_name_free(self, name: str, exclude_id: Optional[int] = None) -> None:
+        """Location names are what people pick from, so two may not share one. The lock makes
+        concurrent creates wait for each other."""
+        from sqlalchemy import func
 
-        branch = self.db.query(Branch).filter(Branch.branch_code == branch_code).with_for_update().first()
-        if not branch:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Branch {branch_code} not found",
-            )
-        query = self.db.query(Locations.id).filter(Locations.branch_code == branch_code)
+        from app.core.concurrency import advisory_xact_lock
+
+        advisory_xact_lock(self.db, f"location-name:{name.lower()}")
+        query = self.db.query(Locations.id).filter(func.lower(func.btrim(Locations.name)) == name.lower())
         if exclude_id is not None:
             query = query.filter(Locations.id != exclude_id)
         if query.first():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This branch already has a location. Edit the existing location instead.",
+                detail=f"A location named '{name}' already exists.",
             )
 
     def create(self, data: schemas.LocationCreate) -> Locations:
-        self._ensure_branch_has_no_location(data.branch_code)
+        self._ensure_name_free(data.name)
         location = Locations(
             name=data.name,
             branch_code=data.branch_code,
@@ -92,15 +89,9 @@ class LocationService:
 
     def update(self, location_id: int, data: schemas.LocationCreate) -> Locations:
         location = self.get_by_id(location_id)
-        if data.branch_code != location.branch_code:
-            if self.is_in_use(location_id):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="This location is in use (stock or documents refer to it), so its branch cannot be changed.",
-                )
-            self._ensure_branch_has_no_location(data.branch_code, exclude_id=location_id)
+        if data.name.lower() != location.name.strip().lower():
+            self._ensure_name_free(data.name, exclude_id=location_id)
         location.name = data.name
-        location.branch_code = data.branch_code
         self.db.commit()
         self.db.refresh(location)
         return location

@@ -99,7 +99,7 @@ const isNotFound = (error: unknown) =>
   axios.isAxiosError(error) && error.response?.status === 404;
 
 const PRODUCT_DETAIL_TABS: TTabConfig[] = [
-  { id: "general", label: "General", icon: <InventoryIcon fontSize="small" /> },
+  { id: "general", label: "Basic Info", icon: <InventoryIcon fontSize="small" /> },
   { id: "designBrief", label: "Design Brief", icon: <DesignBriefIcon fontSize="small" /> },
   { id: "designDetail", label: "Design Detail", icon: <DesignDetailIcon fontSize="small" /> },
   { id: "bomStructure", label: "BOM Structure", icon: <BomStructureIcon fontSize="small" /> },
@@ -1350,7 +1350,7 @@ export default function ProductsPage({
     brandState.setIsCreating(false);
   };
 
-  // Reset the detail panel's active tab back to "General" whenever a
+  // Reset the detail panel's active tab back to "Basic Info" whenever a
   // different product is selected or a new one is started — but not when
   // just toggling Edit/Cancel on the same record, so the user isn't yanked
   // away from what they're reviewing.
@@ -1585,7 +1585,13 @@ export default function ProductsPage({
           onAdd={handleNewProduct}
           onDuplicate={handleDuplicateProduct}
           onSave={designDoc ? designDoc.save : handleSaveProduct}
-          endActions={designDoc ? designDoc.decisionActions : undefined}
+          endActions={
+            designDoc
+              ? designDoc.decisionActions
+              : activeProductSection === "general" && !showToolbarSaveForSection && !productState.isCreating
+                ? bomStructure.submitAction
+                : undefined
+          }
           onBack={
             prevProductTab && !productState.isCreating && productState.selectedItem?.id === justCreatedId
               ? () => setActiveProductSection(prevProductTab.id as typeof activeProductSection)
@@ -1627,7 +1633,7 @@ export default function ProductsPage({
                       </Alert>
                     )}
 
-                  <FormSection title="General">
+                  <FormSection title="Basic Info">
                     <Box sx={{ position: "relative" }}>
                     {(productState.isEditing || productState.isCreating) && canCreateBrand && (
                       <Box sx={{ position: "absolute", top: -10, right: 34, zIndex: 1, bgcolor: "background.paper", px: 0.25, lineHeight: 1 }}>

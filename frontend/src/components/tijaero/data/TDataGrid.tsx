@@ -92,7 +92,7 @@ export interface TDataGridColumn<R extends GridValidRowModel = GridValidRowModel
 // not "currency" (many pages render amounts with a custom renderCell).
 const AMOUNT_FIELD = /amount|balance|total|debit|credit|paid|due|price|value|cost|net/i;
 // Columns that go first on a phone: where / what kind, not which or how much.
-const LOW_PRIORITY_FIELD = /branch|category|type|method|warehouse|department|location/i;
+const LOW_PRIORITY_FIELD = /category|type|method|warehouse|department|location/i;
 const DATE_FIELD = /(^|_)date$|_at$|^date/i;
 
 /**

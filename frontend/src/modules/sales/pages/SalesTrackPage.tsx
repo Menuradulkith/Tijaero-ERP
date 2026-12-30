@@ -53,7 +53,6 @@ import {
   SearchableList,
   SelectableListItem,
   SortOption,
-  TBranchFilter,
   TDetailSkeleton,
   TInfoCard,
   TStatCard,
@@ -67,8 +66,8 @@ import {
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
 
-import { useReferenceData } from "@/hooks";
 import { customersApi } from "@/modules/customers/api";
+import { addressText } from "@/modules/customers/addresses";
 import { Customer } from "@/modules/customers/types";
 import { productsApi } from "@/modules/inventory/api";
 import { Product } from "@/modules/inventory/types";
@@ -210,29 +209,14 @@ export default function SalesTrackPage() {
   const [selectedOrder, setSelectedOrder] = useState<InvoiceWithItems | null>(null);
   // Filter state - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
   // ─── Data Queries ────────────────────────────────────────────────────────
 
-  // OPTIMIZED: Using aggregated endpoint for branches — resolved BEFORE query fires
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
     setPage(1);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -241,18 +225,16 @@ export default function SalesTrackPage() {
     data: invoicesData,
     isLoading: invoicesLoading,
   } = useQuery({
-    queryKey: ["sales-track-list", page, searchQuery, filterBranch, filterStatus, sortField],
+    queryKey: ["sales-track-list", page, searchQuery, filterStatus, sortField],
     queryFn: () =>
       salesApi.getPaginated({
         page,
         pageSize: 50,
         search: searchQuery || undefined,
-        branchCode: filterBranch || undefined,
         status: filterStatus || undefined,
         sortBy: sortField,
         sortDesc: true,
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -300,14 +282,6 @@ export default function SalesTrackPage() {
     return map;
   }, [products]);
 
-  const branchMap = useMemo(() => {
-    const map = new Map<string, string>();
-    branches.forEach((b: { branch_code: string; branch_name: string }) =>
-      map.set(b.branch_code, b.branch_name)
-    );
-    return map;
-  }, [branches]);
-
   // ─── Handlers ────────────────────────────────────────────────────────────
 
   // Tracks the most recently requested order so a slower, stale response
@@ -337,6 +311,9 @@ export default function SalesTrackPage() {
   // ─── Derived data ────────────────────────────────────────────────────────
 
   const customer = selectedOrder ? customerMap.get(selectedOrder.customer_id) : null;
+  const address = addressText(
+    customer?.addresses?.find((a) => a.address_type === "billing") ?? customer?.addresses?.find((a) => a.is_primary),
+  );
   const timeline = selectedOrder ? buildOrderTimeline(selectedOrder) : [];
   const paymentBreakdown = selectedOrder ? getPaymentBreakdown(selectedOrder) : [];
 
@@ -728,10 +705,6 @@ export default function SalesTrackPage() {
                     <TableBody>
                       <InfoRow label="Invoice No" value={selectedOrder.invoice_no} />
                       <InfoRow
-                        label="Branch"
-                        value={`${selectedOrder.branch_code} – ${branchMap.get(selectedOrder.branch_code) || ""}`}
-                      />
-                      <InfoRow
                         label="Date"
                         value={
                           selectedOrder.created_date
@@ -773,7 +746,7 @@ export default function SalesTrackPage() {
                         )}
                         {customer.email && <InfoRow label="Email" value={customer.email} />}
                         {customer.mobile_contact_number && <InfoRow label="Contact No" value={customer.mobile_contact_number} />}
-                        {customer.payment_address && <InfoRow label="Address" value={customer.payment_address} />}
+                        {address && <InfoRow label="Address" value={address} />}
                       </TableBody>
                     </Table>
                   ) : (
@@ -995,7 +968,7 @@ export default function SalesTrackPage() {
       <MasterDetailLayout
         title="Sales Track"
         titleSlot={
-          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
             <TSearchField label="Search invoice number, customer" value={searchQuery} onChange={(v) => {
                             setSearchQuery(v);
                             setPage(1);
@@ -1006,15 +979,6 @@ export default function SalesTrackPage() {
               value={filterStatus}
               onChange={(value) => {
                 setFilterStatus(value);
-                setPage(1);
-              }}
-            />
-            <TBranchFilter
-              label="Branch"
-              branches={branches}
-              value={filterBranch}
-              onChange={(value) => {
-                setFilterBranch(value);
                 setPage(1);
               }}
             />

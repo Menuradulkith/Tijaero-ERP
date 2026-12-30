@@ -42,7 +42,6 @@ import {
     SearchableList,
     SelectableListItem,
     SortOption,
-    TBranchFilter,
     TDetailSkeleton,
     TConfirmDialog,
     TStatusChip,
@@ -58,10 +57,10 @@ import {
 import { usePermission } from "@/auth/permissions";
 
 import { customersApi } from "@/modules/customers/api";
+import { addressText, addressTypeLabel } from "@/modules/customers/addresses";
 import { Customer } from "@/modules/customers/types";
 import { customerDisplayName } from "@/modules/customers/types";
 import { salesApi } from "@/modules/sales/api";
-import { commissionsApi } from "@/modules/sales/commission-api";
 import ApproverAuthDialog from "../../purchasing/components/ApproverAuthDialog";
 import { useReferenceData, ProductRef } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
@@ -96,7 +95,6 @@ export default function SalesOrderApprovalsPage() {
 
     // Filter state - all filters apply live as the user types/selects, no
     // separate "Search" step needed.
-    const [filterBranch, setFilterBranch] = useState<string | null>(null);
     const [filterStatus, setFilterStatus] = useState<string | null>("pending_approval");
 
     // Dialogs
@@ -120,33 +118,13 @@ export default function SalesOrderApprovalsPage() {
         enabled: canViewCustomers,
     });
 
-    // Load agent commission for this invoice if applicable
-    const { data: invoiceCommissions } = useQuery({
-        queryKey: ["invoice-commissions", selectedOrder?.invoice_no],
-        queryFn: () => commissionsApi.getAll({ search: selectedOrder?.invoice_no }),
-        enabled: !!selectedOrder?.invoice_no && !!selectedOrder?.customer_agent_id,
-    });
-
-    const invoiceCommission = invoiceCommissions?.items?.find(
-        (c: any) => c.invoice_id === selectedOrder?.id
-    );
-
-    // OPTIMIZED: Single API call for products and branches
-    const { data: refData, filteredBranches, defaultBranchCode } = useReferenceData(["products", "branches"]);
+    // OPTIMIZED: Single API call for products
+    const { data: refData } = useReferenceData(["products"]);
     const products = refData?.products || [];
-    const branches = filteredBranches || [];
-
-    // Auto-default branch filter for non-superuser users
-    useEffect(() => {
-      if (defaultBranchCode && filterBranch === null) {
-        setFilterBranch(defaultBranchCode);
-      }
-    }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const handleClearFilters = useCallback(() => {
       setSearchQuery("");
       setFilterStatus(null);
-      setFilterBranch(null);
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Create lookup maps
@@ -168,10 +146,6 @@ export default function SalesOrderApprovalsPage() {
             // Status filter
             if (filterStatus) {
                 if (order.approval_status !== filterStatus) return false;
-            }
-            // Branch filter
-            if (filterBranch && order.branch_code !== filterBranch) {
-                return false;
             }
             // Search filter
             const customer = customerMap.get(order.customer_id);
@@ -196,7 +170,7 @@ export default function SalesOrderApprovalsPage() {
         });
 
         return filtered;
-    }, [orders, searchQuery, sortField, customerMap, filterBranch, filterStatus]);
+    }, [orders, searchQuery, sortField, customerMap, filterStatus]);
 
     // Handle selection
     const handleSelectOrder = useCallback(async (order: Invoice) => {
@@ -423,9 +397,8 @@ export default function SalesOrderApprovalsPage() {
                 ) : (
                     <>
                         {/* Order Information */}
-                        <FormSection title="Order Information" columns={3}>
+                        <FormSection title="Order Information" columns={2}>
                             <TextField label="Invoice Number" size="small" value={selectedOrder.invoice_no} disabled />
-                            <TextField label="Branch" size="small" value={selectedOrder.branch_code} disabled />
                             <TextField label="Payment Method" size="small" value={selectedOrder.payment_method} disabled />
                         </FormSection>
 
@@ -435,12 +408,9 @@ export default function SalesOrderApprovalsPage() {
                             <TextField label="Company" size="small" value={customer?.company_name || "N/A"} disabled />
                             <TextField label="Contact No" size="small" value={customer?.mobile_contact_number || ""} disabled />
                             <TextField label="Email" size="small" value={customer?.email || "N/A"} disabled />
-                            {customer?.payment_address && (
-                                <TextField label="Payment Address" size="small" value={customer.payment_address} disabled />
-                            )}
-                            {customer?.delivery_address && (
-                                <TextField label="Delivery Address" size="small" value={customer.delivery_address} disabled />
-                            )}
+                            {customer?.addresses?.map((a) => (
+                                <TextField key={a.address_type} label={addressTypeLabel(a.address_type)} size="small" value={addressText(a)} disabled />
+                            ))}
                         </FormSection>
 
                         {/* Credit Information */}
@@ -820,59 +790,6 @@ export default function SalesOrderApprovalsPage() {
                             </FormSection>
                         )}
 
-                        {/* Agent Commission Section (Show for credit & bank transfer payment methods) */}
-                        {selectedOrder.customer_agent_id && 
-                         (selectedOrder.payment_method === "credit" || 
-                          selectedOrder.payment_method === "bank_transfer" ||
-                          selectedOrder.credit_amount > 0 ||
-                          selectedOrder.bank_transfer_amount > 0) && (
-                            <FormSection title="Agent Commission" columns={1}>
-                                <Paper variant="outlined" sx={{ p: 2.5, borderColor: "primary.main", borderWidth: 1, borderRadius: 2 }}>
-                                    {(() => {
-                                        const agent = customers?.find((c) => c.id === selectedOrder.customer_agent_id);
-                                        return (
-                                            <Grid container spacing={2}>
-                                                <Grid item xs={12} sm={4}>
-                                                    <Typography variant="body2" color="text.secondary">Agent Name</Typography>
-                                                    <Typography variant="body1" fontWeight={500}>{agent?.customer_name || `Agent #${selectedOrder.customer_agent_id}`}</Typography>
-                                                </Grid>
-                                                <Grid item xs={6} sm={2}>
-                                                    <Typography variant="body2" color="text.secondary">Commission Rate</Typography>
-                                                    <Typography variant="body1" fontWeight={500}>
-                                                        {invoiceCommission ? `${Number(invoiceCommission.commission_rate).toFixed(1)}%` : `${Number(agent?.commission_rate || 0).toFixed(1)}%`}
-                                                    </Typography>
-                                                </Grid>
-                                                <Grid item xs={6} sm={2}>
-                                                    <Typography variant="body2" color="text.secondary">Status</Typography>
-                                                    <Box sx={{ mt: 0.5 }}>
-                                                        <TChip
-                                                            size="small"
-                                                            label={invoiceCommission?.status ? invoiceCommission.status.toUpperCase() : "PENDING"}
-                                                            color={
-                                                                invoiceCommission?.status === "paid"
-                                                                    ? "success"
-                                                                    : invoiceCommission?.status === "approved"
-                                                                    ? "info"
-                                                                    : invoiceCommission?.status === "cancelled"
-                                                                    ? "error"
-                                                                    : "warning"
-                                                            }
-                                                        />
-                                                    </Box>
-                                                </Grid>
-                                                <Grid item xs={12} sm={4} sx={{ textAlign: { sm: "right" } }}>
-                                                    <Typography variant="body2" color="text.secondary">Commission Amount</Typography>
-                                                    <Typography variant="h6" fontWeight="bold" color="primary.main">
-                                                        {currencySymbol} {fmtLKR(invoiceCommission ? Number(invoiceCommission.commission_amount) : (selectedOrder.grand_total * ((agent?.commission_rate || 0) / 100)))}
-                                                    </Typography>
-                                                </Grid>
-                                            </Grid>
-                                        );
-                                    })()}
-                                </Paper>
-                            </FormSection>
-                        )}
-
                         {/* Recent Sales History */}
                         <FormSection title="Recent Sales History (Last 5)" columns={1}>
                             {recentSales.length === 0 ? (
@@ -1055,10 +972,9 @@ export default function SalesOrderApprovalsPage() {
                 title="Sales Order Approvals"
                 icon={<FactCheckIcon color="primary" />}
                 titleSlot={
-                    <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+                    <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
                       <TSearchField label="Search orders" value={searchQuery} onChange={setSearchQuery} />
                       <TStatusFilter label="Status" options={SO_STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
-                      <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
                     </TSearchBar>
                 }
                 onRefresh={() => refetch()}

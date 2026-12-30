@@ -44,9 +44,9 @@ export const mfgItemUom = (r: MfgItemLike): string => r.unit_of_measure || "-";
 export const itemOptionLabel = (m?: Pick<Material, "item_code" | "name"> | null): string =>
   m ? (m.item_code ? `${m.item_code} — ${m.name}` : m.name) : "";
 
-/** An MRP row's key: item (or, for a product made without one, product) + branch. */
-export const mrpLineKey = (l: MfgItemLike & { branch_code: string }): string =>
-  `${l.material_id ? `m${l.material_id}` : `p${l.product_id ?? 0}`}:${l.branch_code}`;
+/** An MRP row's key: item (or, for a product made without one, product). */
+export const mrpLineKey = (l: MfgItemLike): string =>
+  l.material_id ? `m${l.material_id}` : `p${l.product_id ?? 0}`;
 
 /** What an MRP firm line sends: the item, or the product for a product made without one. */
 export const mrpLineRef = (l: MfgItemLike): { material_id?: number; product_id?: number } =>

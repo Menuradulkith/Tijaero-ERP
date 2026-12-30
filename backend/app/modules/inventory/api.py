@@ -129,7 +129,6 @@ def export_sales_stock_csv(
             "Item Code",
             "Brand",
             "Category",
-            "Branch",
             "Location",
             "Status",
             "GRN No",
@@ -161,9 +160,6 @@ def export_sales_stock_csv(
         # Access attributes
         barcode_val = (
             item.get("barcode", "") if is_dict else getattr(item, "barcode", "")
-        )
-        branch_val = (
-            item.get("branch_code", "") if is_dict else getattr(item, "branch_code", "")
         )
         status_val = item.get("status", "") if is_dict else getattr(item, "status", "")
         grn_no = item.get("grn_no", "") if is_dict else getattr(item, "grn_no", "")
@@ -225,7 +221,6 @@ def export_sales_stock_csv(
                 item_code,
                 "",
                 "",
-                branch_val,
                 loc,
                 status_val,
                 grn_no,
