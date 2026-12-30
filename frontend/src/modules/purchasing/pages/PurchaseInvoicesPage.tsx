@@ -40,7 +40,6 @@ import {
   MasterDetailLayout,
   modernTableStyles,
   showErrorToast,
-  TBranchFilter,
   TConfirmDialog,
   TDataGrid,
   type TDataGridColumn,
@@ -55,7 +54,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { useLocation, useNavigate } from "react-router-dom";
 import { suppliersApi, purchaseOrdersApi } from "@/modules/purchasing/api";
 import {
@@ -76,7 +74,6 @@ interface InvoiceFormData {
   supplier_invoice_no: string;
   supplier_invoice_date: string;
   supplier_id: number;
-  branch_code: string;
   payment_type: string;
   remarks: string;
 }
@@ -90,20 +87,14 @@ const INITIAL_FORM_DATA: InvoiceFormData = {
   supplier_invoice_no: "",
   supplier_invoice_date: localYmd(),
   supplier_id: 0,
-  branch_code: "",
   payment_type: "non_credit",
   remarks: "",
 };
-
-// Browse-mode table row: the raw list item plus a display-only, looked-up
-// branch name (the list only carries branch_code).
-type PurchaseInvoiceRow = PurchaseInvoiceListItem & { branch_name: string };
 
 const resetFormFromInvoice = (invoice: PurchaseInvoiceListItem): InvoiceFormData => ({
   supplier_invoice_no: invoice.supplier_invoice_no || "",
   supplier_invoice_date: invoice.supplier_invoice_date?.split("T")[0] || "",
   supplier_id: invoice.supplier_id,
-  branch_code: invoice.branch_code,
   payment_type: invoice.payment_type || "non_credit",
   remarks: "",
 });
@@ -113,7 +104,7 @@ export default function PurchaseInvoicesPage() {
   const user = useAuthStore((s) => s.user);
   const location = useLocation();
   const navigate = useNavigate();
-  const navigationState = location.state as { supplier_id?: number; branch_code?: string; grn_id?: number } | null;
+  const navigationState = location.state as { supplier_id?: number; grn_id?: number } | null;
 
   const [selectedGRNs, setSelectedGRNs] = useState<GRNInvoiceableItem[]>([]);
   const [creditPeriod, setCreditPeriod] = useState<number | ''>('');
@@ -122,7 +113,6 @@ export default function PurchaseInvoicesPage() {
   const [detailedInvoice, setDetailedInvoice] = useState<PurchaseInvoice | null>(null);
 
   // Filter states (applied - drives the actual list filtering)
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterSupplier, setFilterSupplier] = useState<number | null>(null);
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
   const [filterPaymentType, setFilterPaymentType] = useState<string | null>(null);
@@ -130,7 +120,6 @@ export default function PurchaseInvoicesPage() {
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
     setFilterSupplier(null);
     setFilterPO("");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -208,22 +197,15 @@ export default function PurchaseInvoicesPage() {
   }, [isCreating, setSelectedInvoice, setIsCreating, setIsEditing]);
 
   // Ref to hold pending nav-state fill values until isCreating is confirmed true
-  const pendingNavFillRef = useRef<{ supplier_id: number; branch_code: string } | null>(null);
-
-  // Reference data
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
+  const pendingNavFillRef = useRef<number | null>(null);
 
   const handleNewOrder = useCallback(async () => {
     const result = await handleNewBase();
-    if (defaultBranchCode) {
-      setFormData((prev) => ({ ...prev, branch_code: defaultBranchCode }));
-    }
     setSelectedGRNs([]);
     setInvoiceableGRNs([]);
     setCreditPeriod("");
     return result;
-  }, [handleNewBase, setFormData, defaultBranchCode]);
+  }, [handleNewBase]);
 
   // Fetch suppliers
   const canViewSuppliers = hasPermission(user, "suppliers", "view");
@@ -233,23 +215,11 @@ export default function PurchaseInvoicesPage() {
     enabled: canViewSuppliers,
   });
 
-  // Auto-default branch filter
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   // Auto-fill from navigation state (e.g. from GRN page "Make Payment" button)
   // Step 1: On mount, stash the nav values in a ref and call handleNewOrder
   useEffect(() => {
-    if (navigationState?.supplier_id && navigationState?.branch_code) {
-      pendingNavFillRef.current = {
-        supplier_id: navigationState.supplier_id,
-        branch_code: navigationState.branch_code,
-      };
+    if (navigationState?.supplier_id) {
+      pendingNavFillRef.current = navigationState.supplier_id;
       handleNewOrder();
       window.history.replaceState({}, document.title);
     }
@@ -258,46 +228,42 @@ export default function PurchaseInvoicesPage() {
   // Step 2: Once handleNew flips isCreating to true, apply the stashed values
   useEffect(() => {
     if (isCreating && pendingNavFillRef.current) {
-      const { supplier_id, branch_code } = pendingNavFillRef.current;
+      const supplier_id = pendingNavFillRef.current;
       pendingNavFillRef.current = null;
-      setFormData((prev) => ({ ...prev, supplier_id, branch_code }));
+      setFormData((prev) => ({ ...prev, supplier_id }));
     }
   }, [isCreating]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fetch POs for the filter dropdown (scoped to selected supplier/branch)
+  // Fetch POs for the filter dropdown (scoped to selected supplier)
   const { data: purchaseOrders = [] } = useQuery({
-    queryKey: ["purchaseOrdersForFilter", filterBranch, filterSupplier],
+    queryKey: ["purchaseOrdersForFilter", filterSupplier],
     queryFn: () =>
       purchaseOrdersApi.getAll({
         supplier_id: filterSupplier || undefined,
-        branch_code: filterBranch || undefined,
         limit: 200,
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
   // Fetch invoices
   const { data: invoices, isLoading } = useQuery({
-    queryKey: ["purchaseInvoices", filterBranch, filterSupplier, filterStatus, filterPaymentType, filterPO],
+    queryKey: ["purchaseInvoices", filterSupplier, filterStatus, filterPaymentType, filterPO],
     queryFn: () =>
       purchaseInvoicesApi.getAll({
-        branch_code: filterBranch || undefined,
         supplier_id: filterSupplier || undefined,
         status: filterStatus || undefined,
         payment_type: filterPaymentType || undefined,
         po_no: filterPO.trim() || undefined,
       }),
-    enabled: branchResolved,
   });
 
-  // Load invoiceable GRNs when supplier OR branch changes in create mode
+  // Load invoiceable GRNs when the supplier changes in create mode
   useEffect(() => {
-    if (isCreating && formData.supplier_id > 0 && formData.branch_code) {
+    if (isCreating && formData.supplier_id > 0) {
       setLoadingGRNs(true);
       setSelectedGRNs([]);
       purchaseInvoicesApi
-        .getInvoiceableGRNs(formData.supplier_id, formData.branch_code)
+        .getInvoiceableGRNs(formData.supplier_id)
         .then((grns) => {
           setInvoiceableGRNs(grns);
         })
@@ -309,7 +275,7 @@ export default function PurchaseInvoicesPage() {
     } else {
       setInvoiceableGRNs([]);
     }
-  }, [isCreating, formData.supplier_id, formData.branch_code]);
+  }, [isCreating, formData.supplier_id]);
 
   // Tracks the most recently requested invoice so a slower, stale response
   // (e.g. switching from A to B before A's request resolves) can't overwrite
@@ -353,17 +319,13 @@ export default function PurchaseInvoicesPage() {
     return filtered;
   }, [invoices, searchQuery]);
 
-  // The table sorts by whichever column the user clicks; Branch displays a
-  // looked-up name rather than the raw branch_code, so it needs that name as
-  // its own field for the grid to sort on correctly.
-  const invoiceRows: PurchaseInvoiceRow[] = useMemo(
+  const invoiceRows: PurchaseInvoiceListItem[] = useMemo(
     () =>
       filteredInvoices.map((inv) => ({
         ...inv,
         supplier_name: inv.supplier_name || suppliers?.find((s: Supplier) => s.id === inv.supplier_id)?.company_name || "Unknown",
-        branch_name: branches.find((b) => b.branch_code === inv.branch_code)?.branch_name || inv.branch_code,
       })),
-    [filteredInvoices, branches, suppliers],
+    [filteredInvoices, suppliers],
   );
 
   // GRN selection toggle
@@ -393,7 +355,6 @@ export default function PurchaseInvoicesPage() {
   // Form validation
   const isFormValid =
     formData.supplier_id > 0 &&
-    formData.branch_code &&
     formData.supplier_invoice_no &&
     formData.supplier_invoice_date &&
     selectedGRNs.length > 0 &&
@@ -491,7 +452,6 @@ export default function PurchaseInvoicesPage() {
       supplier_invoice_no: formData.supplier_invoice_no,
       supplier_invoice_date: invoiceDate,
       supplier_id: formData.supplier_id,
-      branch_code: formData.branch_code,
       payment_type: formData.payment_type,
       received_date: today,
       due_date: calculatedDueDate,
@@ -532,16 +492,15 @@ export default function PurchaseInvoicesPage() {
   // Favorite star + real-data columns for the browse table. Real-data
   // columns are natively sortable via the grid's own column-header menu
   // (no custom "Sort by" dropdown).
-  const invoiceColumns: TDataGridColumn<PurchaseInvoiceRow>[] = useMemo(
+  const invoiceColumns: TDataGridColumn<PurchaseInvoiceListItem>[] = useMemo(
     () => [
       { field: "invoice_no", header: "Invoice No", width: 140 },
       { field: "supplier_name", header: "Supplier", flex: 1, minWidth: 180 },
-      { field: "branch_name", header: "Branch", width: 150 },
       {
         field: "supplier_invoice_date",
         header: "Invoice Date",
         width: 130,
-        renderCell: (params: GridRenderCellParams<PurchaseInvoiceRow>) =>
+        renderCell: (params: GridRenderCellParams<PurchaseInvoiceListItem>) =>
           params.row.supplier_invoice_date
             ? new Date(params.row.supplier_invoice_date).toLocaleDateString()
             : "-",
@@ -550,14 +509,14 @@ export default function PurchaseInvoicesPage() {
         field: "due_date",
         header: "Due Date",
         width: 130,
-        renderCell: (params: GridRenderCellParams<PurchaseInvoiceRow>) =>
+        renderCell: (params: GridRenderCellParams<PurchaseInvoiceListItem>) =>
           params.row.due_date ? new Date(params.row.due_date).toLocaleDateString() : "-",
       },
       {
         field: "payment_type",
         header: "Payment Type",
         width: 120,
-        renderCell: (params: GridRenderCellParams<PurchaseInvoiceRow>) => (
+        renderCell: (params: GridRenderCellParams<PurchaseInvoiceListItem>) => (
           <TChip
             size="small"
             label={params.row.payment_type === "credit" ? "Credit" : "Non-Credit"}
@@ -570,7 +529,7 @@ export default function PurchaseInvoicesPage() {
         field: "status",
         header: "Status",
         width: 130,
-        renderCell: (params: GridRenderCellParams<PurchaseInvoiceRow>) => (
+        renderCell: (params: GridRenderCellParams<PurchaseInvoiceListItem>) => (
           <TStatusChip status={params.row.status || "unpaid"} statusMap="purchaseOrder" size="small" />
         ),
       },
@@ -580,7 +539,7 @@ export default function PurchaseInvoicesPage() {
         width: 130,
         align: "right",
         headerAlign: "right",
-        renderCell: (params: GridRenderCellParams<PurchaseInvoiceRow>) => fmtLKR(params.row.total_amount),
+        renderCell: (params: GridRenderCellParams<PurchaseInvoiceListItem>) => fmtLKR(params.row.total_amount),
       },
       {
         field: "paid_amount",
@@ -588,7 +547,7 @@ export default function PurchaseInvoicesPage() {
         width: 130,
         align: "right",
         headerAlign: "right",
-        renderCell: (params: GridRenderCellParams<PurchaseInvoiceRow>) => fmtLKR(params.row.paid_amount),
+        renderCell: (params: GridRenderCellParams<PurchaseInvoiceListItem>) => fmtLKR(params.row.paid_amount),
       },
       {
         field: "balance_due",
@@ -596,7 +555,7 @@ export default function PurchaseInvoicesPage() {
         width: 130,
         align: "right",
         headerAlign: "right",
-        renderCell: (params: GridRenderCellParams<PurchaseInvoiceRow>) => fmtLKR(params.row.balance_due),
+        renderCell: (params: GridRenderCellParams<PurchaseInvoiceListItem>) => fmtLKR(params.row.balance_due),
       },
       {
         field: "view",
@@ -605,7 +564,7 @@ export default function PurchaseInvoicesPage() {
         sortable: false,
         align: "center",
         headerAlign: "center",
-        renderCell: (params: GridRenderCellParams<PurchaseInvoiceRow>) => (
+        renderCell: (params: GridRenderCellParams<PurchaseInvoiceListItem>) => (
           <Tooltip title="Open">
             <IconButton
               size="small"
@@ -628,7 +587,7 @@ export default function PurchaseInvoicesPage() {
   const invoiceTablePanel = (
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex" }}>
-        <TDataGrid<PurchaseInvoiceRow>
+        <TDataGrid<PurchaseInvoiceListItem>
           rows={invoiceRows}
           columns={invoiceColumns}
           loading={isLoading}
@@ -718,15 +677,6 @@ export default function PurchaseInvoicesPage() {
                 disabled={!isEditing && !isCreating}
                 InputLabelProps={{ shrink: true }}
                 required
-              />
-              <Autocomplete
-                size="small"
-                options={branches}
-                getOptionLabel={(option) => `${option.branch_code} - ${option.branch_name}`}
-                value={branches.find((b) => b.branch_code === formData.branch_code) || null}
-                onChange={(_, newValue) => setFormData({ ...formData, branch_code: newValue?.branch_code || "" })}
-                disabled={!isEditing && !isCreating}
-                renderInput={(params) => <TextField {...params} label="Branch" required />}
               />
               <Autocomplete
                 size="small"
@@ -865,11 +815,9 @@ export default function PurchaseInvoicesPage() {
                   <Typography color="text.secondary">Loading GRNs...</Typography>
                 ) : formData.supplier_id === 0 ? (
                   <Alert severity="info">Select a supplier above to load invoiceable GRNs.</Alert>
-                ) : !formData.branch_code ? (
-                  <Alert severity="info">Select a branch above to load invoiceable GRNs.</Alert>
                 ) : invoiceableGRNs.length === 0 ? (
                   <Alert severity="info">
-                    No invoiceable GRNs found for this supplier in the selected branch.
+                    No invoiceable GRNs found for this supplier.
                   </Alert>
                 ) : (
                   <Paper variant="outlined" sx={{ overflow: "hidden", borderRadius: 3 }}>
@@ -1010,9 +958,8 @@ export default function PurchaseInvoicesPage() {
             Back to Purchase Invoices
           </Button>
           ) : (
-          <TSearchBar canClear={!!(searchQuery || filterBranch || filterSupplier || filterPO)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterSupplier || filterPO)} onClear={handleClearFilters}>
             <TSearchField label="Search invoices" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             <TSupplierFilter
               label="Supplier"
               suppliers={suppliers || []}

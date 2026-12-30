@@ -118,7 +118,6 @@ export function buildMovementColumns(opts: {
           "-"
         ),
     },
-    { field: "branch_code", header: "Branch", width: 100, sortable: false, renderCell: (p: P) => p.row.branch_code || "-" },
     {
       field: "location_change",
       header: "From → To Location",

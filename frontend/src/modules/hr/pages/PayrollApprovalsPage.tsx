@@ -24,7 +24,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { formatDateTimeReadable } from "@/utils/formatters";
 
 import {
@@ -40,7 +40,6 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TStatusFilter,
-  TBranchFilter,
   TStatCard,
   TStatusChip,
   showErrorToast,
@@ -53,7 +52,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { payrollBatchApi } from "@/modules/hr/api";
 import { usePermission } from "@/auth/permissions";
 import type { PayrollBatch, EmployeePayroll } from "@/modules/hr/types";
@@ -80,7 +78,6 @@ export default function PayrollApprovalsPage() {
   // State
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("pending_approval");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [selectedBatch, setSelectedBatch] = useState<PayrollBatch | null>(null);
 
   // Dialogs
@@ -88,35 +85,20 @@ export default function PayrollApprovalsPage() {
   const [rejectReason, setRejectReason] = useState("");
   const approveDialog = useConfirmDialog();
 
-  // Ref data
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus("");
-    setFilterBranch(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // ─── Data Fetching ─────────────────────────────────────────────────────────────────
 
   const { data: batches = [], isLoading, refetch } = useQuery({
-    queryKey: ["payroll-approvals", filterStatus, filterBranch],
+    queryKey: ["payroll-approvals", filterStatus],
     queryFn: () =>
       payrollBatchApi.getAll({
         status: filterStatus || undefined,
         limit: 500,
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -429,9 +411,8 @@ export default function PayrollApprovalsPage() {
               Back to Payroll Approvals
             </Button>
           ) : (
-          <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
             <TSearchField label="Search by batch no, description" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             <TStatusFilter
               label="Status"
               options={[{ value: null, label: "All Statuses" }, ...(STATUS_FILTER_OPTIONS).filter((opt) => opt.value).map((opt) => ({ value: opt.value as string, label: opt.label }))]}

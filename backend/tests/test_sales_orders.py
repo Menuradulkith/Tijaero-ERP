@@ -337,7 +337,7 @@ class TestEditRules:
         assert r.status_code == 201, r.text
         o = r.json()
         res = superclient.put(f"{S}/{o['id']}", json={"items": [{**self.ITEM, "product_id": shop[2].id, "quantity": 2}]})
-        assert res.status_code == 400 and "waiting for approval" in res.text
+        assert res.status_code == 400 and "before the order is approved" in res.text
 
     def test_a_pending_credit_order_can_be_edited_and_totals_follow(self, superclient, pending, shop):
         res = superclient.put(f"{S}/{pending['id']}", json={"items": [{**self.ITEM, "product_id": shop[2].id, "quantity": 2, "selling_price": 150}]})

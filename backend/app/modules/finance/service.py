@@ -1,4 +1,5 @@
 from sqlalchemy.orm import Session
+from app.common.site import MAIN_SITE
 from sqlalchemy import and_, or_, true
 from typing import List, Optional
 from datetime import date, datetime
@@ -43,7 +44,9 @@ def branch_cash_on_hand(db: Session, branch_code: str) -> Optional[Decimal]:
         - func.coalesce(func.sum(GeneralLedger.credit_amount), 0)
     ).filter(
         GeneralLedger.account_id == account.id,
-        GeneralLedger.branch_code == branch_code,
+        # entries posted without a site (opening balances, some journals) are the company's cash too
+        or_(GeneralLedger.branch_code == branch_code, GeneralLedger.branch_code.is_(None))
+        if branch_code == MAIN_SITE else GeneralLedger.branch_code == branch_code,
     ).scalar()
     return Decimal(str(balance or 0))
 
@@ -93,7 +96,7 @@ class BankDepositService:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"Deposit amount exceeds the cash on hand at {branch_code}: "
+                    f"Deposit amount exceeds the cash on hand: "
                     f"Rs. {max(available, Decimal('0')):,.2f} available"
                 ),
             )
@@ -366,6 +369,12 @@ class ExpenseService:
         changes = diff_changes({k: getattr(expense, k) for k in fields}, fields)
         if changes:
             log_audit(self.db, user_id=updated_by or 0, action="update", entity_type="expense", entity_id=expense_id, changes=changes)
+        if expense.status == ExpenseStatus.REJECTED:  # corrected: it goes for approval again by itself
+            expense.status = ExpenseStatus.SUBMITTED
+            expense.submitted_by = updated_by or expense.submitted_by
+            expense.rejection_reason = None
+            log_audit(self.db, user_id=updated_by or 0, action="submit", entity_type="expense", entity_id=expense_id,
+                      changes={"status": ExpenseStatus.SUBMITTED})
         return self.attach_user_names(self.repo.update(expense_id, data))
 
     def get_expense(self, expense_id: int) -> models.Expenses:
@@ -462,7 +471,7 @@ class ExpenseService:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
-                        f"Only Rs. {max(available, Decimal('0')):,.2f} cash at {expense.branch_code}. "
+                        f"Only Rs. {max(available, Decimal('0')):,.2f} cash on hand. "
                         "Pay by bank, or deposit cash first."
                     ),
                 )
@@ -601,7 +610,7 @@ class CustomerAdvancePaymentService:
         if not customer.active:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Customer '{customer.customer_name}' is inactive. Please reactivate the customer before creating an advance payment."
+                detail=f"Customer '{customer.customer_name}' {customer.not_active_reason()} before creating an advance payment."
             )
 
         refuse_repeat(self.db, CustomerAdvancePayments, "advance", {
@@ -1226,14 +1235,6 @@ class PettyCashService:
             )
         from app.common.branch_validation import validate_branch_is_active
         validate_branch_is_active(self.db, data.branch_code)
-        serialize(self.db, "petty-cash", data.branch_code)
-        if self.db.query(models.PettyCash.id).filter(
-            models.PettyCash.branch_code == data.branch_code, models.PettyCash.status == "active"
-        ).first():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This branch already has an open petty cash fund. Top it up, or close it before opening a new one.",
-            )
 
         fund = models.PettyCash(
             petty_cash_no=self._generate_fund_no(),

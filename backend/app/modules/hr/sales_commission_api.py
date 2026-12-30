@@ -179,7 +179,7 @@ def get_commission(
     return service.get_commission(commission_id)
 
 
-@router.post("/commissions/{commission_id}/approve", response_model=schemas.SalesOfficerCommissionResponse, dependencies=[Depends(require_permission(*Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE))])
+@router.post("/commissions/{commission_id}/approve", response_model=schemas.SalesOfficerCommissionResponse, dependencies=[Depends(require_permission(*Permissions.HR_SALES_COMMISSION_APPROVE))])
 def approve_commission(
     commission_id: RowId,
     data: schemas.ApproveCommissionRequest,
@@ -195,7 +195,7 @@ def approve_commission(
     return service.approve_commission(commission_id, data, current_user.id)
 
 
-@router.post("/commissions/bulk-approve", response_model=List[schemas.SalesOfficerCommissionResponse], dependencies=[Depends(require_permission(*Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE))])
+@router.post("/commissions/bulk-approve", response_model=List[schemas.SalesOfficerCommissionResponse], dependencies=[Depends(require_permission(*Permissions.HR_SALES_COMMISSION_APPROVE))])
 def bulk_approve_commissions(
     data: schemas.BulkApproveCommissionsRequest,
     db: Session = Depends(get_db),
@@ -208,7 +208,7 @@ def bulk_approve_commissions(
     return service.bulk_approve_commissions(data, current_user.id)
 
 
-@router.post("/commissions/{commission_id}/reject", response_model=schemas.SalesOfficerCommissionResponse, dependencies=[Depends(require_permission(*Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE))])
+@router.post("/commissions/{commission_id}/reject", response_model=schemas.SalesOfficerCommissionResponse, dependencies=[Depends(require_permission(*Permissions.HR_SALES_COMMISSION_APPROVE))])
 def reject_commission(
     commission_id: RowId,
     data: schemas.RejectCommissionRequest,

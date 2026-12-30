@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from app.common.base_schemas import TijaeroBaseSchema, format_datetime
+from app.common.site import MAIN_SITE
 
 class CountryBase(BaseModel):
     name: str
@@ -19,7 +20,7 @@ class Country(CountryBase, TijaeroBaseSchema):
 
 class LocationBase(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-    branch_code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    branch_code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] = MAIN_SITE
 
     @field_validator("name", "branch_code")
     @classmethod
@@ -75,7 +76,6 @@ class ActivityLogEntry(BaseModel):
 
 class ReferenceDataResponse(TijaeroBaseSchema):
 
-    branches: Optional[List[Any]] = None
     categories: Optional[List[Any]] = None
     brands: Optional[List[Any]] = None
     locations: Optional[List[Any]] = None

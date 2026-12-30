@@ -198,7 +198,7 @@ class TestCustomerPeek:
         assert detail["customer_no"] == customer.customer_no and "credit_days" in detail
         assert detail["id_card_number"] is None and detail["tax_registration_number"] is None
         assert not any(k.startswith("bank") for k in detail)
-        assert isinstance(body["contact_persons"], list)
+        assert [a["address_type"] for a in detail["addresses"]] == ["billing", "shipping"] and detail["addresses"][0]["contact"] is None
 
     def test_customers_view_user_also_gets_identity_numbers_but_never_bank(self, db, api, make_user, make_customer):
         _, token = make_user(permissions=[("customers", "view")])

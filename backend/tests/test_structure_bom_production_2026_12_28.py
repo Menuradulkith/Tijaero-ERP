@@ -77,17 +77,18 @@ def test_order_is_built_from_the_approved_structure(
     assert sync_structure_bom(db, p.id, 1).id == bom.id and len(_boms(db, p)) == 1  # once
 
 
-def test_rejected_makes_none_and_a_set_cost_is_kept(db, superclient, make_product, make_item):  # noqa: F811
+def test_rejected_makes_none_and_approval_refreshes_the_cost(db, superclient, make_product, make_item):  # noqa: F811
     p, item = make_product(cost_price=33), make_item()
     _detail(db, p, item)
     _save(superclient, p, [_step("Root", _mat(item))])
     assert _decide(superclient, p, False, "No").status_code == 200
-    assert not _boms(db, p)
+    db.refresh(p)
+    assert not _boms(db, p) and p.cost_price == 33
     version = superclient.get(f"/api/v1/inventory/products/{p.id}/bom-structure").json()["version"]
     assert _save(superclient, p, [_step("Root", _mat(item))], version=version).status_code == 200
     _approved(superclient, p)
     db.refresh(p)
-    assert len(_boms(db, p)) == 1 and p.cost_price == 33
+    assert len(_boms(db, p)) == 1 and p.cost_price == 10  # the approved BOM: one item at 10
 
 
 def test_replaces_the_old_default_but_its_drafts_still_release(

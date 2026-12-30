@@ -3,6 +3,7 @@ from typing import List, Optional
 import logging
 
 from app.auth import models, schemas
+from app.common.site import main_branch
 from app.auth import user_access
 from app.common.audit import log_audit, diff_changes
 from app.core.password_policy import validate_password_strength
@@ -73,10 +74,13 @@ class AuthService:
         # Resolve roles/branches before creating anything: unknown ids and
         # inactive branches are rejected with a precise message instead of
         # silently producing a user with no role or a misleading "duplicate" error.
-        branches = user_access.load_branches(db, user_in.branch_ids)
+        if user_in.branch_ids:
+            branches = user_access.load_branches(db, user_in.branch_ids)
+        else:
+            branches = [main_branch(db)]
         groups = user_access.load_groups(db, user_in.group_ids)
 
-        primary_branch_id = user_in.primary_branch_id or user_in.branch_ids[0]
+        primary_branch_id = user_in.primary_branch_id or branches[0].id
 
         user = models.User(
             email=user_in.email,

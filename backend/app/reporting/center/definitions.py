@@ -77,7 +77,7 @@ def _sales_summary(ctx: RunContext, p: dict) -> ReportResult:
 
 register(ReportDef(
     "sales.summary", "Sales summary", "Sales",
-    "Sales, orders and customers for a period, by date, product and branch.",
+    "Sales, orders and customers for a period, by date and product.",
     Permissions.REPORTING_SALES_VIEW, _sales_summary, (DATE_FROM, DATE_TO, BRANCH, CUSTOMER),
 ))
 
@@ -477,7 +477,7 @@ def _attrition(ctx: RunContext, p: dict) -> ReportResult:
 
 
 DAYS_30 = Param("days", "Days ahead", "int", required=True, default=30, min=0, max=365)
-register(ReportDef("hr.headcount", "Headcount", "HR", "Employees by status, department, designation, type, branch and gender.",
+register(ReportDef("hr.headcount", "Headcount", "HR", "Employees by status, department, designation, type and gender.",
                    Permissions.HR_REPORTS_VIEW, _headcount))
 register(ReportDef("hr.birthdays", "Upcoming birthdays", "HR", "Employee birthdays in the coming days.",
                    Permissions.HR_REPORTS_VIEW, _upcoming("birthdays"), (DAYS_30,)))
@@ -508,30 +508,8 @@ def _support_summary(ctx: RunContext, p: dict) -> ReportResult:
     )
 
 
-def _branch_summary(ctx: RunContext, p: dict) -> ReportResult:
-    from app.reporting import branch_summary_reports
-
-    branch_code, branch_codes = ctx.branch_scope(p["branch_code"])
-    rows = branch_summary_reports.get_branch_daily_summary(
-        ctx.db, p["date_from"], p["date_to"], [branch_code] if branch_code else branch_codes)
-    t = table("branches", "Branch summary", rows, exclude=("start_date", "end_date"))
-    for c in t.columns:
-        c.label = c.label.replace("Sales · ", "Sales ").replace("Cash banking · ", "Cash ")
-        c.total = c.type in ("money", "int")
-    return ReportResult(
-        metrics=[metric("Net sales", sum((r.get("net_sales") or 0) for r in rows), "money"),
-                 metric("Branches", len(rows), "int")],
-        tables=[t],
-    )
-
-
 register(ReportDef(
     "support.summary", "Support tickets", "Support",
     "Tickets and warranty claims by job type for a period.",
     Permissions.REPORTING_SUPPORT_VIEW, _support_summary, (DATE_FROM, DATE_TO, BRANCH),
-))
-register(ReportDef(
-    "branches.daily_summary", "Branch account summary", "Branches",
-    "Sales, returns, purchasing, banking, expenses and vouchers per branch for a period.",
-    Permissions.REPORTING_BRANCH_SUMMARY_GENERATE, _branch_summary, (DATE_FROM, DATE_TO, BRANCH),
 ))

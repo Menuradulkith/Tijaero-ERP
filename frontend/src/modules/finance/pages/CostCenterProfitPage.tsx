@@ -115,8 +115,7 @@ export default function CostCenterProfitPage() {
         {unassigned && (
           <Alert severity="info" sx={{ mb: 1.5 }}>
             {fmt(Math.abs(Number(unassigned.income)) + Math.abs(Number(unassigned.costs)))} of income and costs has no
-            cost center. Give each branch a default cost center (Accounting Setup → Cost Centers) so new entries are
-            assigned automatically.
+            cost center, because none was chosen on those entries.
           </Alert>
         )}
         {data && (

@@ -443,7 +443,7 @@ class SalesCommissionService:
                 total_branch_employees=total_officers,
                 individual_commission_amount=individual_commission,
                 status="pending",
-                remarks=f"Auto-calculated from {summary.month_name} branch sales",
+                remarks=f"Auto-calculated from {summary.month_name} sales",
                 created_at=tz.now(),
             )
             self.db.add(commission)

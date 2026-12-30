@@ -1,8 +1,7 @@
 /**
  * DayEndReconciliationPage — "Do the books balance?"
  *
- * A single end-of-day screen that asserts, for a chosen date (and optional
- * branch):
+ * A single end-of-day screen that asserts, for a chosen date:
  *   1. Trial balance — total GL debits == total GL credits.
  *   2. Cash reconciliation — GL cash/bank movement reconciles with the cashbook.
  *   3. Posting health — no pending GL posting failures, no unposted journal
@@ -28,14 +27,12 @@ import { displayDate, formatCurrency, todayISO } from "@/utils/formatters";
 import {
   FormSection,
   MasterDetailLayout,
-  TBranchFilter,
   TChip,
   TDataGrid,
   type TDataGridColumn,
   TDatePicker,
   TSearchBar,
 } from "@/components/tijaero";
-import { useReferenceData } from "@/hooks";
 import { reconciliationApi } from "@/modules/finance/api";
 import type { DayEndReconciliation } from "@/modules/finance/types";
 
@@ -101,16 +98,13 @@ interface FindingRow {
 
 export default function DayEndReconciliationPage() {
   const navigate = useNavigate();
-  const { filteredBranches } = useReferenceData(["branches"]);
   const [reconDate, setReconDate] = useState<string>(todayISO());
-  const [branchCode, setBranchCode] = useState<string>("");
 
   const { data, isFetching, refetch } = useQuery<DayEndReconciliation>({
-    queryKey: ["day-end-reconciliation", reconDate, branchCode],
+    queryKey: ["day-end-reconciliation", reconDate],
     queryFn: () =>
       reconciliationApi.dayEnd({
         date: reconDate || undefined,
-        branch_code: branchCode || undefined,
       }),
   });
 
@@ -233,12 +227,6 @@ export default function DayEndReconciliationPage() {
           </Box>
           <TSearchBar>
             <TDatePicker label="Date" value={reconDate} onChange={(v) => setReconDate(v ?? "")} />
-            <TBranchFilter
-              label="Branch"
-              branches={filteredBranches || []}
-              value={branchCode || null}
-              onChange={(v) => setBranchCode(v ?? "")}
-            />
           </TSearchBar>
         </>
       }
@@ -272,7 +260,6 @@ export default function DayEndReconciliationPage() {
               <AlertTitle sx={{ fontWeight: 700, mb: 0 }}>{headline}</AlertTitle>
               <Typography variant="body2">
                 {displayDate(data.reconciliation_date)}
-                {data.branch_code ? ` · Branch ${data.branch_code}` : " · All branches"}
               </Typography>
             </Alert>
 

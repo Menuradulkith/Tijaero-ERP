@@ -1,5 +1,5 @@
 /**
- * ReorderRulesPage - min / max stock levels per Item Catalog item and branch (Odoo "Reordering
+ * ReorderRulesPage - min / max stock levels per Item Catalog item (Odoo "Reordering
  * Rules", Business Central "Reorder Point"). MRP plans a purchase or production order
  * when the projected stock falls below the minimum, up to the maximum (the minimum when
  * no maximum), rounded up to the multiple.
@@ -7,14 +7,12 @@
 
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
-import EditIcon from "@mui/icons-material/Edit";
 import {
   Autocomplete,
   Box,
   Button,
   FormControlLabel,
   IconButton,
-  MenuItem,
   Stack,
   Switch,
   TextField,
@@ -23,12 +21,12 @@ import {
 } from "@mui/material";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
+  TEditButton,
   FormSection,
   MasterDetailLayout,
-  TBranchFilter,
   TChip,
   TConfirmDialog,
   TDataGrid,
@@ -41,7 +39,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
-import { useReferenceData } from "@/hooks";
 import { reorderRulesApi } from "@/modules/manufacturing/api";
 import { ItemAutocomplete, ItemLink } from "@/modules/manufacturing/components/ItemFields";
 import { mfgItemCode, mfgItemLabel, mfgItemName, useMfgItems } from "@/modules/manufacturing/itemDisplay";
@@ -50,7 +47,6 @@ import { suppliersApi } from "@/modules/purchasing/api";
 
 interface RuleForm {
   material_id: number | null;
-  branch_code: string;
   min_quantity: string;
   max_quantity: string;
   multiple_quantity: string;
@@ -60,7 +56,6 @@ interface RuleForm {
 
 const EMPTY_FORM: RuleForm = {
   material_id: null,
-  branch_code: "",
   min_quantity: "",
   max_quantity: "",
   multiple_quantity: "1",
@@ -74,27 +69,17 @@ export default function ReorderRulesPage() {
   const confirmDialog = useTConfirmDialog();
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [editing, setEditing] = useState<ReorderRule | "new" | null>(null);
   const [form, setForm] = useState<RuleForm>(EMPTY_FORM);
   // In-flight guards so a double click can never save or delete twice
   const saveBusyRef = useRef(false);
   const deleteBusyRef = useRef(false);
 
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
   const { items: catalogItems, isLoading: itemsLoading } = useMfgItems(!!editing);
 
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) setFilterBranch(defaultBranchCode);
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const { data: rules = [], isLoading, isError: loadFailed } = useQuery({
-    queryKey: ["reorder-rules", filterBranch],
-    queryFn: () => reorderRulesApi.getAll({ branch_code: filterBranch || undefined }),
-    enabled: branchResolved,
+    queryKey: ["reorder-rules"],
+    queryFn: () => reorderRulesApi.getAll(),
   });
 
   const { data: suppliers = [] } = useQuery({
@@ -134,14 +119,13 @@ export default function ReorderRulesPage() {
   const saving = createMutation.isPending || updateMutation.isPending;
 
   const openNew = () => {
-    setForm({ ...EMPTY_FORM, branch_code: filterBranch || defaultBranchCode || "" });
+    setForm(EMPTY_FORM);
     setEditing("new");
   };
 
   const openEdit = (rule: ReorderRule) => {
     setForm({
       material_id: rule.material_id ?? null,
-      branch_code: rule.branch_code,
       min_quantity: String(rule.min_quantity),
       max_quantity: rule.max_quantity != null ? String(rule.max_quantity) : "",
       multiple_quantity: String(rule.multiple_quantity),
@@ -158,7 +142,7 @@ export default function ReorderRulesPage() {
     try {
     const ok = await confirmDialog.confirm({
       title: "Delete Reordering Rule",
-      message: `Delete the rule for "${mfgItemLabel(rule)}" in ${rule.branch_code}? MRP stops planning stock for it.`,
+      message: `Delete the rule for "${mfgItemLabel(rule)}"? MRP stops planning stock for it.`,
       confirmText: "Delete",
       confirmColor: "error",
     });
@@ -176,17 +160,15 @@ export default function ReorderRulesPage() {
   const formError =
     // The item identifies an existing rule and is not sent on edit (old rules may only have a product)
     editing === "new" && !form.material_id ? "Choose an item"
-      : !form.branch_code ? "Choose a branch"
-        : form.min_quantity === "" || !(min >= 0) ? "Enter a minimum of 0 or more"
-          : max !== null && !(max >= min) ? "Maximum cannot be below the minimum"
-            : !(Number(form.multiple_quantity) >= 1) ? "Multiple must be at least 1"
-              : null;
+      : form.min_quantity === "" || !(min >= 0) ? "Enter a minimum of 0 or more"
+        : max !== null && !(max >= min) ? "Maximum cannot be below the minimum"
+          : !(Number(form.multiple_quantity) >= 1) ? "Multiple must be at least 1"
+            : null;
 
   const handleSave = () => {
     if (formError || saving || saveBusyRef.current) return;
     const data: ReorderRuleInput = {
       material_id: form.material_id || 0,
-      branch_code: form.branch_code,
       min_quantity: Math.floor(min),
       max_quantity: max === null ? null : Math.floor(max),
       multiple_quantity: Math.floor(Number(form.multiple_quantity)),
@@ -198,7 +180,7 @@ export default function ReorderRulesPage() {
       saveBusyRef.current = true;
       createMutation.mutate(data, release);
     } else if (editing) {
-      // Item and branch identify the rule and cannot change
+      // The item identifies the rule and cannot change
       const changes = {
         min_quantity: data.min_quantity,
         max_quantity: data.max_quantity,
@@ -233,7 +215,6 @@ export default function ReorderRulesPage() {
         width: 80,
         renderCell: (params: GridRenderCellParams<ReorderRule>) => params.row.unit_of_measure || "-",
       },
-      { field: "branch_code", header: "Branch", width: 130 },
       { field: "min_quantity", header: "Min", width: 90, type: "number" },
       {
         field: "max_quantity",
@@ -284,11 +265,7 @@ export default function ReorderRulesPage() {
         renderCell: (params: GridRenderCellParams<ReorderRule>) =>
           canEdit ? (
             <Box>
-              <Tooltip title="Edit">
-                <IconButton size="small" onClick={(e) => { e.stopPropagation(); openEdit(params.row); }}>
-                  <EditIcon fontSize="small" color="action" />
-                </IconButton>
-              </Tooltip>
+              <TEditButton onClick={(e) => { e.stopPropagation(); openEdit(params.row); }} />
               <Tooltip title="Delete">
                 <IconButton size="small" onClick={(e) => { e.stopPropagation(); handleDelete(params.row); }}>
                   <DeleteIcon fontSize="small" color="error" />
@@ -306,9 +283,8 @@ export default function ReorderRulesPage() {
       <MasterDetailLayout
         title="Reordering Rules"
         titleSlot={
-          <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={() => { setSearchQuery(""); setFilterBranch(null); }}>
+          <TSearchBar canClear={!!searchQuery} onClear={() => setSearchQuery("")}>
             <TSearchField label="Search items" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
           </TSearchBar>
         }
         onRefresh={() => queryClient.invalidateQueries({ queryKey: ["reorder-rules"] })}
@@ -367,19 +343,6 @@ export default function ReorderRulesPage() {
                 helperText={editing?.unit_of_measure ? `UOM: ${editing.unit_of_measure}` : undefined}
               />
             )}
-            <TextField
-              select
-              size="small"
-              label="Branch"
-              required
-              disabled={editing !== "new"}
-              value={form.branch_code}
-              onChange={(e) => setForm({ ...form, branch_code: e.target.value })}
-            >
-              {branches.map((b) => (
-                <MenuItem key={b.branch_code} value={b.branch_code}>{b.branch_code} - {b.branch_name}</MenuItem>
-              ))}
-            </TextField>
             <Stack direction="row" spacing={1.5}>
               <TextField size="small" type="number" label="Minimum" required fullWidth value={form.min_quantity}
                 onChange={(e) => setForm({ ...form, min_quantity: e.target.value })} inputProps={{ min: 0 }}

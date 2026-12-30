@@ -21,8 +21,6 @@ export interface User {
   must_change_password: boolean;
   date_joined: string;
   last_login?: string;
-  branches: BranchSimple[];
-  primary_branch?: BranchSimple;
   groups: Group[];
   created_at: string;
   updated_at: string;
@@ -48,8 +46,6 @@ export interface UserList {
   must_change_password: boolean;
   employee_id: string;
   occupation?: string;
-  branches: BranchSimple[];
-  primary_branch?: BranchSimple;
   groups: GroupSimple[];
   created_at?: string;
   updated_at?: string;
@@ -58,12 +54,6 @@ export interface UserList {
 export interface GroupSimple {
   id: number;
   name: string;
-}
-
-export interface BranchSimple {
-  id: number;
-  branch_name: string;
-  branch_code: string;
 }
 
 export interface Group {
@@ -95,8 +85,6 @@ export interface UserCreate {
   employee_id: string;
   is_active: boolean;
   is_staff: boolean;
-  branch_ids: number[];
-  primary_branch_id?: number;
   group_ids: number[];
 }
 
@@ -114,8 +102,6 @@ export interface UserUpdate {
   password?: string;
   is_active?: boolean;
   is_staff?: boolean;
-  branch_ids?: number[];
-  primary_branch_id?: number;
   group_ids?: number[];
 }
 
@@ -134,7 +120,6 @@ export const usersApi = {
     size: number;
     q?: string;
     active?: boolean;
-    branch_id?: number;
     group_id?: number;
     sort_by?: string;
     order?: "asc" | "desc";

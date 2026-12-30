@@ -114,11 +114,10 @@ export default function HRReportsPage() {
               <Paper variant="outlined" sx={{ p: 1.5, minWidth: 180 }}><Typography variant="caption" color="text.secondary">Employees in service</Typography><Typography variant="h4">{head.data.total}</Typography></Paper>
               {head.data.by_status.map((s) => <Paper key={String(s.key)} variant="outlined" sx={{ p: 1.5, minWidth: 130 }}><Typography variant="caption" color="text.secondary">{s.label}</Typography><Typography variant="h5">{s.count}</Typography></Paper>)}
             </Box>
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr 1fr" }, gap: 1.5 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 1.5 }}>
               <Bars title="By department" rows={head.data.by_department} total={head.data.total} />
               <Bars title="By designation" rows={head.data.by_designation} total={head.data.total} />
               <Bars title="By employment type" rows={head.data.by_employment_type} total={head.data.total} />
-              <Bars title="By branch" rows={head.data.by_branch} total={head.data.total} />
               <Bars title="By gender" rows={head.data.by_gender} total={head.data.total} />
             </Box>
           </>

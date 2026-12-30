@@ -2,20 +2,14 @@
  * useReferenceData - Optimized hook for fetching multiple reference datasets in a single API call.
  * 
  * This hook reduces the number of API calls needed when loading pages that require
- * multiple reference datasets (branches, categories, brands, locations, products, etc.)
+ * multiple reference datasets (categories, brands, locations, products, etc.)
  * 
  * BEFORE: 6 separate API calls
  * AFTER: 1 aggregated API call
  * 
- * Branch-based access control: When fetching branches, the returned data will
- * be filtered based on the user's assigned branches. Superusers see all branches.
- * 
  * @example
- * // Fetch branches, categories, and brands in one call
- * const { data, isLoading, filteredBranches } = useReferenceData(["branches", "categories", "brands"]);
- * 
- * // Use filteredBranches for dropdowns (respects user's branch access)
- * const branches = filteredBranches || [];
+ * // Fetch categories and brands in one call
+ * const { data, isLoading } = useReferenceData(["categories", "brands"]);
  * 
  * // Access other individual datasets
  * const categories = data?.categories || [];
@@ -23,17 +17,8 @@
 
 import apiClient from "@/api/client";
 import { useQuery, UseQueryOptions } from "@tanstack/react-query";
-import { useBranchFilter } from "./useBranchFilter";
 
 // Types for reference data items
-export interface BranchRef {
-  id: number;
-  branch_code: string;
-  branch_name: string;
-  created_at?: string;
-  updated_at?: string;
-}
-
 export interface CategoryRef {
   id: number;
   name: string;
@@ -48,7 +33,6 @@ export interface BrandRef {
 export interface LocationRef {
   id: number;
   name: string;
-  branch_code: string;
 }
 
 export interface ProductRef {
@@ -95,9 +79,13 @@ export interface CustomerRef {
   company_name?: string;
   mobile_contact_number?: string;
   email?: string;
-  is_customer_agent?: boolean;
   active?: boolean;
-  commission_rate?: number;
+  /** Not approved yet: may get quotations, not orders. */
+  is_draft?: boolean;
+  pending_approval?: boolean;
+  /** Payment terms and shipment method: defaults for a new quotation. */
+  credit_days?: number | null;
+  shipment_method?: string | null;
 }
 
 export interface EmployeeRef {
@@ -124,7 +112,6 @@ export interface SalesStockRef {
 
 // All available reference data types
 export type ReferenceDataType =
-  | "branches"
   | "categories"
   | "brands"
   | "locations"
@@ -138,7 +125,6 @@ export type ReferenceDataType =
 
 // Response type from the API
 export interface ReferenceDataResponse {
-  branches?: BranchRef[];
   categories?: CategoryRef[];
   brands?: BrandRef[];
   locations?: LocationRef[];
@@ -182,14 +168,13 @@ async function fetchReferenceData(
  * 
  * @param include - Array of reference data types to include
  * @param options - Additional options like productsLimit and React Query options
- * @returns Query result with aggregated reference data plus filteredBranches for access control
+ * @returns Query result with aggregated reference data
  */
 export function useReferenceData(
-  include: ReferenceDataType[] = ["branches"],
+  include: ReferenceDataType[],
   options: UseReferenceDataOptions = {}
 ) {
   const { productsLimit = 500, enabled = true, queryOptions = {} } = options;
-  const { filterBranches, canAccessBranch, hasAllBranchAccess, getDefaultBranchCode } = useBranchFilter();
 
   // Sort include array to ensure consistent query keys
   const sortedInclude = [...include].sort();
@@ -205,49 +190,25 @@ export function useReferenceData(
     ...queryOptions,
   });
 
-  // Filter branches based on user's access rights
-  const filteredBranches = query.data?.branches 
-    ? filterBranches(query.data.branches)
-    : [];
-
-  // Filter locations to only show those from accessible branches
-  const filteredLocations = query.data?.locations
-    ? query.data.locations.filter((loc) => canAccessBranch(loc.branch_code))
-    : [];
-
-  return {
-    ...query,
-    /** Branches filtered by user's access rights - use this for dropdowns */
-    filteredBranches,
-    /** Locations filtered by user's branch access */
-    filteredLocations,
-    /** Check if user can access a specific branch */
-    canAccessBranch,
-    /** True if user has access to all branches (superuser) */
-    hasAllBranchAccess,
-    /** User's default/first branch code for form defaults */
-    defaultBranchCode: getDefaultBranchCode,
-  };
+  return query;
 }
 
 /**
  * Predefined reference data combinations for common use cases
  */
 export const REFERENCE_DATA_PRESETS = {
-  /** For sales pages: branches, customers, products, employees */
-  SALES: ["branches", "customers", "products", "employees"] as ReferenceDataType[],
-  /** For quotations: branches, customers, products, employees */
-  QUOTATIONS: ["branches", "customers", "products", "employees"] as ReferenceDataType[],
-  /** For purchasing pages: branches, suppliers, products */
-  PURCHASING: ["branches", "suppliers", "products"] as ReferenceDataType[],
-  /** For inventory pages: branches, categories, brands, products */
-  INVENTORY: ["branches", "categories", "brands", "products"] as ReferenceDataType[],
-  /** For warehouse pages: branches, locations, products */
-  WAREHOUSE: ["branches", "locations", "products"] as ReferenceDataType[],
-  /** For dashboard: branches, categories, brands, locations, products */
-  DASHBOARD: ["branches", "categories", "brands", "locations", "products"] as ReferenceDataType[],
-  /** Basic: just branches */
-  BASIC: ["branches"] as ReferenceDataType[],
+  /** For sales pages: customers, products, employees */
+  SALES: ["customers", "products", "employees"] as ReferenceDataType[],
+  /** For quotations: customers, products, employees */
+  QUOTATIONS: ["customers", "products", "employees"] as ReferenceDataType[],
+  /** For purchasing pages: suppliers, products */
+  PURCHASING: ["suppliers", "products"] as ReferenceDataType[],
+  /** For inventory pages: categories, brands, products */
+  INVENTORY: ["categories", "brands", "products"] as ReferenceDataType[],
+  /** For warehouse pages: locations, products */
+  WAREHOUSE: ["locations", "products"] as ReferenceDataType[],
+  /** For dashboard: categories, brands, locations, products */
+  DASHBOARD: ["categories", "brands", "locations", "products"] as ReferenceDataType[],
 } as const;
 
 export default useReferenceData;

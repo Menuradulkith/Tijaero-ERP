@@ -7,6 +7,7 @@
 
 export { TButton, type TButtonProps } from "./TButton";
 export { TIconButton, type TIconButtonProps } from "./TIconButton";
+export { TEditButton, type TEditButtonProps } from "./TEditButton";
 export { TTextField, type TTextFieldProps } from "./TTextField";
 export { TPhoneField, normalizePhone, isValidPhone, phoneError, DEFAULT_PHONE_COUNTRY, type TPhoneFieldProps } from "./TPhoneField";
 export { TSelect, type TSelectProps, type TSelectOption } from "./TSelect";

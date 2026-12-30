@@ -1,5 +1,5 @@
 /**
- * "Item stock" drawer: one item at one branch / location, with its lots &
+ * "Item stock" drawer: one item at one location, with its lots &
  * serials and its stock movements. A lot row opens the unit details panel
  * (tracking timeline, Move to Company Assets).
  */
@@ -69,9 +69,7 @@ export default function ItemStockDrawer({ row, open, onClose }: Props) {
           {row && (
             <Typography variant="body2" color="text.secondary" sx={{ wordBreak: "break-word" }}>
               {[row.item_code, row.item_name].filter(Boolean).join(" · ")}
-              {" — "}
-              {row.branch_code}
-              {row.location_name ? ` / ${row.location_name}` : ""}
+              {row.location_name ? ` — ${row.location_name}` : ""}
             </Typography>
           )}
         </Box>
@@ -132,7 +130,6 @@ function LotsTab({ row }: { row: OnHandRow }) {
   const params = (skip: number, limit: number) => ({
     material_id: byItem ? row.material_id ?? undefined : undefined,
     product_id: byItem ? undefined : row.product_id ?? undefined,
-    branch_code: row.branch_code,
     location_id: row.location_id ?? undefined,
     status: status || undefined,
     // Default view: only what is still in the warehouse or in transit.
@@ -142,7 +139,7 @@ function LotsTab({ row }: { row: OnHandRow }) {
   });
 
   const { data, isLoading } = useQuery({
-    queryKey: ["salesStock", "item-lots", row.material_id, row.product_id, row.branch_code, row.location_id, status, paging.page, paging.pageSize],
+    queryKey: ["salesStock", "item-lots", row.material_id, row.product_id, row.location_id, status, paging.page, paging.pageSize],
     queryFn: () => salesStockApi.getPaginated(params(paging.page * paging.pageSize, paging.pageSize)),
     enabled: row.material_id != null || row.product_id != null,
     placeholderData: (prev) => prev,
@@ -222,7 +219,7 @@ function LotsTab({ row }: { row: OnHandRow }) {
         emptyMessage={status ? "No lots or serials with this status" : "No lots or serials here"}
         autoHeight={false}
         height={460}
-        exportFileName={`item_lots_${row.item_code || row.material_id || row.product_id}_${row.branch_code}`}
+        exportFileName={`item_lots_${row.item_code || row.material_id || row.product_id}`}
         serverPagination={{
           rowCount: data?.total || 0,
           paginationModel: paging,
@@ -246,7 +243,6 @@ function MovementsTab({ row }: { row: OnHandRow }) {
   const filter = {
     material_id: row.material_id ?? undefined,
     product_id: row.material_id == null ? row.product_id ?? undefined : undefined,
-    branch_code: row.branch_code,
     location_id: row.location_id ?? undefined,
   };
 
@@ -264,7 +260,6 @@ function MovementsTab({ row }: { row: OnHandRow }) {
   const link = new URLSearchParams();
   if (filter.product_id != null) link.set("product_id", String(filter.product_id));
   if (filter.material_id != null) link.set("material_id", String(filter.material_id));
-  link.set("branch_code", row.branch_code);
   if (filter.location_id != null) link.set("location_id", String(filter.location_id));
 
   return (

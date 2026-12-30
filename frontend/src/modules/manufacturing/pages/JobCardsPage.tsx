@@ -22,13 +22,12 @@ import {
 } from "@mui/material";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import {
   FormSection,
   MasterDetailLayout,
-  TBranchFilter,
   TChip,
   TDataGrid,
   type TDataGridColumn,
@@ -41,7 +40,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { usePermission } from "@/auth/permissions";
-import { useReferenceData } from "@/hooks";
 import { productionOrdersApi, shopFloorApi, workCentersApi } from "@/modules/manufacturing/api";
 import type { JobCard, Operator, TimeLogInput } from "@/modules/manufacturing/types";
 import { ItemLink } from "@/modules/manufacturing/components/ItemFields";
@@ -83,28 +81,16 @@ export default function JobCardsPage() {
   const canLogTime = usePermission("shop_floor", "update");
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterWorkCenter, setFilterWorkCenter] = useState<number | "">("");
   const [includeCompleted, setIncludeCompleted] = useState(false);
 
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) setFilterBranch(defaultBranchCode);
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const { data: cards = [], isLoading, isError: loadFailed } = useQuery({
-    queryKey: ["job-cards", filterBranch, filterWorkCenter, includeCompleted],
+    queryKey: ["job-cards", filterWorkCenter, includeCompleted],
     queryFn: () =>
       shopFloorApi.getJobCards({
-        branch_code: filterBranch || undefined,
         work_center_id: filterWorkCenter || undefined,
         include_completed: includeCompleted,
       }),
-    enabled: branchResolved,
   });
 
   const { data: workCenters = [] } = useQuery({
@@ -328,7 +314,7 @@ export default function JobCardsPage() {
       <MasterDetailLayout
         title="Job Cards"
         titleSlot={
-          <TSearchBar canClear={!!(searchQuery || filterBranch || filterWorkCenter)} onClear={() => { setSearchQuery(""); setFilterBranch(null); setFilterWorkCenter(""); }}>
+          <TSearchBar canClear={!!(searchQuery || filterWorkCenter)} onClear={() => { setSearchQuery(""); setFilterWorkCenter(""); }}>
             <TSearchField label="Search job cards" value={searchQuery} onChange={setSearchQuery} />
             <TFilterDraft value={filterWorkCenter} onChange={(v) => setFilterWorkCenter(v === "" ? "" : Number(v))}>
               {(draft, setDraft) => (
@@ -346,7 +332,6 @@ export default function JobCardsPage() {
                 </TextField>
               )}
             </TFilterDraft>
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             <TFilterDraft value={includeCompleted} onChange={setIncludeCompleted}>
               {(draft, setDraft) => (
                 <FormControlLabel

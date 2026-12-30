@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user
 from app.auth.models import User
-from app.auth.rbac import Permissions, require_permission
+from app.auth.rbac import Permissions, require_any_permission, require_permission
 from app.db.session import get_db
 
 from . import schemas, service
@@ -223,6 +223,16 @@ def update_leave(
     current_user: User = Depends(get_current_user),
 ):
     return service.LeaveService(db).update(leave_id, data, current_user)
+
+
+@router.post(
+    "/leaves/{leave_id}/submit",
+    response_model=schemas.Leave,
+    dependencies=[Depends(require_any_permission(Permissions.LEAVE_CREATE, Permissions.LEAVE_UPDATE))],
+)
+def submit_leave(leave_id: RowId, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Send a draft leave request for approval."""
+    return service.LeaveService(db).submit(leave_id, current_user)
 
 
 @router.post(

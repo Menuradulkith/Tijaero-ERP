@@ -3,7 +3,7 @@
  * Sales Officer Monthly Commission Calculation and Management
  *
  * Workflow:
- * 1. Generate monthly branch sales summary from invoices
+ * 1. Generate monthly sales summary from invoices
  * 2. Finance reviews and finalizes summary
  * 3. Calculate individual commissions for Sales Officers
  * 4. Finance Manager approves commissions
@@ -12,7 +12,7 @@
  * Layout: browse table + full-page detail (same pattern as Purchasing / Sales).
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -51,7 +51,6 @@ import {
   EmptyState,
   FormSection,
   MasterDetailLayout,
-  TBranchFilter,
   TCurrency,
   TDataGrid,
   TDetailSkeleton,
@@ -69,7 +68,6 @@ import {
   TConfirmDialog,
   useConfirmDialog,
   type TDataGridColumn,
-  type TFilterBranch,
   type TFilterStatusOption,
   TRemarkField,
   TSearchField,
@@ -77,10 +75,9 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { salesSummaryApi, salesCommissionApi } from "@/modules/hr/api";
 import type {
-  MonthlyBranchSalesSummary,
+  MonthlySalesSummary,
   SalesOfficerCommission,
   GenerateSalesSummaryRequest,
 } from "@/modules/hr/types";
@@ -177,14 +174,7 @@ function ReadField({ label, children }: { label: string; children: ReactNode }) 
 
 export default function SalesCommissionsPage() {
   const queryClient = useQueryClient();
-  const { filteredBranches, defaultBranchCode } = useReferenceData();
   const confirmDialog = useConfirmDialog();
-
-  // Convert branches to the format expected by TBranchFilter
-  const branchOptions: TFilterBranch[] = filteredBranches.map((b) => ({
-    branch_code: b.branch_code,
-    branch_name: b.branch_name,
-  }));
 
   // View switch (summaries / commissions)
   const [activeTab, setActiveTab] = useState<ViewTab>("summaries");
@@ -193,25 +183,16 @@ export default function SalesCommissionsPage() {
   const currentYear = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedBranch, setSelectedBranch] = useState<string | null>(null);
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
   const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
   const [selectedStatus, setSelectedStatus] = useState<string | null>(null);
 
   // Detail selection
-  const [selectedSummaryRow, setSelectedSummaryRow] = useState<MonthlyBranchSalesSummary | null>(null);
+  const [selectedSummaryRow, setSelectedSummaryRow] = useState<MonthlySalesSummary | null>(null);
   const [selectedCommissionRow, setSelectedCommissionRow] = useState<SalesOfficerCommission | null>(null);
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && selectedBranch === null) {
-      setSelectedBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Generate panel state
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
-  const [generateBranch, setGenerateBranch] = useState<string>("");
   const [generateYear, setGenerateYear] = useState<number>(currentYear);
   const [generateMonth, setGenerateMonth] = useState<number>(currentMonth);
 
@@ -237,10 +218,9 @@ export default function SalesCommissionsPage() {
   });
 
   const { data: summaries = [], isLoading: summariesLoading, refetch: refetchSummaries } = useQuery({
-    queryKey: ["salesCommission", "summaries", selectedBranch, selectedYear, selectedMonth, selectedStatus],
+    queryKey: ["salesCommission", "summaries", selectedYear, selectedMonth, selectedStatus],
     queryFn: () =>
       salesSummaryApi.getAll({
-        branch_code: selectedBranch || undefined,
         fiscal_year: selectedYear,
         fiscal_month: selectedMonth || undefined,
         status: selectedStatus ?? undefined,
@@ -248,10 +228,9 @@ export default function SalesCommissionsPage() {
   });
 
   const { data: commissions = [], isLoading: commissionsLoading, refetch: refetchCommissions } = useQuery({
-    queryKey: ["salesCommission", "commissions", selectedBranch, selectedYear, selectedMonth, selectedStatus],
+    queryKey: ["salesCommission", "commissions", selectedYear, selectedMonth, selectedStatus],
     queryFn: () =>
       salesCommissionApi.getAll({
-        branch_code: selectedBranch || undefined,
         fiscal_year: selectedYear,
         fiscal_month: selectedMonth || undefined,
         status: selectedStatus ?? undefined,
@@ -267,7 +246,7 @@ export default function SalesCommissionsPage() {
   });
 
   // Keep the open record in sync with refreshed list data
-  const selectedSummary: MonthlyBranchSalesSummary | null = selectedSummaryRow
+  const selectedSummary: MonthlySalesSummary | null = selectedSummaryRow
     ? summaryDetail ?? summaries.find((s) => s.id === selectedSummaryRow.id) ?? selectedSummaryRow
     : null;
   const selectedCommission: SalesOfficerCommission | null = selectedCommissionRow
@@ -351,19 +330,18 @@ export default function SalesCommissionsPage() {
     generateMutation.mutate({
       fiscal_year: generateYear,
       fiscal_month: generateMonth,
-      branch_code: generateBranch || undefined,
     });
   };
 
-  const handleFinalizeSummary = (summary: MonthlyBranchSalesSummary) => {
+  const handleFinalizeSummary = (summary: MonthlySalesSummary) => {
     confirmDialog.open(
       "Finalize Summary",
-      `Are you sure you want to finalize the sales summary for ${summary.month_name} (${summary.branch_name || summary.branch_code})? This action cannot be undone.`,
+      `Are you sure you want to finalize the sales summary for ${summary.month_name}? This action cannot be undone.`,
       () => finalizeMutation.mutate(summary.id)
     );
   };
 
-  const handleOpenCalculateDialog = (summary: MonthlyBranchSalesSummary) => {
+  const handleOpenCalculateDialog = (summary: MonthlySalesSummary) => {
     setCalcSummaryId(summary.id);
     setCalcDialogOpen(true);
   };
@@ -409,7 +387,7 @@ export default function SalesCommissionsPage() {
     setSelectedStatus(null);
   };
 
-  const handleOpenSummary = (summary: MonthlyBranchSalesSummary) => {
+  const handleOpenSummary = (summary: MonthlySalesSummary) => {
     setSelectedCommissionRow(null);
     setSelectedSummaryRow(summary);
   };
@@ -425,18 +403,15 @@ export default function SalesCommissionsPage() {
     setSelectedCommissionRow(null);
   };
 
-  const defaultBranch = defaultBranchCode ?? null;
   const hasActiveFilters =
     !!searchQuery ||
     !!selectedStatus ||
-    selectedBranch !== defaultBranch ||
     selectedYear !== currentYear ||
     selectedMonth !== currentMonth;
 
   const handleClearFilters = () => {
     setSearchQuery("");
     setSelectedStatus(null);
-    setSelectedBranch(defaultBranch);
     setSelectedYear(currentYear);
     setSelectedMonth(currentMonth);
   };
@@ -448,7 +423,7 @@ export default function SalesCommissionsPage() {
       !search
         ? summaries
         : summaries.filter((s) =>
-            [s.branch_name, s.branch_code, s.month_name].some((v) => (v || "").toLowerCase().includes(search))
+            (s.month_name || "").toLowerCase().includes(search)
           ),
     [summaries, search]
   );
@@ -457,7 +432,7 @@ export default function SalesCommissionsPage() {
       !search
         ? commissions
         : commissions.filter((c) =>
-            [c.employee_name, `employee #${c.employee_id}`, c.branch_name, c.branch_code, c.month_name].some((v) =>
+            [c.employee_name, `employee #${c.employee_id}`, c.month_name].some((v) =>
               (v || "").toLowerCase().includes(search)
             )
           ),
@@ -490,22 +465,15 @@ export default function SalesCommissionsPage() {
     ),
   });
 
-  const summaryColumns: TDataGridColumn<MonthlyBranchSalesSummary>[] = [
-    {
-      field: "branch_name",
-      header: "Branch",
-      flex: 1,
-      minWidth: 160,
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) => p.row.branch_name || p.row.branch_code,
-    },
-    { field: "month_name", header: "Period", width: 130 },
+  const summaryColumns: TDataGridColumn<MonthlySalesSummary>[] = [
+    { field: "month_name", header: "Period", flex: 1, minWidth: 130 },
     {
       field: "total_invoices",
       header: "Invoices",
       width: 100,
       align: "right",
       headerAlign: "right",
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) => p.row.total_invoices || 0,
+      renderCell: (p: GridRenderCellParams<MonthlySalesSummary>) => p.row.total_invoices || 0,
     },
     {
       field: "total_sales_revenue",
@@ -513,7 +481,7 @@ export default function SalesCommissionsPage() {
       width: 140,
       align: "right",
       headerAlign: "right",
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) => <TCurrency value={p.row.total_sales_revenue} />,
+      renderCell: (p: GridRenderCellParams<MonthlySalesSummary>) => <TCurrency value={p.row.total_sales_revenue} />,
     },
     {
       field: "total_sales_cost",
@@ -521,7 +489,7 @@ export default function SalesCommissionsPage() {
       width: 130,
       align: "right",
       headerAlign: "right",
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) => <TCurrency value={p.row.total_sales_cost} />,
+      renderCell: (p: GridRenderCellParams<MonthlySalesSummary>) => <TCurrency value={p.row.total_sales_cost} />,
     },
     {
       field: "total_sales_returns",
@@ -529,7 +497,7 @@ export default function SalesCommissionsPage() {
       width: 120,
       align: "right",
       headerAlign: "right",
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) => <TCurrency value={p.row.total_sales_returns} />,
+      renderCell: (p: GridRenderCellParams<MonthlySalesSummary>) => <TCurrency value={p.row.total_sales_returns} />,
     },
     {
       field: "total_discounts",
@@ -537,7 +505,7 @@ export default function SalesCommissionsPage() {
       width: 120,
       align: "right",
       headerAlign: "right",
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) => <TCurrency value={p.row.total_discounts} />,
+      renderCell: (p: GridRenderCellParams<MonthlySalesSummary>) => <TCurrency value={p.row.total_discounts} />,
     },
     {
       field: "gross_profit",
@@ -545,7 +513,7 @@ export default function SalesCommissionsPage() {
       width: 140,
       align: "right",
       headerAlign: "right",
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) => (
+      renderCell: (p: GridRenderCellParams<MonthlySalesSummary>) => (
         <Typography
           component="span"
           variant="body2"
@@ -562,16 +530,16 @@ export default function SalesCommissionsPage() {
       width: 100,
       align: "right",
       headerAlign: "right",
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) =>
+      renderCell: (p: GridRenderCellParams<MonthlySalesSummary>) =>
         p.row.gross_profit_margin != null ? `${Number(p.row.gross_profit_margin).toFixed(2)}%` : "—",
     },
     {
       field: "status",
       header: "Status",
       width: 190,
-      renderCell: (p: GridRenderCellParams<MonthlyBranchSalesSummary>) => renderStatusChip(p.row.status),
+      renderCell: (p: GridRenderCellParams<MonthlySalesSummary>) => renderStatusChip(p.row.status),
     },
-    openColumn<MonthlyBranchSalesSummary>(handleOpenSummary),
+    openColumn<MonthlySalesSummary>(handleOpenSummary),
   ];
 
   const commissionColumns: TDataGridColumn<SalesOfficerCommission>[] = [
@@ -583,16 +551,10 @@ export default function SalesCommissionsPage() {
       renderCell: (p: GridRenderCellParams<SalesOfficerCommission>) =>
         p.row.employee_name || `Employee #${p.row.employee_id}`,
     },
-    {
-      field: "branch_name",
-      header: "Branch",
-      width: 150,
-      renderCell: (p: GridRenderCellParams<SalesOfficerCommission>) => p.row.branch_name || p.row.branch_code,
-    },
     { field: "month_name", header: "Period", width: 120 },
     {
       field: "branch_gross_profit",
-      header: "Branch Profit",
+      header: "Gross Profit",
       width: 140,
       align: "right",
       headerAlign: "right",
@@ -683,7 +645,7 @@ export default function SalesCommissionsPage() {
       </Box>
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex" }}>
         {activeTab === "summaries" ? (
-          <TDataGrid<MonthlyBranchSalesSummary>
+          <TDataGrid<MonthlySalesSummary>
             rows={filteredSummaries}
             columns={summaryColumns}
             loading={summariesLoading}
@@ -723,9 +685,9 @@ export default function SalesCommissionsPage() {
         breadcrumbs={[
           { label: "HR" },
           { label: "Sales Commissions" },
-          { label: `${selectedSummary.branch_name || selectedSummary.branch_code} · ${selectedSummary.month_name}` },
+          { label: selectedSummary.month_name },
         ]}
-        title={`${selectedSummary.branch_name || selectedSummary.branch_code} · ${selectedSummary.month_name}`}
+        title={selectedSummary.month_name}
         titleIcon={<SummaryIcon color="primary" />}
         chips={[statusChipConfig(selectedSummary.status)]}
       />
@@ -763,7 +725,6 @@ export default function SalesCommissionsPage() {
       />
       <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
         <FormSection title="Period" columns={4}>
-          <ReadField label="Branch">{selectedSummary.branch_name || selectedSummary.branch_code}</ReadField>
           <ReadField label="Period">{selectedSummary.month_name}</ReadField>
           <ReadField label="Fiscal Year">{selectedSummary.fiscal_year}</ReadField>
           <ReadField label="Invoices">{selectedSummary.total_invoices || 0}</ReadField>
@@ -881,16 +842,15 @@ export default function SalesCommissionsPage() {
         }
       />
       <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
-        <FormSection title="Officer" columns={4}>
+        <FormSection title="Officer" columns={3}>
           <ReadField label="Employee">
             {selectedCommission.employee_name || `Employee #${selectedCommission.employee_id}`}
           </ReadField>
-          <ReadField label="Branch">{selectedCommission.branch_name || selectedCommission.branch_code}</ReadField>
           <ReadField label="Period">{selectedCommission.month_name}</ReadField>
           <ReadField label="Fiscal Year">{selectedCommission.fiscal_year}</ReadField>
         </FormSection>
         <FormSection title="Calculation" columns={4}>
-          <ReadField label="Branch Gross Profit"><TCurrency value={selectedCommission.branch_gross_profit} /></ReadField>
+          <ReadField label="Gross Profit"><TCurrency value={selectedCommission.branch_gross_profit} /></ReadField>
           <ReadField label="Commission %">{selectedCommission.commission_percentage}%</ReadField>
           <ReadField label="Commission Pool"><TCurrency value={selectedCommission.total_commission_pool} /></ReadField>
           <ReadField label="Sales Officers">{selectedCommission.total_branch_employees}</ReadField>
@@ -933,14 +893,13 @@ export default function SalesCommissionsPage() {
     </Button>
   ) : (
     <TSearchBar canClear={hasActiveFilters} onClear={handleClearFilters}>
-      <TSearchField label={activeTab === "summaries" ? "Search branch / period" : "Search officer / branch"} value={searchQuery} onChange={setSearchQuery} />
+      <TSearchField label={activeTab === "summaries" ? "Search period" : "Search officer / period"} value={searchQuery} onChange={setSearchQuery} />
       <TStatusFilter
         label="Status"
         options={activeTab === "summaries" ? SUMMARY_STATUS_FILTER_OPTIONS : COMMISSION_STATUS_FILTER_OPTIONS}
         value={selectedStatus}
         onChange={setSelectedStatus}
       />
-      <TBranchFilter label="Branch" branches={branchOptions} value={selectedBranch} onChange={setSelectedBranch} />
       <TFilterDraft value={selectedYear} onChange={(v) => setSelectedYear(Number(v))}>
         {(draft, setDraft) => (
           <TextField
@@ -984,11 +943,10 @@ export default function SalesCommissionsPage() {
   const headerActions = isDetailMode ? undefined : activeTab === "summaries" ? (
     <Box sx={{ display: "flex", gap: 1, alignItems: "center", mr: 1 }}>
       <TExportButton
-        filename="branch_sales_summaries"
-        headers={["Branch", "Period", "Invoices", "Revenue", "COGS", "Returns", "Discounts", "Gross Profit", "Margin %", "Status"]}
+        filename="sales_summaries"
+        headers={["Period", "Invoices", "Revenue", "COGS", "Returns", "Discounts", "Gross Profit", "Margin %", "Status"]}
         rows={() =>
           filteredSummaries.map((s) => [
-            s.branch_name || s.branch_code || "",
             s.month_name || "",
             s.total_invoices ?? 0,
             s.total_sales_revenue ?? 0,
@@ -1010,11 +968,10 @@ export default function SalesCommissionsPage() {
     <Box sx={{ display: "flex", gap: 1, alignItems: "center", mr: 1 }}>
       <TExportButton
         filename="officer_commissions"
-        headers={["Employee", "Branch", "Period", "Branch Profit", "Commission %", "Pool", "Officers", "Amount", "Status"]}
+        headers={["Employee", "Period", "Gross Profit", "Commission %", "Pool", "Officers", "Amount", "Status"]}
         rows={() =>
           filteredCommissions.map((c) => [
             c.employee_name || `Employee #${c.employee_id}`,
-            c.branch_name || c.branch_code || "",
             c.month_name || "",
             c.branch_gross_profit ?? 0,
             c.commission_percentage ?? 0,
@@ -1070,24 +1027,6 @@ export default function SalesCommissionsPage() {
           discounts, and gross profit.
         </Typography>
         <FormSection title="Period" columns={2} isLast>
-          <Box sx={{ gridColumn: "1 / -1" }}>
-            <TextField
-              select
-              fullWidth
-              size="small"
-              label="Branch (Optional)"
-              value={generateBranch}
-              onChange={(e) => setGenerateBranch(e.target.value)}
-              helperText="Leave empty to generate for all branches"
-            >
-              <MenuItem value="">All Branches</MenuItem>
-              {branchOptions.map((b) => (
-                <MenuItem key={b.branch_code} value={b.branch_code}>
-                  {b.branch_name}
-                </MenuItem>
-              ))}
-            </TextField>
-          </Box>
           <TextField
             select
             fullWidth
@@ -1130,9 +1069,9 @@ export default function SalesCommissionsPage() {
         submitText="Calculate"
       >
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Calculate individual commissions for each Sales Officer in the branch.
+          Calculate individual commissions for each Sales Officer.
           <br />
-          <strong>Formula:</strong> Individual = (Branch Gross Profit × Commission %) ÷ Number of Sales Officers
+          <strong>Formula:</strong> Individual = (Gross Profit × Commission %) ÷ Number of Sales Officers
         </Typography>
         <TextField
           fullWidth
@@ -1146,7 +1085,7 @@ export default function SalesCommissionsPage() {
           sx={{ mt: 1 }}
         />
         <Alert severity="info" sx={{ mt: 2 }}>
-          No commission will be calculated if the branch made a loss (gross profit ≤ 0).
+          No commission will be calculated if the company made a loss (gross profit ≤ 0).
         </Alert>
       </TSidePanel>
 

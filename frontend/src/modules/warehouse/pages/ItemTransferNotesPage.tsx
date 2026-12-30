@@ -51,7 +51,7 @@ import {
   FormSection,
   EmptyState,
   fmtLKR,
-  TBranchFilter,
+  TSearchableSelect,
   TPrintButton,
   TPrintPreviewDialog,
   canPrintDocument,
@@ -61,6 +61,8 @@ import {
   TConfirmDialog,
   useTConfirmDialog,
   showSuccessToast,
+  TSubmitForApprovalButton,
+  getStatusProps,
   showErrorToast,
   TDataGrid,
   type TDataGridColumn,
@@ -74,8 +76,6 @@ import {
 import { transferNotesApi, transferNoteItemsApi, transferWorkflowApi, errorAlreadyToasted } from "@/modules/warehouse/api";
 import { locationsApi } from "@/modules/common/api";
 import { productsApi } from "@/modules/inventory/api";
-import { useReferenceData } from "@/hooks";
-// OPTIMIZED: Removed branchApi import - using aggregated endpoint
 import {
   ItemTransferNote,
   ItemTransferNoteCreate,
@@ -87,11 +87,10 @@ import { usePermission } from "@/auth/permissions";
 
 import CancelIcon from "@mui/icons-material/Cancel";
 import { todayISO } from "@/utils/formatters";
-const getNextNumber = (prefix: string, existing: { no: string }[], branchCode?: string): string => {
+const getNextNumber = (prefix: string, existing: { no: string }[]): string => {
   const year = new Date().getFullYear();
   const yy = String(year).slice(-2);
-  const actualBranch = branchCode || "HQ";
-  const fullPrefix = `${prefix}-${actualBranch}-${yy}`;
+  const fullPrefix = `${prefix}-${yy}`;
   let maxSeq = 0;
   for (const item of existing) {
     if (item.no?.startsWith(fullPrefix)) {
@@ -121,7 +120,6 @@ const INITIAL_FORM_DATA: ItemTransferNoteCreate = {
   item_transfer_note: "",
   created_date: todayISO(),
   remark: "",
-  branch_code: "HQ",
   from_location_id: 0,
   to_location_id: 0,
 };
@@ -133,7 +131,6 @@ interface ITNLineItem {
   product_name: string;
   barcode: string;  // "" for batch/none lots
   quantity?: number;  // units on a lot line (barcode items are 1)
-  branch_code?: string;
   remark?: string;
   sales_stock_id?: number;
   item_recieved?: boolean;
@@ -144,7 +141,6 @@ const resetFormFromITN = (itn: ItemTransferNote): ItemTransferNoteCreate => ({
   item_transfer_note: itn.item_transfer_note,
   created_date: itn.created_date?.split("T")[0] || "",
   remark: itn.remark || "",
-  branch_code: itn.branch_code,
   from_location_id: itn.from_location_id,
   to_location_id: itn.to_location_id,
 });
@@ -158,7 +154,7 @@ export default function ItemTransferNotesPage() {
   const queryClient = useQueryClient();
   const currencySymbol = useCurrencyStore((s) => s.symbol);
   const location = useLocation();
-  const prefillTransfer = (location.state as { prefillTransfer?: { fromBranch: string; toBranch: string; items: Array<{ product_id: number; product_name: string; quantity: number }>; quoteId?: number; quoteNo?: string } } | null)?.prefillTransfer;
+  const prefillTransfer = (location.state as { prefillTransfer?: { items: Array<{ product_id: number; product_name: string; quantity: number }>; quoteId?: number; quoteNo?: string } } | null)?.prefillTransfer;
   const prefillAppliedRef = useRef(false);
   const [lineItems, setLineItems] = useState<ITNLineItem[]>([]);
   const [prefillItems, setPrefillItems] = useState<Array<{ product_id: number; product_name: string; quantity: number }>>([]);
@@ -173,7 +169,6 @@ export default function ItemTransferNotesPage() {
     barcode: string;
     product_id: number;
     product_name: string;
-    branch_code: string;
     cost_price?: number;
   }>>([]);
   const barcodeInputRef = useRef<HTMLInputElement>(null);
@@ -204,7 +199,7 @@ export default function ItemTransferNotesPage() {
 
   // Filter states - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
+  const [filterFromLocation, setFilterFromLocation] = useState<number | null>(null);
 
   const {
     searchQuery,
@@ -243,23 +238,9 @@ export default function ItemTransferNotesPage() {
   });
   const locations = locationsData || [];
 
-  // OPTIMIZED: Using aggregated endpoint for branches (was separate branchApi call)
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
+    setFilterFromLocation(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleNewITN = useCallback(() => {
@@ -267,7 +248,6 @@ export default function ItemTransferNotesPage() {
     setFormData(prev => ({
       ...prev,
       item_transfer_note: "",
-      branch_code: defaultBranchCode || prev.branch_code,
     }));
     setLineItems([]);
     setValidatedItems([]);
@@ -275,32 +255,18 @@ export default function ItemTransferNotesPage() {
     setValidationError(null);
     setFormStep(0);
     setTouched({});
-  }, [handleNewITNBase, setFormData, defaultBranchCode]);
+  }, [handleNewITNBase, setFormData]);
 
   useEffect(() => {
     if (!prefillTransfer || prefillAppliedRef.current) return;
     handleNewITN();
     setFormData(prev => ({
       ...prev,
-      branch_code: prefillTransfer.fromBranch,
       ...(prefillTransfer.quoteId ? { sales_quote_id: prefillTransfer.quoteId } : {}),
     }));
     setPrefillItems(prefillTransfer.items || []);
     prefillAppliedRef.current = true;
   }, [prefillTransfer, handleNewITN, setFormData]);
-
-  useEffect(() => {
-    if (!prefillTransfer || locations.length === 0) return;
-    if (formData.from_location_id && formData.to_location_id) return;
-    const fromLocation = locations.find(l => l.branch_code === prefillTransfer.fromBranch);
-    const toLocation = locations.find(l => l.branch_code === prefillTransfer.toBranch && l.id !== fromLocation?.id)
-      || locations.find(l => l.branch_code === prefillTransfer.toBranch);
-    setFormData(prev => ({
-      ...prev,
-      from_location_id: fromLocation?.id || prev.from_location_id,
-      to_location_id: toLocation?.id || prev.to_location_id,
-    }));
-  }, [prefillTransfer, locations, formData.from_location_id, formData.to_location_id, setFormData]);
 
   // Tracks the most recently requested ITN so a slower, stale response
   // (e.g. switching from A to B before A's request resolves) can't overwrite
@@ -319,7 +285,6 @@ export default function ItemTransferNotesPage() {
         product_name: item.product_name || "",
         barcode: item.barcode || "",
         quantity: item.quantity ?? 1,
-        branch_code: item.branch_code,
         remark: item.remark,
         item_recieved: item.item_recieved,
       })));
@@ -398,7 +363,6 @@ export default function ItemTransferNotesPage() {
       const response = await transferWorkflowApi.validateBarcode({
         barcode: barcode.trim(),
         from_location_id: formData.from_location_id,
-        branch_code: formData.branch_code,
       });
 
       if (!response.valid) {
@@ -411,7 +375,6 @@ export default function ItemTransferNotesPage() {
         barcode: barcode,
         product_id: response.product_id!,
         product_name: response.product_name || `Product #${response.product_id}`,
-        branch_code: formData.branch_code,
         cost_price: response.cost_price || 0,
       };
 
@@ -424,7 +387,6 @@ export default function ItemTransferNotesPage() {
         barcode: barcode,
         product_id: response.product_id!,
         product_name: response.product_name || '',
-        branch_code: formData.branch_code,
         sales_stock_id: response.sales_stock_id,
         item_recieved: false,
         cost_price: response.cost_price || 0,
@@ -442,7 +404,7 @@ export default function ItemTransferNotesPage() {
     } finally {
       setIsValidating(false);
     }
-  }, [formData.from_location_id, formData.branch_code, validatedItems]);
+  }, [formData.from_location_id, validatedItems]);
 
   // Handle barcode input
   const handleBarcodeKeyPress = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -507,7 +469,6 @@ export default function ItemTransferNotesPage() {
             product_name: response.product_name || `Product #${lotProductId}`,
             barcode: '',
             quantity,
-            branch_code: formData.branch_code,
             item_recieved: false,
           },
         ];
@@ -519,7 +480,7 @@ export default function ItemTransferNotesPage() {
     } finally {
       setIsValidatingLot(false);
     }
-  }, [lotProductId, lotQuantity, formData.from_location_id, formData.branch_code, lineItems]);
+  }, [lotProductId, lotQuantity, formData.from_location_id, lineItems]);
 
   const handleRemoveLine = useCallback((lineId: string) => {
     setLineItems(prev => prev.filter(item => item._id !== lineId));
@@ -535,15 +496,13 @@ export default function ItemTransferNotesPage() {
   }, [handleSelectITN, loadITNItems]);
 
   const { data: transferNotes, isLoading, isError: transferNotesFailed } = useQuery({
-    queryKey: ["transfer-notes", filterBranch],
-    // "All Branches" (no filter) lists every note the user may see; the server limits it to their branches.
-    queryFn: () => transferNotesApi.getAll({ limit: 5000, ...(filterBranch ? { branch_code: filterBranch } : {}) }),
-    enabled: branchResolved,
+    queryKey: ["transfer-notes"],
+    queryFn: () => transferNotesApi.getAll({ limit: 5000 }),
   });
 
   const nextITNNumber = useMemo(() => 
-    getNextNumber('ITN', (transferNotes || []).map((t: any) => ({ no: t.item_transfer_note })), formData.branch_code), 
-  [transferNotes, formData.branch_code]);
+    getNextNumber('ITN', (transferNotes || []).map((t: any) => ({ no: t.item_transfer_note }))), 
+  [transferNotes]);
 
   const filteredITNs = useMemo(() => {
     if (!transferNotes) return [];
@@ -554,8 +513,8 @@ export default function ItemTransferNotesPage() {
         String(itn.id).includes(searchQuery)
     );
 
-    if (filterBranch) {
-      filtered = filtered.filter(itn => itn.branch_code === filterBranch);
+    if (filterFromLocation) {
+      filtered = filtered.filter(itn => itn.from_location_id === filterFromLocation);
     }
 
     // Default order before the user sorts a column in the browse table
@@ -566,9 +525,9 @@ export default function ItemTransferNotesPage() {
     });
 
     return filtered;
-  }, [transferNotes, searchQuery, filterBranch]);
+  }, [transferNotes, searchQuery, filterFromLocation]);
 
-  // Saves the form: creates a new note, or - when an existing pending note is being edited - updates it
+  // Saves the form: creates a new note, or - when an existing note is being edited - updates it
   // in place (header, removed lines deleted, new lines added). Editing must never create a second note.
   const createMutation = useMutation({
     mutationFn: async (data: ItemTransferNoteCreate) => {
@@ -581,7 +540,6 @@ export default function ItemTransferNotesPage() {
         product_id: item.product_id,
         barcode: item.barcode || undefined,
         quantity: item.barcode ? 1 : (item.quantity ?? 1),
-        branch_code: item.branch_code || data.branch_code,
         remark: item.remark,
       });
       const toLine = (item: ITNLineItem, noteId: number) => ({ ...lineOf(item), itemtransfernote_id: noteId });
@@ -593,7 +551,6 @@ export default function ItemTransferNotesPage() {
           created_date: data.created_date,
           from_location_id: data.from_location_id,
           to_location_id: data.to_location_id,
-          branch_code: data.branch_code,
         });
         const existing = await transferNoteItemsApi.getAll(selectedITN.id);
         const keep = new Set(lineItems.filter((i) => i.id).map((i) => i.id));
@@ -614,7 +571,7 @@ export default function ItemTransferNotesPage() {
     onSuccess: ({ itn: newITN, itemCount, updated }) => {
       queryClient.invalidateQueries({ queryKey: ["transfer-notes"] });
       queryClient.invalidateQueries({ queryKey: ["salesStock"] });
-      showSuccessToast(updated ? `Transfer note updated (${itemCount} items).` : `Transfer note created with ${itemCount} items!`);
+      showSuccessToast(updated ? `Transfer note updated (${itemCount} items).` : `Transfer note saved as a draft (${itemCount} items). Submit it for approval when it is ready.`);
       setIsCreating(false);
       setIsEditing(false);
       setLineItems([]);
@@ -627,43 +584,7 @@ export default function ItemTransferNotesPage() {
     },
   });
 
-  // Locations belong to one branch each: the pickers offer only the chosen branch's locations, and a branch
-  // with a single location is selected for you.
-  const locationsOf = useCallback(
-    (branchCode: string, exceptId?: number) =>
-      locations.filter((l) => l.branch_code === branchCode && l.id !== exceptId),
-    [locations]
-  );
-  const [toBranchChoice, setToBranchChoice] = useState<string | null>(null);
-  const toBranchCode =
-    toBranchChoice ?? (locations.find((l) => l.id === formData.to_location_id)?.branch_code || "");
-
-  const handleFromBranchChange = (code: string) => {
-    const options = locationsOf(code);
-    setFormData(prev => {
-      const from = options.some((l) => l.id === prev.from_location_id)
-        ? prev.from_location_id
-        : options.length === 1 ? options[0].id : 0;
-      // the destination cannot be the source
-      return { ...prev, branch_code: code, from_location_id: from, to_location_id: prev.to_location_id === from ? 0 : prev.to_location_id };
-    });
-    handleBlur("from_location_id");
-  };
-
-  const handleToBranchChange = (code: string) => {
-    setToBranchChoice(code);
-    const options = locationsOf(code, formData.from_location_id);
-    setFormData(prev => ({
-      ...prev,
-      to_location_id: options.some((l) => l.id === prev.to_location_id)
-        ? prev.to_location_id
-        : options.length === 1 ? options[0].id : 0,
-    }));
-    handleBlur("to_location_id");
-  };
-
-  // Load stock from source location when location is selected
-  const handleFromLocationChange = async (locationId: number) => {
+  const handleFromLocationChange = (locationId: number) => {
     setFormData(prev => ({
       ...prev,
       from_location_id: locationId,
@@ -673,17 +594,12 @@ export default function ItemTransferNotesPage() {
     handleBlur("from_location_id");
   };
 
-  // A new note, or the one opened, starts from what it holds (not from a stale To Branch pick).
-  useEffect(() => { setToBranchChoice(null); }, [isCreating, selectedITN?.id]);
-
-  // New note: a branch with one location needs no pick.
+  // New note: a single location needs no pick.
   useEffect(() => {
-    if (!isCreating || !formData.branch_code) return;
-    const options = locationsOf(formData.branch_code);
-    if (!formData.from_location_id && options.length === 1) {
-      setFormData(prev => ({ ...prev, from_location_id: options[0].id }));
+    if (isCreating && !formData.from_location_id && locationsData?.length === 1) {
+      setFormData(prev => ({ ...prev, from_location_id: locationsData[0].id }));
     }
-  }, [isCreating, formData.branch_code, formData.from_location_id, locationsOf, setFormData]);
+  }, [isCreating, formData.from_location_id, locationsData, setFormData]);
 
   // Location lookup
   const getLocationName = (locationId: number): string => {
@@ -698,8 +614,7 @@ export default function ItemTransferNotesPage() {
     !dateError &&
     formData.from_location_id > 0 && 
     formData.to_location_id > 0 &&
-    formData.from_location_id !== formData.to_location_id &&
-    formData.branch_code;
+    formData.from_location_id !== formData.to_location_id;
 
   const isFormValid = isStep1Valid && lineItems.length > 0;
 
@@ -726,7 +641,7 @@ export default function ItemTransferNotesPage() {
 
   const isSaving = createMutation.isPending;
 
-  // Pending notes can be deleted, pending / approved (not yet dispatched) ones cancelled.
+  // Draft / pending notes can be deleted, draft / pending / approved (not yet dispatched) ones cancelled.
   const canCreateITN = usePermission("item_transfer_notes", "create");
   const canUpdateITN = usePermission("item_transfer_notes", "update");
   const canDeleteITN = usePermission("item_transfer_notes", "delete");
@@ -809,7 +724,6 @@ export default function ItemTransferNotesPage() {
         renderCell: (params: GridRenderCellParams<ItemTransferNote>) =>
           params.row.to_location_name || getLocationName(params.row.to_location_id),
       },
-      { field: "branch_code", header: "Branch", width: 110 },
       { field: "total_units", header: "Units", width: 90, type: "number" },
       { field: "created_by_name", header: "Created By", width: 150, valueGetter: (_v: unknown, row: ItemTransferNote) => row.created_by_name || "-" },
       { field: "created_date", header: "Date", width: 130, type: "date" },
@@ -873,6 +787,7 @@ export default function ItemTransferNotesPage() {
         isCreating={isCreating}
         createTitle="New Item Transfer Note"
         noSelectionTitle="Select a Transfer Note"
+        chips={selectedITN && !isCreating ? [getStatusProps(selectedStatus, "orderStatus")] : []}
       />
 
       <ActionToolbar
@@ -899,8 +814,8 @@ export default function ItemTransferNotesPage() {
         onEdit={handleStartEdit}
         onDelete={handleDeleteITN}
         canCreate={canCreateITN}
-        canUpdate={canUpdateITN && selectedStatus === "pending"}
-        canDelete={canDeleteITN && selectedStatus === "pending" && !deleteMutation.isPending}
+        canUpdate={canUpdateITN && ["draft", "pending", "rejected"].includes(selectedStatus)}
+        canDelete={canDeleteITN && ["draft", "pending"].includes(selectedStatus) && !deleteMutation.isPending}
         endActions={
           isCreating && formStep === 0 ? (
             <Button
@@ -913,7 +828,17 @@ export default function ItemTransferNotesPage() {
             </Button>
           ) : selectedITN && !isCreating && !isEditing ? (
             <>
-            {canUpdateITN && (selectedStatus === "pending" || selectedStatus === "approved") && (
+            {selectedStatus === "draft" && (canCreateITN || canUpdateITN) && (
+              <TSubmitForApprovalButton
+                name={`Transfer note ${selectedITN.item_transfer_note}`}
+                submit={() => transferWorkflowApi.submit(selectedITN.id)}
+                onSubmitted={(saved) => {
+                  afterStatusChange();
+                  setSelectedITN(saved);
+                }}
+              />
+            )}
+            {canUpdateITN && ["draft", "pending", "approved"].includes(selectedStatus) && (
               <Button
                 size="small"
                 variant="outlined"
@@ -979,21 +904,6 @@ export default function ItemTransferNotesPage() {
                   />
                   <TextField
                     select
-                    label="From Branch"
-                    size="small"
-                    value={formData.branch_code}
-                    onChange={(e) => handleFromBranchChange(e.target.value)}
-                    disabled={!isCreating && !isEditing}
-                    required
-                  >
-                    {branches.map((branch) => (
-                      <MenuItem key={branch.branch_code} value={branch.branch_code}>
-                        {branch.branch_code} - {branch.branch_name}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    select
                     label="From Location"
                     size="small"
                     value={formData.from_location_id || ""}
@@ -1001,24 +911,9 @@ export default function ItemTransferNotesPage() {
                     disabled={!isCreating && !isEditing}
                     required
                   >
-                    {locationsOf(formData.branch_code).map((location) => (
+                    {locations.map((location) => (
                       <MenuItem key={location.id} value={location.id}>
                         {location.name}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    select
-                    label="To Branch"
-                    size="small"
-                    value={toBranchCode}
-                    onChange={(e) => handleToBranchChange(e.target.value)}
-                    disabled={!isCreating && !isEditing}
-                    required
-                  >
-                    {branches.map((branch) => (
-                      <MenuItem key={branch.branch_code} value={branch.branch_code}>
-                        {branch.branch_code} - {branch.branch_name}
                       </MenuItem>
                     ))}
                   </TextField>
@@ -1029,7 +924,6 @@ export default function ItemTransferNotesPage() {
                     value={formData.to_location_id || ""}
                     onChange={(e) => {
                       setFormData(prev => ({ ...prev, to_location_id: parseInt(e.target.value) }));
-                      setToBranchChoice(null);
                       handleBlur("to_location_id");
                     }}
                     disabled={!isCreating && !isEditing}
@@ -1037,7 +931,7 @@ export default function ItemTransferNotesPage() {
                     error={touched.to_location_id && formData.from_location_id === formData.to_location_id}
                     helperText={touched.to_location_id && formData.from_location_id === formData.to_location_id ? "Must be different from source location" : ""}
                   >
-                    {locationsOf(toBranchCode, formData.from_location_id).map((location) => (
+                    {locations.filter((l) => l.id !== formData.from_location_id).map((location) => (
                       <MenuItem key={location.id} value={location.id}>
                         {location.name}
                       </MenuItem>
@@ -1260,7 +1154,6 @@ export default function ItemTransferNotesPage() {
                         <TableRow sx={modernTableStyles.headerRow}>
                           <TableCell>Serial / Quantity</TableCell>
                           <TableCell>Product</TableCell>
-                          <TableCell>Branch Code</TableCell>
                           <TableCell align="right">{`Cost Price (${currencySymbol})`}</TableCell>
                           <TableCell align="center">Status</TableCell>
                         </TableRow>
@@ -1286,7 +1179,6 @@ export default function ItemTransferNotesPage() {
                               </Box>
                             </TableCell>
                             <TableCell>{item.product_name || `Product #${item.product_id}`}</TableCell>
-                            <TableCell>{item.branch_code || formData.branch_code || "-"}</TableCell>
                             <TableCell align="right">{item.cost_price ? fmtLKR(item.cost_price) : '-'}</TableCell>
                             <TableCell align="center">
                               {item.item_recieved ? (
@@ -1308,7 +1200,6 @@ export default function ItemTransferNotesPage() {
                         <TableRow sx={modernTableStyles.headerRow}>
                           <TableCell>Serial / Quantity</TableCell>
                           <TableCell>Product</TableCell>
-                          <TableCell>Branch Code</TableCell>
                           <TableCell align="right">{`Cost Price (${currencySymbol})`}</TableCell>
                           <TableCell sx={{ width: 50 }} />
                         </TableRow>
@@ -1344,7 +1235,6 @@ export default function ItemTransferNotesPage() {
                                   <Typography variant="body2">{item.product_name || `Product #${item.product_id}`}</Typography>
                                 )}
                               </TableCell>
-                              <TableCell>{validatedItem?.branch_code || item.branch_code || formData.branch_code || "-"}</TableCell>
                               <TableCell align="right">
                                 {item.cost_price || validatedItem?.cost_price ? fmtLKR(item.cost_price || validatedItem?.cost_price || 0) : '-'}
                               </TableCell>
@@ -1387,9 +1277,14 @@ export default function ItemTransferNotesPage() {
             Back to Item Transfer Notes
           </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterFromLocation)} onClear={handleClearFilters}>
               <TSearchField label="Search transfer notes" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
+              <TSearchableSelect
+                label="From Location"
+                value={filterFromLocation}
+                onChange={(v) => setFilterFromLocation(v as number | null)}
+                options={locations.map((l) => ({ value: l.id, label: l.name }))}
+              />
             </TSearchBar>
           )
         }

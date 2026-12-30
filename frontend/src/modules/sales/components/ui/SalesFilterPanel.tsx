@@ -1,16 +1,11 @@
 import { ReactNode } from "react";
 import {
-  TBranchFilter,
   TFilterPanel,
   TStatusFilter,
-  type TFilterBranch,
   type TFilterStatusOption,
 } from "@/components/tijaero";
 
 interface SalesFilterPanelProps {
-  branches?: TFilterBranch[];
-  branchValue?: string | null;
-  onBranchChange?: (branchCode: string | null) => void;
   statusOptions?: TFilterStatusOption[];
   statusValue?: string | null;
   onStatusChange?: (status: string | null) => void;
@@ -18,9 +13,6 @@ interface SalesFilterPanelProps {
 }
 
 export default function SalesFilterPanel({
-  branches = [],
-  branchValue = null,
-  onBranchChange,
   statusOptions,
   statusValue = null,
   onStatusChange,
@@ -33,13 +25,6 @@ export default function SalesFilterPanel({
           options={statusOptions}
           value={statusValue}
           onChange={onStatusChange}
-        />
-      )}
-      {onBranchChange && (
-        <TBranchFilter
-          branches={branches}
-          value={branchValue}
-          onChange={onBranchChange}
         />
       )}
       {children}

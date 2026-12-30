@@ -10,8 +10,8 @@
  * - Items come only from the confirmed Design Detail and are used once. The API enforces this too.
  * - Multi-level: an item that is another product with its own BOM Structure shows it nested.
  * - Users who may see cost prices also get each item's price (its preferred supplier's) and cost. The printed BOM is for the factory: approved BOMs only, no prices.
- * - Lifecycle (enforced by the API): Save sends it for approval → Pending (locked) → Approved (locked for good) |
- *   Rejected (reason; editable again). Approved or rejected on the BOM Approvals page only, not by whoever sent it.
+ * - Lifecycle (enforced by the API): Save keeps a Draft → Submit → Pending (locked) → Approved (locked for good) |
+ *   Rejected (reason; editable, and saving it sends it for approval again). Approved or rejected on the BOM Approvals page only, not by whoever sent it.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, CircularProgress, Paper, TextField, Tooltip, Typography } from "@mui/material";
@@ -25,6 +25,7 @@ import axios from "axios";
 import {
   fmtLKR,
   handleApiError,
+  TSubmitForApprovalButton,
   showErrorToast,
   showSuccessToast,
   TConfirmDialog,
@@ -222,7 +223,13 @@ export function useProductBomStructure(
         })),
       }),
     onSuccess: (data, id) => {
-      afterWrite(id, data, "BOM structure saved and sent for approval");
+      afterWrite(
+        id,
+        data,
+        data.status === "pending"
+          ? "BOM structure saved and sent for approval again"
+          : "BOM structure saved as a draft. Submit it for approval when it is ready.",
+      );
       if (guard.isCurrent(id)) setEditing(false);
     },
     onError: (e, id) => onWriteError(id, e, "Failed to save the BOM structure.", true),
@@ -332,13 +339,16 @@ export function useProductBomStructure(
       );
       return;
     }
-    // Saving sends it for approval and locks it, so a forgotten item is pointed out first.
+    // Saving a rejected one sends it for approval and locks it, so a forgotten item is pointed out first.
     if (
       remaining.length &&
       !(await confirmDialog.confirm({
         title: "Items Not Added",
         message: `Not in any BOM yet: ${remaining.map((l) => l.item_name).join(", ")}.`,
-        details: "Saving sends the BOM structure for approval. It cannot be changed while it waits.",
+        details:
+          status === "rejected"
+            ? "Saving sends the BOM structure for approval again. It cannot be changed while it waits."
+            : undefined,
         confirmText: "Save Anyway",
         type: "warning",
       }))
@@ -471,6 +481,20 @@ export function useProductBomStructure(
       </Tooltip>
     ) : null;
 
+  // Shown by the page on its first tab only.
+  const submitAction =
+    canEdit && !editing && status === "draft" && structure ? (
+      <TSubmitForApprovalButton
+        name="BOM structure"
+        submit={() => bomStructureApi.submit(productId as number, structure.version ?? null)}
+        onSubmitted={(saved) => {
+          queryClient.setQueryData(keyOf(productId), saved);
+          queryClient.invalidateQueries({ queryKey: ["product-bom-structures"] });
+        }}
+        disabled={busy}
+      />
+    ) : null;
+
   // New BOMs are named after the product; the tree is easier to read without repeating it.
   const productPrefix = `${(productName ?? "").trim().slice(0, 130).trim()} - `;
   const shortName = (b: DraftBom) => {
@@ -588,7 +612,7 @@ export function useProductBomStructure(
             title="No BOM structure yet"
             text={
               canChange
-                ? 'Click "Edit" to build it from the root BOM (the packed product) down: the items each BOM uses and the BOMs under it.'
+                ? 'Click the edit icon to build it from the root BOM (the packed product) down: the items each BOM uses and the BOMs under it.'
                 : "No BOMs have been added for this product."
             }
           />
@@ -647,6 +671,7 @@ export function useProductBomStructure(
   return {
     panel: view,
     decisionActions,
+    submitAction,
     statusChip: status ? STATUS_CHIP[status] : null,
     /** Approved = this tab is complete (a product needs all of them to be made active). */
     isConfirmed: isApproved,

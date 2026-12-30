@@ -20,7 +20,7 @@ load_dotenv(env_path)
 # Import all models to ensure relationships are configured
 import app.models  # noqa: F401
 from app.db.session import SessionLocal
-from app.modules.customers.models import Customer
+from app.modules.customers.models import Customer, CustomerAddress
 from app.modules.finance.models import (
     BankDeposits,
     CardPayments,
@@ -58,8 +58,10 @@ def create_demo_customers(db: Session, count: int = 20):
                 ["Engineer", "Manager", "Director", "Consultant", "Business Owner"]
             ),
             company_name=random.choice(companies) if random.random() > 0.5 else None,
-            payment_address=f"{random.randint(1, 999)} Main Street, City {random.randint(1, 10)}",
-            delivery_address=f"{random.randint(1, 999)} Delivery Ave, City {random.randint(1, 10)}",
+            addresses=[
+                CustomerAddress(address_type="billing", address_line1=f"{random.randint(1, 999)} Main Street", city=f"City {random.randint(1, 10)}"),
+                CustomerAddress(address_type="shipping", address_line1=f"{random.randint(1, 999)} Delivery Ave", city=f"City {random.randint(1, 10)}"),
+            ],
             date_joined=datetime.now() - timedelta(days=random.randint(30, 365)),
             birthdate=(
                 datetime.now() - timedelta(days=random.randint(7300, 18250))
@@ -74,7 +76,6 @@ def create_demo_customers(db: Session, count: int = 20):
             left_credit_amount=random.randint(0, 10000),
             initial_credit_amount=0,
             active=True,
-            is_customer_agent=False,
         )
         customers.append(customer)
 
@@ -166,7 +167,6 @@ def create_finance_demo_data(db: Session, customers):
     # Bank Deposits
     print("  • Creating bank deposits...")
     banks = ["ABC Bank", "XYZ Bank", "National Bank", "City Bank"]
-    branches = ["BR001", "BR002", "BR003"]
 
     deposits = []
     for i in range(1):
@@ -177,7 +177,7 @@ def create_finance_demo_data(db: Session, customers):
             ),
             remarks=f"Customer payment - Demo {i+1}",
             created_date=date,
-            branch_code=random.choice(branches),
+            branch_code="MAIN",
             bank_name=random.choice(banks),
             payment_for="Customer Payment",
             invoice_no=f"INV{random.randint(1000, 9999)}",
@@ -214,7 +214,7 @@ def create_finance_demo_data(db: Session, customers):
         deposit_date = cheque_date + timedelta(days=random.randint(1, 7))
         cheque = ChequePayments(
             cheque_number=str(random.randint(100000, 999999)),
-            branch_code=str(random.randint(1001, 1005)),
+            branch_code="MAIN",
             from_party=random.choice(parties),
             bank=random.choice(banks),
             amount=Decimal(random.uniform(500, 15000)).quantize(Decimal("0.01")),
@@ -246,7 +246,7 @@ def create_finance_demo_data(db: Session, customers):
             expense_amount=Decimal(random.uniform(50, 5000)).quantize(Decimal("0.01")),
             remarks=f"{random.choice(expense_types)} - Demo {i+1}",
             created_date=date.date(),
-            branch_code=random.choice(branches),
+            branch_code="MAIN",
             bill_reference=f"BILL{random.randint(1000, 9999)}",
         )
         expenses.append(expense)
@@ -261,7 +261,7 @@ def create_finance_demo_data(db: Session, customers):
         advance = CustomerAdvancePayments(
             advance_payments_no=f"ADV{str(i+1).zfill(4)}",
             payment_method=random.choice(payment_methods),
-            branch_code=random.choice(branches),
+            branch_code="MAIN",
             payment_amount=Decimal(random.uniform(500, 10000)).quantize(
                 Decimal("0.01")
             ),

@@ -40,8 +40,8 @@ import {
   PayrollBatchReject,
   PayrollBatchProcessPayment,
   PayrollBatchProcessStatutory,
-  MonthlyBranchSalesSummary,
-  MonthlyBranchSalesSummaryWithCommissions,
+  MonthlySalesSummary,
+  MonthlySalesSummaryWithCommissions,
   GenerateSalesSummaryRequest,
   FinalizeSummaryRequest,
   SalesOfficerCommission,
@@ -119,7 +119,6 @@ export const salaryDeductionsApi = {
 export const reimbursementsApi = {
   getAll: async (params?: {
     employee_id?: string;
-    branch_code?: string;
     status?: string;
     date_from?: string;
     date_to?: string;
@@ -153,6 +152,11 @@ export const reimbursementsApi = {
       `/hr/reimbursements/${id}`,
       data
     );
+    return response.data;
+  },
+
+  submit: async (id: number) => {
+    const response = await apiClient.post<Reimbursement>(`/hr/reimbursements/${id}/submit`);
     return response.data;
   },
 
@@ -449,11 +453,11 @@ export const employeeAssetsApi = {
 // Sales Commission API - Scenario 28A
 // =============================================================================
 
-// Monthly Branch Sales Summary API
+// Monthly Sales Summary API
 export const salesSummaryApi = {
-  // Generate monthly summary for branch(es)
+  // Generate monthly summary
   generate: async (data: GenerateSalesSummaryRequest) => {
-    const response = await apiClient.post<MonthlyBranchSalesSummary[]>(
+    const response = await apiClient.post<MonthlySalesSummary[]>(
       "/hr/sales-commissions/summaries/generate",
       data
     );
@@ -462,7 +466,7 @@ export const salesSummaryApi = {
 
   // List all summaries with optional filters
   getAll: async (params?: SalesSummaryFilter) => {
-    const response = await apiClient.get<MonthlyBranchSalesSummary[]>(
+    const response = await apiClient.get<MonthlySalesSummary[]>(
       "/hr/sales-commissions/summaries",
       { params }
     );
@@ -471,7 +475,7 @@ export const salesSummaryApi = {
 
   // Get a single summary with its commissions
   getById: async (id: number) => {
-    const response = await apiClient.get<MonthlyBranchSalesSummaryWithCommissions>(
+    const response = await apiClient.get<MonthlySalesSummaryWithCommissions>(
       `/hr/sales-commissions/summaries/${id}`
     );
     return response.data;
@@ -479,7 +483,7 @@ export const salesSummaryApi = {
 
   // Finalize a summary (step 2 in workflow)
   finalize: async (id: number, data?: FinalizeSummaryRequest) => {
-    const response = await apiClient.post<MonthlyBranchSalesSummary>(
+    const response = await apiClient.post<MonthlySalesSummary>(
       `/hr/sales-commissions/summaries/${id}/finalize`,
       data || {}
     );
@@ -580,7 +584,6 @@ export const salesCommissionApi = {
 export const attendanceApi = {
   getAll: async (params?: {
     employee_id?: string;
-    branch_code?: string;
     date_from?: string;
     date_to?: string;
     skip?: number;
@@ -623,7 +626,6 @@ export const attendanceApi = {
     date_from: string;
     date_to: string;
     employee_id?: string;
-    branch_code?: string;
   }) => {
     const response = await apiClient.get<AttendanceSummary>("/hr/attendance/summary", { params });
     return response.data;
@@ -657,6 +659,11 @@ export const leavesApi = {
 
   update: async (id: number, data: Partial<LeaveCreate>) => {
     const response = await apiClient.put<Leave>(`/hr/leaves/${id}`, data);
+    return response.data;
+  },
+
+  submit: async (id: number) => {
+    const response = await apiClient.post<Leave>(`/hr/leaves/${id}/submit`);
     return response.data;
   },
 

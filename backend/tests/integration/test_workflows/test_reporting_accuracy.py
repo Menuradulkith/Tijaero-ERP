@@ -11,9 +11,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 
+from app.core import timezone as tz
 from app.modules.customers.credit_service import customer_credit_service
 from app.modules.customers.models import (
     CustomerCreditsSettle,
@@ -131,7 +132,7 @@ def _invoice(
         payment_adjustments=D("0"),
         credit_amount=D(credit),
         special=False,
-        created_date_time=datetime.utcnow(),
+        created_date_time=tz.now(),
         status=status,
         grand_total=D(grand),
         subtotal=D(grand),
@@ -217,7 +218,7 @@ class TestCustomerStatement:
         settle = CustomerCreditsSettle(
             customer_credits_settle_no=f"QA-CCS-{_uid()}",
             branch_code=br.branch_code,
-            created_date=datetime.utcnow(),
+            created_date=tz.now(),
             customer_id=cust.id,
         )
         db.add(settle)
@@ -232,7 +233,7 @@ class TestCustomerStatement:
                     payment_method="cash",
                     cheque_date=today,
                     payment_amount=D(amt),
-                    created_date=datetime.utcnow(),
+                    created_date=tz.now(),
                     customer_credit_settle_id=settle.id,
                     invoice_id=live.id,
                     status=st,

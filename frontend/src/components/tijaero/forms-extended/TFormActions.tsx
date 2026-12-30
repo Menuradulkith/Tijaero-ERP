@@ -23,7 +23,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteIcon from "@mui/icons-material/Delete";
 import SaveIcon from "@mui/icons-material/Save";
 import CancelIcon from "@mui/icons-material/Cancel";
-import EditIcon from "@mui/icons-material/Edit";
+import { TEditButton } from "../base/TEditButton";
 
 export interface TFormActionsProps {
   /** Mode: edit, create, or view */
@@ -182,18 +182,14 @@ export const TFormActions: React.FC<TFormActionsProps> = ({
         </>
       )}
 
-      {/* View Mode: Edit button */}
-      {mode === "view" && hasSelection && canUpdate && onEdit && (
-        <TButton variant="outlined" startIcon={<EditIcon />} onClick={onEdit}>
-          Edit
-        </TButton>
-      )}
-
       {/* Spacer */}
       <Box sx={{ flex: 1 }} />
 
       {/* Custom End Actions */}
       {endActions}
+
+      {/* View Mode: Edit icon, at the right edge */}
+      {mode === "view" && hasSelection && canUpdate && onEdit && <TEditButton onClick={onEdit} />}
     </Box>
   );
 };

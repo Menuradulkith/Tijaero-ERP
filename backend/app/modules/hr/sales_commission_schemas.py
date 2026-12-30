@@ -8,6 +8,7 @@ from decimal import Decimal
 from datetime import date
 
 from app.common.base_schemas import TijaeroBaseSchema
+from app.common.site import MAIN_SITE
 
 
 # ============================================================================
@@ -15,7 +16,7 @@ from app.common.base_schemas import TijaeroBaseSchema
 # ============================================================================
 
 class MonthlyBranchSalesSummaryBase(BaseModel):
-    branch_code: str
+    branch_code: str = MAIN_SITE
     fiscal_year: int
     fiscal_month: int
     month_name: str
@@ -75,7 +76,7 @@ class FinalizeSummaryRequest(BaseModel):
 
 class SalesOfficerCommissionBase(BaseModel):
     employee_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
     fiscal_year: int
     fiscal_month: int
 
@@ -84,7 +85,7 @@ class SalesOfficerCommissionResponse(TijaeroBaseSchema):
     id: int
     monthly_sales_summary_id: int
     employee_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
     fiscal_year: int
     fiscal_month: int
     branch_gross_profit: Decimal
@@ -169,7 +170,7 @@ class SalesCommissionListFilter(BaseModel):
 
 class BranchCommissionSummary(BaseModel):
     """Aggregated commission data per branch"""
-    branch_code: str
+    branch_code: str = MAIN_SITE
     branch_name: Optional[str] = None
     fiscal_year: int
     fiscal_month: int

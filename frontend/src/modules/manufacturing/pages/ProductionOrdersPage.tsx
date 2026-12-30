@@ -5,7 +5,7 @@
  * reduce) or an Item Catalog item, from an active BOM of it; its components and
  * by-products are always items.
  * Browse table of every order; the detail view shows the order header, its
- * components (with branch availability), routing operations, planned vs actual
+ * components (with availability), routing operations, planned vs actual
  * cost and the shop-floor transactions. Lifecycle actions follow the backend:
  * draft -> released -> in progress -> completed -> closed (cancel from draft /
  * released / in progress while nothing has been booked).
@@ -75,7 +75,6 @@ import {
   MasterDetailLayout,
   modernTableStyles,
   TActivityHistoryPanel,
-  TBranchFilter,
   TChip,
   TConfirmDialog,
   TDataGrid,
@@ -138,7 +137,6 @@ const INITIAL_FORM_DATA: ProductionOrderInput = {
   product_id: 0,
   material_id: 0,
   bom_id: null,
-  branch_code: "",
   location_id: null,
   planned_quantity: 1,
   planned_start_date: todayISO(),
@@ -152,7 +150,6 @@ const resetFormFromOrder = (o: ProductionOrder): ProductionOrderInput => ({
   product_id: o.material_id ? 0 : o.product_id || 0,
   material_id: o.material_id || 0,
   bom_id: o.bom_id,
-  branch_code: o.branch_code,
   location_id: o.location_id ?? null,
   planned_quantity: o.planned_quantity,
   planned_start_date: o.planned_start_date,
@@ -179,7 +176,7 @@ const MUTATION_KEYS = (id?: number) => [
 
 const num = (v: unknown) => Number(v ?? 0);
 
-type OrderRow = ProductionOrder & { item_code_display: string; item_display: string; branch_display: string };
+type OrderRow = ProductionOrder & { item_code_display: string; item_display: string };
 
 type DialogKind = "issue" | "return" | "output" | "time" | "outside" | "quality" | "complete" | "cancel" | null;
 
@@ -196,7 +193,6 @@ export default function ProductionOrdersPage() {
   const confirmDialog = useTConfirmDialog();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [fromQuoteOpen, setFromQuoteOpen] = useState(false);
   const [printDoc, setPrintDoc] = useState<"production-order" | "job-card" | null>(null);
   const canViewShopFloor = usePermission("shop_floor", "view");
@@ -246,16 +242,10 @@ export default function ProductionOrdersPage() {
       }),
   });
 
-  const { filteredBranches, filteredLocations, defaultBranchCode } = useReferenceData(["branches", "locations"]);
-  const branches = useMemo(() => filteredBranches || [], [filteredBranches]);
+  const { data: refData } = useReferenceData(["locations"]);
+  const locations = useMemo(() => refData?.locations || [], [refData]);
   const { items: catalogItems, itemById, isLoading: itemsLoading } = useMfgItems();
   const { products, productById, isLoading: productsLoading } = useMfgProducts();
-
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) setFilterBranch(defaultBranchCode);
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   const canCreate = usePermission("production_orders", "create");
   const canUpdate = usePermission("production_orders", "update");
@@ -265,15 +255,13 @@ export default function ProductionOrdersPage() {
 
   // ── list ──
   const { data: page, isLoading, isError: loadFailed } = useQuery({
-    queryKey: ["production-orders", "list", filterBranch, filterStatus, lateOnly],
+    queryKey: ["production-orders", "list", filterStatus, lateOnly],
     queryFn: () =>
       productionOrdersApi.getAll({
         size: 500,
-        branch_code: filterBranch || undefined,
         status: filterStatus ? [filterStatus] : undefined,
         late_only: lateOnly || undefined,
       }),
-    enabled: branchResolved,
   });
   const orders = useMemo(() => page?.items || [], [page]);
 
@@ -310,14 +298,6 @@ export default function ProductionOrdersPage() {
       });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const getBranchDisplay = useCallback(
-    (code: string) => {
-      const b = branches.find((x) => x.branch_code === code);
-      return b ? `${b.branch_code} - ${b.branch_name}` : code;
-    },
-    [branches]
-  );
-
   const rows: OrderRow[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return orders
@@ -333,9 +313,8 @@ export default function ProductionOrdersPage() {
         ...o,
         item_code_display: mfgItemCode(o),
         item_display: mfgItemName(o),
-        branch_display: getBranchDisplay(o.branch_code),
       }));
-  }, [orders, searchQuery, getBranchDisplay]);
+  }, [orders, searchQuery]);
 
   // ── selection / navigation ──
   const handleSelectOrder = useCallback(
@@ -352,9 +331,9 @@ export default function ProductionOrdersPage() {
   const handleNew = useCallback(async () => {
     const ok = await handleNewBase();
     if (!ok) return;
-    setFormData({ ...INITIAL_FORM_DATA, branch_code: defaultBranchCode || "", planned_start_date: todayISO(), planned_end_date: todayISO() });
+    setFormData({ ...INITIAL_FORM_DATA, planned_start_date: todayISO(), planned_end_date: todayISO() });
     setTouched({});
-  }, [handleNewBase, setFormData, defaultBranchCode]);
+  }, [handleNewBase, setFormData]);
 
   const handleCancel = useCallback(() => {
     if (isCreating) {
@@ -422,7 +401,13 @@ export default function ProductionOrdersPage() {
     if (def && def.id !== formData.bom_id) setFormData((p) => ({ ...p, bom_id: def.id }));
   }, [productBoms]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const branchLocations = filteredLocations.filter((l) => l.branch_code === formData.branch_code);
+  // A single location needs no choice
+  useEffect(() => {
+    if (isCreating && !formData.location_id && locations.length === 1) {
+      setFormData((p) => ({ ...p, location_id: locations[0].id }));
+    }
+  }, [isCreating, formData.location_id, locations, setFormData]);
+
   const editable = isCreating || (isEditing && order?.status === "draft");
   const blur = (f: string) => setTouched((p) => ({ ...p, [f]: true }));
   const fieldError = (f: string): string | undefined => {
@@ -432,8 +417,8 @@ export default function ProductionOrdersPage() {
         return hasMadePart ? undefined : "Choose a product or an item";
       case "bom_id":
         return formData.bom_id ? undefined : NO_BOM;
-      case "branch_code":
-        return formData.branch_code ? undefined : "Branch is required";
+      case "location_id":
+        return formData.location_id ? undefined : "Choose the output location";
       case "planned_quantity":
         return formData.planned_quantity >= 1 ? undefined : "Enter at least 1";
       case "planned_end_date":
@@ -445,7 +430,7 @@ export default function ProductionOrdersPage() {
   const isFormValid =
     (!isCreating || hasMadePart) &&
     !!formData.bom_id &&
-    !!formData.branch_code &&
+    !!formData.location_id &&
     formData.planned_quantity >= 1 &&
     !!formData.planned_start_date &&
     !!formData.planned_end_date &&
@@ -516,7 +501,7 @@ export default function ProductionOrdersPage() {
       createMutation.mutate(payload, settled);
     } else if (order) {
       saveRef.current = true;
-      const { product_id: _p, material_id: _m, branch_code: _b, ...data } = payload; // eslint-disable-line @typescript-eslint/no-unused-vars
+      const { product_id: _p, material_id: _m, ...data } = payload; // eslint-disable-line @typescript-eslint/no-unused-vars
       updateMutation.mutate({ id: order.id, data }, settled);
     }
   }, [formData, isCreating, order, createMutation, updateMutation]);
@@ -582,7 +567,6 @@ export default function ProductionOrdersPage() {
         renderCell: (params: GridRenderCellParams<OrderRow>) => <ItemLink row={params.row} label={params.row.item_display} />,
       },
       { field: "unit_of_measure", header: "UOM", width: 80 },
-      { field: "branch_display", header: "Branch", width: 160 },
       { field: "planned_quantity", header: "Planned", width: 90, type: "number" },
       {
         field: "produced_quantity",
@@ -804,37 +788,21 @@ export default function ProductionOrdersPage() {
       </TextField>
       <TextField
         select
-        label="Branch"
-        size="small"
-        required
-        value={formData.branch_code}
-        onChange={(e) => setFormData((p) => ({ ...p, branch_code: e.target.value, location_id: null }))}
-        onBlur={() => blur("branch_code")}
-        disabled={!isCreating}
-        error={!!fieldError("branch_code")}
-        helperText={fieldError("branch_code")}
-      >
-        {branches.map((b) => (
-          <MenuItem key={b.branch_code} value={b.branch_code}>{b.branch_code} - {b.branch_name}</MenuItem>
-        ))}
-        {!isCreating && formData.branch_code && !branches.some((b) => b.branch_code === formData.branch_code) && (
-          <MenuItem value={formData.branch_code}>{formData.branch_code}</MenuItem>
-        )}
-      </TextField>
-      <TextField
-        select
         label="Output Location"
         size="small"
+        required
         value={formData.location_id ?? ""}
         onChange={(e) => setFormData((p) => ({ ...p, location_id: e.target.value === "" ? null : Number(e.target.value) }))}
+        onBlur={() => blur("location_id")}
         disabled={!editable}
-        helperText={editable ? "Defaults to the branch's location" : undefined}
+        error={!!fieldError("location_id")}
+        helperText={fieldError("location_id")}
       >
-        <MenuItem value="">Branch default</MenuItem>
-        {(editable ? branchLocations : filteredLocations.filter((l) => l.id === formData.location_id)).map((l) => (
+        {locations.length === 0 && <MenuItem value="" disabled>No locations set up</MenuItem>}
+        {locations.map((l) => (
           <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>
         ))}
-        {!editable && order?.location_id && !filteredLocations.some((l) => l.id === order.location_id) && (
+        {!editable && order?.location_id && !locations.some((l) => l.id === order.location_id) && (
           <MenuItem value={order.location_id}>{order.location_name}</MenuItem>
         )}
       </TextField>
@@ -909,7 +877,7 @@ export default function ProductionOrdersPage() {
           helperText="Output is reserved for this quotation line"
         />
       )}
-      <Box sx={{ gridColumn: { md: "span 2" } }}>
+      <Box sx={{ gridColumn: { md: selectedOrder?.quote_no && !isCreating ? "span 2" : "1 / -1" } }}>
         <TRemarkField
           label="Remark"
           size="small"
@@ -1551,14 +1519,12 @@ export default function ProductionOrdersPage() {
               Back to Production Orders
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterBranch || filterStatus || lateOnly)} onClear={() => {
+            <TSearchBar canClear={!!(searchQuery || filterStatus || lateOnly)} onClear={() => {
               setSearchQuery("");
-              setFilterBranch(null);
               setFilterStatus(null);
               setLateOnly(false);
             }}>
               <TSearchField label="Search orders" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TStatusFilter label="Status" options={STATUS_FILTER_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
               <TFilterDraft value={lateOnly} onChange={setLateOnly}>
                 {(draft, setDraft) => (
@@ -1601,7 +1567,6 @@ export default function ProductionOrdersPage() {
       )}
       <FromQuotationDialog
         open={fromQuoteOpen}
-        branchCode={filterBranch}
         onClose={() => setFromQuoteOpen(false)}
         onCreated={(o) => {
           setFromQuoteOpen(false);
@@ -1635,7 +1600,7 @@ export default function ProductionOrdersPage() {
       <OutputPanel
         open={dialog === "output"}
         order={order}
-        locations={filteredLocations}
+        locations={locations}
         requiresQc={requiresQc}
         saving={busy}
         onClose={() => setDialog(null)}

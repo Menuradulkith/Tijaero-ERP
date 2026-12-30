@@ -13,7 +13,6 @@ import {
 // Customer Support Tickets API
 export const supportTicketsApi = {
   getAll: async (params?: {
-    branch_code?: string;
     job_type?: string;
     assigned_user_id?: number;
     customer_id?: number;

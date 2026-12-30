@@ -17,7 +17,7 @@ const PAGES: Record<string, PageHelp> = {
     title: "Employees",
     about: "Everyone who works here. Open a person to see their job, pay, leave and documents in one place.",
     steps: [
-      "Add Employee: name, branch and joining date are enough to start. A system login is not needed.",
+      "Add Employee: name and joining date are enough to start. A system login is not needed.",
       "Set the department, designation and shift on the Job tab.",
       "Add the bank account and EPF number on the Bank & Statutory tab.",
       "Set the salary on the Pay tab. Without a salary the person is left out of payroll.",

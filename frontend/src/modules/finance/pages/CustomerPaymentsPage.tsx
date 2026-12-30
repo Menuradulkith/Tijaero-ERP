@@ -74,7 +74,6 @@ import {
   TDatePicker,
   TSearchBar,
   TSearchField,
-  TBranchFilter,
 } from "@/components/tijaero";
 
 import {
@@ -92,7 +91,6 @@ import { Customer } from "@/modules/customers/types";
 import { salesApi, paymentCardsApi } from "@/modules/sales/api";
 import { Invoice, PaymentCard } from "@/modules/sales/types";
 
-import { useReferenceData } from "@/hooks";
 import apiClient from "@/api/client";
 import { useQuery } from "@tanstack/react-query";
 import { settingsApi } from "@/modules/settings/api";
@@ -165,7 +163,6 @@ interface OutstandingInvoice {
   payment_status: string;
   days_overdue: number;
   is_overdue: boolean;
-  branch_code: string;
   approval_status: string;
 }
 
@@ -207,10 +204,6 @@ export default function CustomerPaymentsPage() {
 
   const [viewMode, setViewMode] = useState<ViewMode>("overview");
   const [activeStep, setActiveStep] = useState(0);
-
-  // Branch filter
-  const { filteredBranches: branches = [] } = useReferenceData(["branches"]);
-  const [selectedBranch, setSelectedBranch] = useState<string>("all");
 
   // Document search filter
   const [documentSearchQuery, setDocumentSearchQuery] = useState<string>("");
@@ -412,17 +405,12 @@ export default function CustomerPaymentsPage() {
           payment_status: paid > 0 ? "partial" : "unpaid",
           days_overdue: d.days_overdue,
           is_overdue: d.is_overdue,
-          branch_code: d.branch_code,
           approval_status: inv?.approval_status ?? "approved",
         });
       });
 
     // Apply filters
     let filtered = docs;
-
-    if (selectedBranch !== "all") {
-      filtered = filtered.filter((d) => d.branch_code === selectedBranch);
-    }
 
     if (documentSearchQuery.trim()) {
       const query = documentSearchQuery.toLowerCase().trim();
@@ -438,7 +426,7 @@ export default function CustomerPaymentsPage() {
     });
 
     return filtered;
-  }, [customerInvoices, outstandingDocs, selectedCustomer, selectedBranch, documentSearchQuery]);
+  }, [customerInvoices, outstandingDocs, selectedCustomer, documentSearchQuery]);
 
   // Calculate totals
   const totalOutstanding = useMemo(() => {
@@ -1269,18 +1257,12 @@ export default function CustomerPaymentsPage() {
         {/* Filters Section */}
         <Box sx={{ mb: 1.5 }}>
           <TSearchBar
-            canClear={!!documentSearchQuery || selectedBranch !== "all"}
+            canClear={!!documentSearchQuery}
             onClear={() => {
               setDocumentSearchQuery("");
-              setSelectedBranch("all");
             }}
           >
             <TSearchField label="Search invoice" value={documentSearchQuery} onChange={setDocumentSearchQuery} />
-            <TBranchFilter
-              branches={branches}
-              value={selectedBranch === "all" ? null : selectedBranch}
-              onChange={(v) => setSelectedBranch(v ?? "all")}
-            />
           </TSearchBar>
         </Box>
 
@@ -1302,7 +1284,6 @@ export default function CustomerPaymentsPage() {
                   <TableCell align="right">Paid ({currencySymbol})</TableCell>
                   <TableCell align="right">Balance Due ({currencySymbol})</TableCell>
                   <TableCell>Status</TableCell>
-                  <TableCell>Branch</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -1341,7 +1322,6 @@ export default function CustomerPaymentsPage() {
                         />
                       )}
                     </TableCell>
-                    <TableCell>{inv.branch_code}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -1363,27 +1343,6 @@ export default function CustomerPaymentsPage() {
         <Typography variant="h6" gutterBottom>
           Select Invoices to Settle
         </Typography>
-
-        {/* Branch Filter */}
-        <Autocomplete
-          options={[{ branch_code: "all", branch_name: "All Branches" }, ...branches]}
-            isOptionEqualToValue={(option, value) => option.branch_code === value.branch_code}
-          getOptionLabel={(option) =>
-            option.branch_code === "all"
-              ? option.branch_name
-              : `${option.branch_name} (${option.branch_code})`
-          }
-          value={branches.find(b => b.branch_code === selectedBranch) || { branch_code: "all", branch_name: "All Branches" }}
-          onChange={(_, newValue) => {
-            setSelectedBranch(newValue?.branch_code || "all");
-            setSelectedInvoiceIds(new Set());
-          }}
-          renderInput={(params) => (
-            <TextField {...params} label="Filter by Branch" size="small" />
-          )}
-          sx={{ minWidth: 200, mb: 2 }}
-          disableClearable
-        />
 
         {/* FIFO Toggle */}
         <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 2 }}>

@@ -60,7 +60,7 @@ def assert_can_manage_user(actor: User, target: User) -> None:
     if target.id == actor.id:
         return
     if not can_see_user(actor, target):
-        raise _forbidden("You can only manage users in your own branches")
+        raise _forbidden("You cannot manage this user")
     if not effective_permissions(target) <= effective_permissions(actor):
         raise _forbidden("You cannot modify a user who has more privileges than you")
 

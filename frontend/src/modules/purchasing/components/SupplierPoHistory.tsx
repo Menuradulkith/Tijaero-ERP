@@ -54,7 +54,6 @@ export default function SupplierPoHistory({ supplierId }: { supplierId: number }
         width: 110,
         renderCell: (p: GridRenderCellParams<PurchasingOrder>) => fmtDate(p.row.required_date),
       },
-      { field: "branch_code", header: "Branch", width: 110 },
       {
         field: "status",
         header: "Status",

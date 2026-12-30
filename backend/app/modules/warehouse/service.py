@@ -18,6 +18,7 @@ from app.modules.common.approval_service import approval_service, ApprovalType, 
 from app.common.enums import StockStatus
 
 from sqlalchemy import text
+from app.common.site import MAIN_SITE, doc_prefix
 
 def _item_stock(db, item):
     """The (locked) sales_stock row a transfer line refers to: by the lot row
@@ -158,6 +159,10 @@ def _user_names(db, user_ids):
     return out
 
 
+# A note can be changed until it is approved. A rejected one goes for approval again when it is saved.
+EDITABLE_NOTE_STATUSES = (TransferNoteStatus.DRAFT, TransferNoteStatus.PENDING, TransferNoteStatus.REJECTED)
+
+
 # Item Transfer Note Service
 class ItemTransferNoteService:
     def __init__(self, db: Session):
@@ -193,9 +198,9 @@ class ItemTransferNoteService:
         year_yy = str(tz.year())[-2:]
         
         # Extract branch code with default
-        branch_code = branch_code or "HQ"
+        branch_code = branch_code or MAIN_SITE
         
-        prefix = f"ITN-{branch_code}-{year_yy}"
+        prefix = f"{doc_prefix('ITN', branch_code)}-{year_yy}"
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:prefix))"), {"prefix": prefix})
         last = (
             self.db.query(ItemTransferNote)
@@ -226,27 +231,15 @@ class ItemTransferNoteService:
 
         transfer_data = transfer_note.model_dump(exclude={'status', 'approval_id', 'items'})
         # Server-side sequential ITN number generation
-        branch_code = transfer_note.branch_code or "HQ"
+        branch_code = transfer_note.branch_code or MAIN_SITE
         transfer_data['item_transfer_note'] = self._get_next_itn_number(branch_code)
         db_transfer_note = ItemTransferNote(
             **transfer_data,
             added_date=tz.now(),
-            status=TransferNoteStatus.PENDING
+            status=TransferNoteStatus.DRAFT
         )
         self.db.add(db_transfer_note)
         self.db.flush()
-
-        approval_record = approval_service.create_approval_request(
-            db=self.db,
-            approval_type=ApprovalType.ITEM_TRANSFER,
-            reference_id=db_transfer_note.id,
-            reference_no=db_transfer_note.item_transfer_note,
-            branch_code=db_transfer_note.branch_code,
-            requested_by=user_id,
-            remarks=f"Item transfer pending approval - {db_transfer_note.item_transfer_note}",
-            approval_group="warehouse_approvers",
-        )
-        db_transfer_note.approval_id = approval_record.id
 
         # Lines sent with the header are saved in the same transaction: a bad line leaves no half-made note.
         line_service = ItemTransferNoteItemService(self.db)
@@ -259,6 +252,35 @@ class ItemTransferNoteService:
         self.db.refresh(db_transfer_note)
         return db_transfer_note
     
+    def _request_approval(self, note: ItemTransferNote, user_id: int) -> None:
+        note.approval_id = approval_service.create_approval_request(
+            db=self.db,
+            approval_type=ApprovalType.ITEM_TRANSFER,
+            reference_id=note.id,
+            reference_no=note.item_transfer_note,
+            branch_code=note.branch_code,
+            requested_by=user_id,
+            remarks=f"Item transfer pending approval - {note.item_transfer_note}",
+            approval_group="warehouse_approvers",
+        ).id
+        note.status = TransferNoteStatus.PENDING
+
+    def submit_transfer_note(self, transfer_note_id: int, user_id: int) -> ItemTransferNote:
+        """Send a draft for approval."""
+        note = self.db.query(ItemTransferNote).filter(ItemTransferNote.id == transfer_note_id).with_for_update().first()
+        if not note:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer note not found")
+        if note.status != TransferNoteStatus.DRAFT:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Only a draft can be submitted for approval (this transfer note is '{note.status}').",
+            )
+        if not self.db.query(ItemTransferNoteItems.id).filter(ItemTransferNoteItems.itemtransfernote_id == note.id).first():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Add at least one item before submitting the transfer note.")
+        self._request_approval(note, user_id)
+        self.db.commit()
+        return self.get_transfer_note(transfer_note_id)
+
     def get_transfer_note(self, transfer_note_id: int) -> ItemTransferNote:
         from sqlalchemy.orm import joinedload
         transfer_note = self.db.query(ItemTransferNote).options(
@@ -330,20 +352,23 @@ class ItemTransferNoteService:
         return transfer_notes
     
     def update_transfer_note(
-        self, transfer_note_id: int, transfer_note: schemas.ItemTransferNoteCreate
+        self, transfer_note_id: int, transfer_note: schemas.ItemTransferNoteCreate, user_id: int = 0
     ) -> ItemTransferNote:
+        self.db.query(ItemTransferNote.id).filter(ItemTransferNote.id == transfer_note_id).with_for_update().first()
         db_transfer_note = self.get_transfer_note(transfer_note_id)
         
-        # Only allow editing pending transfer notes (before approval)
-        if db_transfer_note.status != TransferNoteStatus.PENDING:
+        # Editable until it is approved (then stock is held for it)
+        if db_transfer_note.status not in EDITABLE_NOTE_STATUSES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot edit transfer note with status '{db_transfer_note.status}'. Only pending transfer notes can be edited."
+                detail=f"Cannot edit transfer note with status '{db_transfer_note.status}'. It can only be edited before it is approved."
             )
         self._validate_header(transfer_note)
 
         for key, value in transfer_note.model_dump(exclude={'item_transfer_note', 'status', 'approval_id', 'items'}).items():
             setattr(db_transfer_note, key, value)
+        if db_transfer_note.status == TransferNoteStatus.REJECTED:
+            self._request_approval(db_transfer_note, user_id)  # corrected: it goes for approval again by itself
         self.db.commit()
         self.db.refresh(db_transfer_note)
         return db_transfer_note
@@ -351,11 +376,11 @@ class ItemTransferNoteService:
     def delete_transfer_note(self, transfer_note_id: int):
         db_transfer_note = self.get_transfer_note(transfer_note_id)
         
-        # Only allow deleting pending transfer notes (before approval)
-        if db_transfer_note.status != TransferNoteStatus.PENDING:
+        # Only allow deleting transfer notes that were not decided yet
+        if db_transfer_note.status not in (TransferNoteStatus.DRAFT, TransferNoteStatus.PENDING):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot delete transfer note with status '{db_transfer_note.status}'. Only pending transfer notes can be deleted."
+                detail=f"Cannot delete transfer note with status '{db_transfer_note.status}'. Only draft or pending transfer notes can be deleted."
             )
 
         # A pending note holds no stock, so its lines and approval rows can simply go with it.
@@ -389,7 +414,7 @@ class ItemTransferNoteService:
             set_stock_reference(self.db, "item_transfer_note", transfer_note.id, transfer_note.item_transfer_note)
         if not transfer_note:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer note not found")
-        if transfer_note.status not in (TransferNoteStatus.PENDING, TransferNoteStatus.APPROVED):
+        if transfer_note.status not in (TransferNoteStatus.DRAFT, TransferNoteStatus.PENDING, TransferNoteStatus.APPROVED):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Only a pending or approved transfer note can be cancelled (this one is '{transfer_note.status}').",
@@ -746,6 +771,7 @@ class ItemTransferNoteService:
 class ItemTransferNoteItemService:
     # A unit on a note in one of these states is spoken for; rejected / cancelled / received notes release it.
     _OPEN_NOTE_STATUSES = (
+        TransferNoteStatus.DRAFT,
         TransferNoteStatus.PENDING,
         TransferNoteStatus.APPROVED,
         TransferNoteStatus.DISPATCHED,
@@ -757,13 +783,13 @@ class ItemTransferNoteItemService:
         self.db = db
 
     def _editable_note(self, note_id: int) -> ItemTransferNote:
-        note = self.db.query(ItemTransferNote).filter(ItemTransferNote.id == note_id).first()
+        note = self.db.query(ItemTransferNote).filter(ItemTransferNote.id == note_id).with_for_update().first()
         if not note:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer note not found")
-        if note.status != TransferNoteStatus.PENDING:
+        if note.status not in EDITABLE_NOTE_STATUSES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Items can only be changed on a pending transfer note (this one is '{note.status}').",
+                detail=f"Items can only be changed before the transfer note is approved (this one is '{note.status}').",
             )
         return note
 
@@ -880,12 +906,12 @@ class ItemTransferNoteItemService:
             )
 
     def add_line(self, note: ItemTransferNote, item: schemas.ItemTransferNoteItemCreate) -> ItemTransferNoteItems:
-        """Validate and add one line to a pending note (flushed, not committed). A new line is never received;
+        """Validate and add one line to a note that is not approved yet (flushed, not committed). A new line is never received;
         stock status is only changed when the note is approved (see approve_transfer_note)."""
-        if note.status != TransferNoteStatus.PENDING:
+        if note.status not in EDITABLE_NOTE_STATUSES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Items can only be changed on a pending transfer note (this one is '{note.status}').",
+                detail=f"Items can only be changed before the transfer note is approved (this one is '{note.status}').",
             )
         self._validate_line(note, item)
         db_item = ItemTransferNoteItems(
@@ -947,7 +973,7 @@ class ItemTransferNoteItemService:
         self, item_id: int, item: schemas.ItemTransferNoteItemCreate
     ) -> ItemTransferNoteItems:
         db_item = self.get_item(item_id)
-        self._editable_note(db_item.itemtransfernote_id)  # the line's current note must still be pending
+        self._editable_note(db_item.itemtransfernote_id)  # the line's current note must still be editable
         note = self._editable_note(item.itemtransfernote_id)
         self._validate_line(note, item, exclude_item_id=item_id)
         for key, value in item.model_dump().items():

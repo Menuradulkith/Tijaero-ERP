@@ -10,7 +10,7 @@
  * All data sourced from `/manufacturing/dashboard`.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -50,8 +50,7 @@ import ScheduleIcon from "@mui/icons-material/Schedule";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 
 import { BreakdownDonut, DashboardPanel, KpiSparkCard, type BreakdownSlice } from "@/components/dashboard";
-import { fmtLKR, TPageSkeleton, TStatusChip, TSearchBar, TBranchFilter } from "@/components/tijaero";
-import { useReferenceData, BranchRef } from "@/hooks";
+import { fmtLKR, TPageSkeleton, TStatusChip } from "@/components/tijaero";
 import { planningApi } from "@/modules/manufacturing/api";
 import type { ProductionOrder } from "@/modules/manufacturing/types";
 import { mfgItemName } from "@/modules/manufacturing/itemDisplay";
@@ -84,21 +83,10 @@ export default function ManufacturingDashboard() {
   const navigate = useNavigate();
   const theme = useTheme();
   const currencySymbol = useCurrencyStore((s) => s.symbol);
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
-
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = (filteredBranches as BranchRef[]) || [];
-
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) setFilterBranch(defaultBranchCode);
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   const { data: stats, isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey: ["manufacturing-dashboard", filterBranch],
-    queryFn: () => planningApi.getDashboard(filterBranch || undefined),
-    enabled: branchResolved,
+    queryKey: ["manufacturing-dashboard"],
+    queryFn: () => planningApi.getDashboard(),
     placeholderData: (prev) => prev,
   });
 
@@ -147,7 +135,6 @@ export default function ManufacturingDashboard() {
 
   if (isLoading || !stats) return <TPageSkeleton variant="dashboard" />;
 
-  const branchName = filterBranch && branches.find((b) => b.branch_code === filterBranch)?.branch_name;
   const variance = Number(stats.variance_this_month);
 
   const orderList = (orders: ProductionOrder[], empty: string) =>
@@ -196,15 +183,10 @@ export default function ManufacturingDashboard() {
         <Box>
           <Typography variant="h5" fontWeight={700}>Manufacturing Dashboard</Typography>
           <Typography variant="caption" color="text.secondary">
-            {branchName ? `${SUBTITLE} · ${branchName}` : SUBTITLE}
+            {SUBTITLE}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-          <Box sx={{ width: 260 }}>
-            <TSearchBar>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} />
-            </TSearchBar>
-          </Box>
           <Tooltip title="Refresh">
             <IconButton size="small" onClick={() => refetch()} disabled={isFetching}
               sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}>

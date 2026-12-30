@@ -4,11 +4,11 @@ import { Box, Paper } from "@mui/material";
 import { DataGrid, GridColDef } from "@mui/x-data-grid";
 import {
   Add as AddIcon,
-  Edit as EditIcon,
   Delete as DeleteIcon,
 } from "@mui/icons-material";
 import { useForm } from "react-hook-form";
 import {
+  TEditButton,
   TPageHeader,
   TButton,
   TExportButton,
@@ -157,18 +157,13 @@ export default function WarrantyClaimsPage() {
       display: "flex",
       renderCell: (params) => (
         <Box sx={{ display: "flex", gap: 0.5 }}>
-          {canUpdate && <TIconButton
-            size="small"
-            color="primary"
-            tooltip="Edit"
+          {canUpdate && <TEditButton
             onClick={() => {
               setEditingId(params.row.id);
               reset(params.row);
               setOpenDialog(true);
             }}
-          >
-            <EditIcon />
-          </TIconButton>}
+          />}
           {canDelete && <TIconButton
             size="small"
             color="danger"

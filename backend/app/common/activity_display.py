@@ -18,8 +18,11 @@ _REFS: Dict[str, Tuple[str, str, str]] = {
     "shipping_country_id": ("shipping_country", "country", "name"),
     "material_id": ("item", "materials", "item_code || ' - ' || name"),
     "supplier_id": ("supplier", "supplier", "company_name"),
+    "agent_user_id": ("agent", "accounts_user", "coalesce(nullif(btrim(concat_ws(' ', first_name, last_name)), ''), username)"),
     "work_center_id": ("work_center", "mfg_work_centers", "code || ' - ' || name"),
 }
+# entity -> field: the name the screen uses
+_RENAMED = {"quotation": {"valid_until": "expiry_date", "expected_delivery_date": "requested_delivery_date"}}
 _IMAGE_FIELDS = {"image_url": "image", "logo_path": "logo"}
 
 
@@ -78,6 +81,7 @@ def readable(db: Session, entity_type: str, changes_list: List[Optional[dict]]) 
                 field = _IMAGE_FIELDS[field]
                 v = {"old": "Previous image" if old else None,
                      "new": ("New image" if old else "Image added") if new else ("Image removed" if old else None)}
+            field = _RENAMED.get(entity_type, {}).get(field, field)
             fields.append(field)
             values[field] = v
         out.append({**ch, "fields": fields if ch.get("fields") is not None else ch.get("fields"), "values": values})

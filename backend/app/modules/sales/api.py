@@ -7,7 +7,7 @@ from app.auth.dependencies import (
     validate_branch_access,
 )
 from app.auth.models import User
-from app.auth.rbac import Permissions, require_permission
+from app.auth.rbac import Permissions, require_any_permission, require_permission
 from app.core.ttl_cache import TTLCache
 from app.db.session import get_db
 from app.modules.sales import schemas, service
@@ -134,7 +134,6 @@ def export_sales_csv(
     writer.writerow(
         [
             "Invoice No",
-            "Branch Code",
             "Created Date",
             "Customer Name",
             "Payment Method",
@@ -148,7 +147,6 @@ def export_sales_csv(
         writer.writerow(
             [
                 _csv_safe(inv.invoice_no),
-                _csv_safe(inv.branch_code),
                 inv.created_date or "",
                 _csv_safe(inv.customer.customer_name if getattr(inv, "customer", None) else ""),
                 _csv_safe(inv.payment_method),
@@ -580,6 +578,20 @@ def complete_invoice(
     result = service.sales_service.complete_invoice(db, invoice_id, current_user.id)
     _notify_invoice_actor(result, current_user.id, "Sales order completed", f"Sales order {result.invoice_no} was completed.", "success")
     return result
+
+
+@router.post(
+    "/{invoice_id}/submit",
+    response_model=schemas.InvoiceWithItems,
+    summary="Submit a draft credit order for approval",
+)
+def submit_invoice(
+    invoice_id: RowId,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_permission(Permissions.SALES_ORDER_CREATE, Permissions.SALES_ORDER_UPDATE)),
+):
+    _scope_invoice(db, current_user, invoice_id)
+    return service.sales_service.submit_invoice(db, invoice_id, current_user.id)
 
 
 @router.post(

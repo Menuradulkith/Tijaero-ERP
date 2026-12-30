@@ -10,7 +10,7 @@
  *   // Then use:
  *   locationsApi.getAll({ skip: 0, limit: 50 });
  *   locationsApi.getById(1);
- *   locationsApi.create({ name: "Main", branch_code: "HQ" });
+ *   locationsApi.create({ name: "Main" });
  *   locationsApi.update(1, { name: "Updated" });
  *   locationsApi.delete(1);
  */

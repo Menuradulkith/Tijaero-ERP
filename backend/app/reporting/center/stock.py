@@ -183,8 +183,7 @@ register(ReportDef(
     Permissions.REPORTING_INVENTORY_VIEW, _stock_valuation,
     (
         Param("group_by", "Group by", "select", required=True, default="product", options=(
-            ("product", "Product"), ("product_branch", "Product and branch"),
-            ("category", "Category"), ("brand", "Brand"), ("branch", "Branch"))),
+            ("product", "Product"), ("category", "Category"), ("brand", "Brand"))),
         BRANCH,
     ),
     tags=("stock value", "inventory value"),
@@ -283,7 +282,7 @@ def _stock_movement(ctx: RunContext, p: dict) -> ReportResult:
 
     Product, _Category, _Brand = _models()
     branch_code, branch_codes = ctx.branch_scope(p["branch_code"])
-    by_branch = p["group_by"] == "product_branch"
+    by_branch = p.get("group_by") == "product_branch"
     mv = movements_query()
 
     # Stock is keyed by item (central stock): lines of an item group together whichever
@@ -399,8 +398,6 @@ register(ReportDef(
         Param("date_from", "From", "date", required=True, default="month_start"),
         Param("date_to", "To", "date", required=True, default="today"),
         BRANCH, PRODUCT,
-        Param("group_by", "Show", "select", required=True, default="product", options=(
-            ("product", "Per product"), ("product_branch", "Per product and branch"))),
     ),
     tags=("stock card", "stock ledger", "movement"),
 ))

@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Annotated, List, Literal, Optional
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
+from app.common.site import MAIN_SITE
 
 INT4_MAX = 2_147_483_647
 
@@ -296,7 +297,7 @@ class BOMCopyIn(BaseModel):
 # ═══════════════════════════ production orders ═══════════════════════════
 class ProductionOrderIn(_MadeIn):
     bom_id: OptId = None  # the default active BOM of what is made when omitted
-    branch_code: ReqStr(200)
+    branch_code: ReqStr(200) = MAIN_SITE
     location_id: OptId = None
     planned_quantity: Qty
     planned_start_date: date
@@ -401,7 +402,7 @@ class ProductionOrderOut(_Out):
     bom_id: int
     bom_no: Optional[str] = None
     bom_version: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     location_id: Optional[int] = None
     location_name: Optional[str] = None
     planned_quantity: int
@@ -673,7 +674,7 @@ class TraceLot(BaseModel):
 class TraceOrder(BaseModel):
     order_id: int
     order_no: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     material_id: Optional[int] = None
     material_item_code: Optional[str] = None
     material_name: Optional[str] = None
@@ -697,7 +698,7 @@ class JobCardOut(BaseModel):
     order_no: str
     order_status: str
     priority: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     material_id: Optional[int] = None
     material_item_code: Optional[str] = None
     material_name: Optional[str] = None
@@ -737,7 +738,7 @@ class MrpLineOut(BaseModel):
     material_id: Optional[int] = None
     material_item_code: Optional[str] = None
     material_name: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     # The item's only linked product (None for raw items / several products);
     # product_name / product_code repeat the item's name and code for older screens
     product_id: Optional[int] = None
@@ -792,7 +793,7 @@ class MrpPurchaseLineIn(_MrpLineIn):
 
 
 class MrpPurchaseIn(BaseModel):
-    branch_code: ReqStr(200)
+    branch_code: ReqStr(200) = MAIN_SITE
     expected_date: Optional[date] = None
     lines: List[MrpPurchaseLineIn] = Field(..., min_length=1, max_length=200)
 
@@ -810,7 +811,7 @@ class MrpProduceLineIn(_MrpLineIn):
 
 
 class MrpProduceIn(BaseModel):
-    branch_code: ReqStr(200)
+    branch_code: ReqStr(200) = MAIN_SITE
     priority: Priority = "normal"
     lines: List[MrpProduceLineIn] = Field(..., min_length=1, max_length=200)
 
@@ -841,7 +842,7 @@ class QuoteDemandOut(BaseModel):
     quote_no: str
     quote_status: str
     customer_name: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     product_id: int  # the quoted product
     product_name: Optional[str] = None
     product_code: Optional[str] = None
@@ -861,7 +862,7 @@ class QuoteDemandOut(BaseModel):
 
 class ReorderRuleIn(_ItemIn):
     material_id: Id
-    branch_code: ReqStr(200)
+    branch_code: ReqStr(200) = MAIN_SITE
     min_quantity: int = Field(..., ge=0, le=10_000_000)
     max_quantity: Optional[int] = Field(None, ge=0, le=10_000_000)
     multiple_quantity: int = Field(1, ge=1, le=1_000_000)
@@ -893,7 +894,7 @@ class ReorderRuleOut(BaseModel):
     product_code: Optional[str] = None
     unit_of_measure: Optional[str] = None
     is_manufactured: bool = False
-    branch_code: str
+    branch_code: str = MAIN_SITE
     min_quantity: int
     max_quantity: Optional[int] = None
     multiple_quantity: int

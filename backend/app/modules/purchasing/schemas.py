@@ -7,6 +7,7 @@ import re
 
 from app.common.base_schemas import TijaeroBaseSchema, AuditSchema, VersionedSchema, format_datetime
 from app.common.enums import PurchaseOrderStatus, DocumentStatus, SupplierTaxArea, SupplierAccountingGroup, SupplierPaymentMethodType, Incoterm, ShipmentMethod
+from app.common.site import MAIN_SITE
 
 
 T = TypeVar("T")
@@ -730,7 +731,7 @@ class PurchasingOrderItem(PurchasingOrderItemBase, TijaeroBaseSchema):
 class PurchasingOrderBase(BaseModel):
     purchasing_order_no: Optional[str] = None  # Auto-generated on server
     purchasing_invoice_no: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     payment_method: str
     purchasing_order_date: date
     good_received_note_date: date
@@ -748,7 +749,7 @@ class PurchasingOrderBase(BaseModel):
 class PurchasingOrderCreate(BaseModel):
     purchasing_order_no: Optional[str] = Field(default=None, max_length=200)  # ignored: generated on the server
     purchasing_invoice_no: OptStr(200) = None
-    branch_code: ReqStr(200)
+    branch_code: ReqStr(200) = MAIN_SITE
     # A PO carries no payment method: every PO is owed to the supplier (Trade Creditors) and how it is
     # paid (cash / bank / cheque ...) is decided in Finance. Anything sent here is ignored.
     payment_method: str = "credit"
@@ -914,7 +915,7 @@ class ProcurementQueueItem(BaseModel):
     quote_item_id: int
     quote_id: int
     quote_no: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     supplier_id: int
     supplier_name: Optional[str] = None
     product_id: int
@@ -958,7 +959,7 @@ class PurchasingReturnItemCreate(PurchasingReturnItemBase):
 class PurchasingReturnItem(PurchasingReturnItemBase, TijaeroBaseSchema):
     id: int
     purchasingreturn_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
     added_date: datetime
     product_name: Optional[str] = None
     material_item_code: Optional[str] = None
@@ -978,7 +979,7 @@ PURCHASE_RETURN_REASONS = (
 
 class PurchasingReturnBase(BaseModel):
     purchasing_return_no: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     remark: Optional[str] = None  # comment
     reason: Optional[str] = None
     goodreceivednote_id: int
@@ -1023,7 +1024,7 @@ class PurchasingReturnWithItems(PurchasingReturn):
 class BarcodeValidationRequest(BaseModel):
     barcode: str = Field(..., min_length=1, max_length=255)
     grn_id: int = Field(..., ge=1, le=2_147_483_647)
-    branch_code: str = Field(..., min_length=1, max_length=200)
+    branch_code: str = Field(MAIN_SITE, min_length=1, max_length=200)
 
 class BarcodeValidationResponse(BaseModel):
     valid: bool
@@ -1107,7 +1108,7 @@ class GoodReceivedNoteBase(BaseModel):
     vehicle_no: Optional[str] = Field(default=None, max_length=50)
     received_by: Optional[str] = Field(default=None, max_length=200)  # defaults to the posting user
     remark: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     good_received_locations_id: int
     purchasingorders_id: int
 
@@ -1266,7 +1267,7 @@ class GoodReceivedItemBase(BaseModel):
     quantity: int = Field(default=1, ge=1)
     batch_no: Optional[str] = Field(default=None, max_length=100)
     expiry_date: Optional[date] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     active: bool = True
     purchasing_order_items_id: int
 
@@ -1369,7 +1370,7 @@ class SupplierCreditsSettleTransaction(SupplierCreditsSettleTransactionBase, Tij
 
 class SupplierCreditsSettleBase(BaseModel):
     supplier_credits_settle_no: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     suppliers_id: int
 
 class SupplierCreditsSettleCreate(SupplierCreditsSettleBase):
@@ -1396,7 +1397,7 @@ class SupplierCreditsSettleWithTransactions(SupplierCreditsSettle):
     transactions: List[SupplierCreditsSettleTransaction] = []
 
 class DailyPOLimitCheck(BaseModel):
-    branch_code: str
+    branch_code: str = MAIN_SITE
     date: date
     count: int
     limit: int
@@ -1442,7 +1443,7 @@ class SupplierPaymentBase(BaseModel):
     payment_amount: Decimal
     reference_number: Optional[str] = None
     bank_name: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     payment_for: str 
     invoice_reference: Optional[str] = None
     remarks: Optional[str] = None
@@ -1522,7 +1523,7 @@ class SupplierAdvancePaymentBase(BaseModel):
     original_amount: Decimal  # Original advance amount
     reference_number: Optional[str] = None
     bank_name: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     remarks: Optional[str] = None
 
 
@@ -1690,7 +1691,7 @@ class SupplierOutstandingDocItem(BaseModel):
     due_date: str
     days_overdue: int
     is_overdue: bool
-    branch_code: str
+    branch_code: str = MAIN_SITE
 
 
 class SupplierOutstandingDocSummary(BaseModel):

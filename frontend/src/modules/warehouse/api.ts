@@ -35,10 +35,8 @@ export const errorAlreadyToasted = (error: unknown): boolean => {
 // Item Transfer Notes API
 export const transferNotesApi = {
   getAll: async (params?: {
-    branch_code?: string;
     from_location_id?: number;
     to_location_id?: number;
-    to_location_branch?: string;
     date_from?: string;
     date_to?: string;
     skip?: number;
@@ -127,7 +125,6 @@ export const transferNoteItemsApi = {
 export const receiveNotesApi = {
   getAll: async (params?: {
     approved_status?: number;
-    to_location_branch?: string;
     skip?: number;
     limit?: number;
   }) => {
@@ -183,6 +180,11 @@ export const transferWorkflowApi = {
     const response = await apiClient.post<ItemTransferNote>(
       `/warehouse/transfer-notes/${transferNoteId}/dispatch`
     );
+    return response.data;
+  },
+
+  submit: async (transferNoteId: number) => {
+    const response = await apiClient.post<ItemTransferNote>(`/warehouse/transfer-notes/${transferNoteId}/submit`);
     return response.data;
   },
 

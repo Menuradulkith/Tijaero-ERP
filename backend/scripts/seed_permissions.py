@@ -51,9 +51,10 @@ def seed_permissions():
         {"name": "create_quotations", "resource": "quotations", "action": "create", "description": "Create quotations"},
         {"name": "update_quotations", "resource": "quotations", "action": "update", "description": "Update quotations"},
         {"name": "delete_quotations", "resource": "quotations", "action": "delete", "description": "Delete quotations"},
+        # Customer Approvals
+        {"name": "view_customer_approvals", "resource": "customer_approvals", "action": "view", "description": "View customer approvals"},
+        {"name": "approve_customer_approvals", "resource": "customer_approvals", "action": "approve", "description": "Approve/reject customers"},
         # Quotation Approvals
-        {"name": "view_quotation_approvals", "resource": "quotation_approvals", "action": "view", "description": "View quotation approvals"},
-        {"name": "approve_quotation_approvals", "resource": "quotation_approvals", "action": "approve", "description": "Approve/reject quotations"},
         # Sales Orders
         {"name": "view_sales_orders", "resource": "sales_orders", "action": "view", "description": "View sales orders"},
         {"name": "create_sales_orders", "resource": "sales_orders", "action": "create", "description": "Create sales orders"},
@@ -80,14 +81,6 @@ def seed_permissions():
         {"name": "create_gift_vouchers", "resource": "gift_vouchers", "action": "create", "description": "Create gift vouchers"},
         {"name": "update_gift_vouchers", "resource": "gift_vouchers", "action": "update", "description": "Update gift vouchers"},
         {"name": "delete_gift_vouchers", "resource": "gift_vouchers", "action": "delete", "description": "Delete gift vouchers"},
-        # Agent Commissions
-        {"name": "view_agent_commissions", "resource": "agent_commissions", "action": "view", "description": "View agent commissions"},
-        {"name": "create_agent_commissions", "resource": "agent_commissions", "action": "create", "description": "Create agent commissions"},
-        {"name": "update_agent_commissions", "resource": "agent_commissions", "action": "update", "description": "Update agent commissions"},
-        {"name": "delete_agent_commissions", "resource": "agent_commissions", "action": "delete", "description": "Delete agent commissions"},
-        # Commission Approvals (Sales)
-        {"name": "view_commission_approvals", "resource": "commission_approvals", "action": "view", "description": "View commission approvals"},
-        {"name": "approve_commission_approvals", "resource": "commission_approvals", "action": "approve", "description": "Approve/reject commission requests"},
         # Sales Settings
         {"name": "view_sales_settings", "resource": "sales_settings", "action": "view", "description": "View sales settings"},
         {"name": "update_sales_settings", "resource": "sales_settings", "action": "update", "description": "Update sales settings"},
@@ -245,13 +238,6 @@ def seed_permissions():
         # Bank Transfer Verify
         {"name": "view_bank_transfer_verify", "resource": "bank_transfer_verify", "action": "view", "description": "View bank transfer verifications"},
         {"name": "approve_bank_transfer_verify", "resource": "bank_transfer_verify", "action": "approve", "description": "Verify/approve bank transfers"},
-        # Commission Payments
-        {"name": "view_commission_payments", "resource": "commission_payments", "action": "view", "description": "View commission payments"},
-        {"name": "create_commission_payments", "resource": "commission_payments", "action": "create", "description": "Create commission payments"},
-        {"name": "update_commission_payments", "resource": "commission_payments", "action": "update", "description": "Update commission payments"},
-        # Commission Payment Approvals
-        {"name": "view_commission_payment_approvals", "resource": "commission_payment_approvals", "action": "view", "description": "View commission payment approvals"},
-        {"name": "approve_commission_payment_approvals", "resource": "commission_payment_approvals", "action": "approve", "description": "Approve/reject commission payments"},
 
         # ══════════════════════════════════════════════════════════════
         # HR — per sub-page
@@ -283,6 +269,7 @@ def seed_permissions():
         {"name": "view_hr_sales_commissions", "resource": "hr_sales_commissions", "action": "view", "description": "View HR sales commissions"},
         {"name": "create_hr_sales_commissions", "resource": "hr_sales_commissions", "action": "create", "description": "Create HR sales commissions"},
         {"name": "update_hr_sales_commissions", "resource": "hr_sales_commissions", "action": "update", "description": "Update HR sales commissions"},
+        {"name": "approve_hr_sales_commissions", "resource": "hr_sales_commissions", "action": "approve", "description": "Approve/reject HR sales commissions"},
         # Reimbursements
         {"name": "view_reimbursements", "resource": "reimbursements", "action": "view", "description": "View reimbursements"},
         {"name": "create_reimbursements", "resource": "reimbursements", "action": "create", "description": "Create reimbursements"},
@@ -425,11 +412,9 @@ def seed_permissions():
         {"name": "generate_reporting_warehouse", "resource": "reporting_warehouse", "action": "generate", "description": "Generate warehouse reports"},
         {"name": "view_reporting_support", "resource": "reporting_support", "action": "view", "description": "View support reports"},
         {"name": "generate_reporting_support", "resource": "reporting_support", "action": "generate", "description": "Generate support reports"},
-        {"name": "view_reporting_branch_summary", "resource": "reporting_branch_summary", "action": "view", "description": "View branch summary reports"},
-        {"name": "generate_reporting_branch_summary", "resource": "reporting_branch_summary", "action": "generate", "description": "Generate branch summary reports"},
 
         # ══════════════════════════════════════════════════════════════
-        # ADMINISTRATION — Users, Groups, Branches, Settings, Common
+        # ADMINISTRATION — Users, Groups, Settings, Common
         # ══════════════════════════════════════════════════════════════
         # User management
         {"name": "view_users", "resource": "users", "action": "view", "description": "View user accounts"},
@@ -441,11 +426,6 @@ def seed_permissions():
         {"name": "create_groups", "resource": "groups", "action": "create", "description": "Create groups and roles"},
         {"name": "update_groups", "resource": "groups", "action": "update", "description": "Update groups and roles"},
         {"name": "delete_groups", "resource": "groups", "action": "delete", "description": "Delete groups and roles"},
-        # Branches
-        {"name": "view_branches", "resource": "branches", "action": "view", "description": "View branches"},
-        {"name": "create_branches", "resource": "branches", "action": "create", "description": "Create branches"},
-        {"name": "update_branches", "resource": "branches", "action": "update", "description": "Update branches"},
-        {"name": "delete_branches", "resource": "branches", "action": "delete", "description": "Delete branches"},
         # Common / Reference Data
         {"name": "view_common", "resource": "common", "action": "view", "description": "View reference data"},
         {"name": "create_common", "resource": "common", "action": "create", "description": "Create reference data"},
@@ -512,15 +492,13 @@ def seed_permissions():
                 "view_sales_dashboard",
                 "view_customers", "create_customers", "update_customers", "delete_customers",
                 "view_quotations", "create_quotations", "update_quotations", "delete_quotations",
-                "view_quotation_approvals", "approve_quotation_approvals",
+                "view_customer_approvals", "approve_customer_approvals",
                 "view_sales_orders", "create_sales_orders", "update_sales_orders", "delete_sales_orders",
                 "view_so_approvals", "approve_so_approvals",
                 "view_sales_returns", "create_sales_returns", "update_sales_returns", "delete_sales_returns",
                 "view_sales_return_approvals", "approve_sales_return_approvals",
                 "view_coupons", "create_coupons", "update_coupons", "delete_coupons",
                 "view_gift_vouchers", "create_gift_vouchers", "update_gift_vouchers", "delete_gift_vouchers",
-                "view_agent_commissions", "create_agent_commissions", "update_agent_commissions", "delete_agent_commissions",
-                "view_commission_approvals", "approve_commission_approvals",
                 "view_sales_settings", "update_sales_settings",
                 "view_sales_track",
                 # Cross-module view access
@@ -537,7 +515,6 @@ def seed_permissions():
                 "view_sales_dashboard",
                 "view_customers", "create_customers",
                 "view_quotations", "create_quotations",
-                "view_quotation_approvals",
                 "view_sales_orders", "create_sales_orders",
                 "view_sales_returns", "create_sales_returns",
                 "view_sales_track",
@@ -610,8 +587,7 @@ def seed_permissions():
                 "view_payment_approvals", "approve_payment_approvals",
                 "view_expense_approvals", "approve_expense_approvals",
                 "view_bank_transfer_verify", "approve_bank_transfer_verify",
-                "view_commission_payments", "create_commission_payments", "update_commission_payments",
-                "view_commission_payment_approvals", "approve_commission_payment_approvals",
+                "approve_hr_sales_commissions",
                 # Cross-module view access
                 "view_sales_dashboard", "view_sales_orders",
                 "view_purchasing_dashboard", "view_purchase_orders",
@@ -642,7 +618,6 @@ def seed_permissions():
                 "view_general_ledger",
                 "view_accounting_periods",
                 "view_cash_flow",
-                "view_commission_payments",
                 # Cross-module view
                 "view_sales_dashboard", "view_sales_orders",
                 "view_purchasing_dashboard", "view_purchase_orders",
@@ -746,14 +721,14 @@ def seed_permissions():
             ),
         },
         {
-            "name": "Branch Manager",
-            "description": "View dashboards, sales, purchasing, warehouse for their branch",
+            "name": "Manager",
+            "description": "View dashboards, sales, purchasing, warehouse",
             "permissions": perms(
                 # Sales (view + create + approve)
                 "view_sales_dashboard",
                 "view_customers", "create_customers",
                 "view_quotations", "create_quotations",
-                "view_quotation_approvals", "approve_quotation_approvals",
+                "view_customer_approvals", "approve_customer_approvals",
                 "view_sales_orders", "create_sales_orders",
                 "view_so_approvals", "approve_so_approvals",
                 "view_sales_returns",
@@ -787,9 +762,9 @@ def seed_permissions():
             "permissions": perms(
                 "view_dashboard",
                 # Sales
-                "view_sales_dashboard", "view_customers", "view_quotations", "view_quotation_approvals",
+                "view_sales_dashboard", "view_customers", "view_quotations",
                 "view_sales_orders", "view_so_approvals", "view_sales_returns", "view_sales_return_approvals",
-                "view_coupons", "view_gift_vouchers", "view_agent_commissions", "view_commission_approvals",
+                "view_coupons", "view_gift_vouchers",
                 "view_sales_settings", "view_sales_track",
                 # Purchasing
                 "view_purchasing_dashboard", "view_suppliers", "view_purchase_orders", "view_po_approvals",
@@ -804,7 +779,6 @@ def seed_permissions():
                 "view_chart_of_accounts", "view_journal_entries", "view_general_ledger",
                 "view_accounting_periods", "view_cash_flow",
                 "view_payment_approvals", "view_expense_approvals", "view_bank_transfer_verify",
-                "view_commission_payments", "view_commission_payment_approvals",
                 # HR
                 "view_hr_dashboard", "view_salary_profiles", "view_deductions",
                 "view_payroll", "view_payroll_processing", "view_payroll_approvals",
@@ -821,7 +795,7 @@ def seed_permissions():
                 # Reporting
                 "view_reporting_dashboard", "view_reporting_sales", "view_reporting_finance",
                 "view_reporting_inventory", "view_reporting_hr",
-                "view_reporting_warehouse", "view_reporting_support", "view_reporting_branch_summary",
+                "view_reporting_warehouse", "view_reporting_support",
             ),
         },
     ]

@@ -1,5 +1,5 @@
 /**
- * "New Stock Count" dialog: branch (required), optional location and item category,
+ * "New Stock Count" dialog: optional location and item category,
  * remark. On success the caller opens the new count's sheet.
  */
 import { handleApiError } from "@/components/tijaero";
@@ -25,14 +25,11 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onCreated: (count: StockCount) => void;
-  /** Branch to preselect (the list's branch filter or the user's branch). */
-  defaultBranchCode?: string;
 }
 
-export default function NewStockCountDialog({ open, onClose, onCreated, defaultBranchCode }: Props) {
-  const { filteredBranches, filteredLocations, isLoading: isLoadingRef } = useReferenceData(["branches", "locations"]);
-  const branches = filteredBranches || [];
-  const allLocations = filteredLocations || [];
+export default function NewStockCountDialog({ open, onClose, onCreated }: Props) {
+  const { data: refData, isLoading: isLoadingRef } = useReferenceData(["locations"]);
+  const locations = refData?.locations || [];
 
   const { data: categories = [], isLoading: isLoadingCategories } = useQuery({
     queryKey: ["materialCategories", "active"],
@@ -41,7 +38,6 @@ export default function NewStockCountDialog({ open, onClose, onCreated, defaultB
     enabled: open,
   });
 
-  const [branch, setBranch] = useState("");
   const [locationId, setLocationId] = useState<number | null>(null);
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [remark, setRemark] = useState("");
@@ -50,19 +46,15 @@ export default function NewStockCountDialog({ open, onClose, onCreated, defaultB
   // Fresh form each time the dialog opens.
   useEffect(() => {
     if (!open) return;
-    setBranch(defaultBranchCode || "");
     setLocationId(null);
     setCategoryId(null);
     setRemark("");
     setError("");
-  }, [open, defaultBranchCode]);
-
-  const locations = branch ? allLocations.filter((l) => l.branch_code === branch) : [];
+  }, [open]);
 
   const createMutation = useMutation({
     mutationFn: () =>
       stockCountApi.create({
-        branch_code: branch,
         location_id: locationId,
         category_id: categoryId,
         remark: remark.trim() || null,
@@ -72,7 +64,7 @@ export default function NewStockCountDialog({ open, onClose, onCreated, defaultB
   });
 
   const submit = () => {
-    if (!branch || createMutation.isPending) return;
+    if (createMutation.isPending) return;
     setError("");
     createMutation.mutate();
   };
@@ -83,32 +75,19 @@ export default function NewStockCountDialog({ open, onClose, onCreated, defaultB
       <DialogContent dividers>
         <Stack spacing={2}>
           <Typography variant="body2" color="text.secondary">
-            The count sheet lists every item on hand in the branch (or the chosen location / category) with its
-            system quantity. Enter what you count, then post the count to adjust stock.
+            The count sheet lists every item on hand (or only the chosen location / category) with its system
+            quantity. Enter what you count, then post the count to adjust stock.
           </Typography>
-          <Autocomplete
-            size="small"
-            options={branches}
-            getOptionLabel={(o) => o.branch_name || o.branch_code || ""}
-            value={branches.find((b) => b.branch_code === branch) || null}
-            onChange={(_, v) => {
-              setBranch(v?.branch_code || "");
-              setLocationId(null);
-            }}
-            renderInput={(params) => <TextField {...params} label="Branch" required />}
-            noOptionsText={isLoadingRef ? "Loading..." : "No branches found"}
-          />
           <Autocomplete
             size="small"
             options={locations}
             getOptionLabel={(o) => o.name || ""}
             value={locations.find((l) => l.id === locationId) || null}
             onChange={(_, v) => setLocationId(v ? v.id : null)}
-            disabled={!branch}
             renderInput={(params) => (
               <TextField {...params} label="Location" placeholder="All locations" InputLabelProps={{ ...params.InputLabelProps, shrink: true }} />
             )}
-            noOptionsText={isLoadingRef ? "Loading..." : "No locations in this branch"}
+            noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
           />
           <Autocomplete
             size="small"
@@ -137,7 +116,7 @@ export default function NewStockCountDialog({ open, onClose, onCreated, defaultB
         <Button onClick={onClose} disabled={createMutation.isPending}>
           Cancel
         </Button>
-        <Button variant="contained" onClick={submit} disabled={!branch || createMutation.isPending}>
+        <Button variant="contained" onClick={submit} disabled={createMutation.isPending}>
           {createMutation.isPending ? "Creating..." : "Create"}
         </Button>
       </DialogActions>

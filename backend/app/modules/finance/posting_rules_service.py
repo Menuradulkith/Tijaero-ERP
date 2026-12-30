@@ -61,7 +61,7 @@ class PostingRuleService:
                 "group": t.group,
                 "description": t.description,
                 "account_types": list(t.account_types),
-                "control_types": list(t.control_types),
+                "control_types": [c for c in t.control_types if c != CONTROL_BRANCH],
                 "default_account": _account_ref(defaults.get(t.default_account))
                 or {"id": None, "account_code": t.default_account, "account_name": "(missing from chart of accounts)"},
                 "is_customized": rule is not None,
@@ -74,11 +74,10 @@ class PostingRuleService:
                 "notes": rule.notes if rule else None,
                 "updated_at": rule.updated_at if rule else None,
             })
-        branches = self.db.query(Branch.branch_code, Branch.branch_name).filter(Branch.active.is_(True)).order_by(Branch.branch_name).all()
         return schemas.PostingRuleSetup(
             posting_types=items,
-            control_types=[{"code": c, **v} for c, v in CONTROL_TYPES.items()],
-            branches=[{"value": b.branch_code, "label": b.branch_name} for b in branches],
+            control_types=[{"code": c, **v} for c, v in CONTROL_TYPES.items() if c != CONTROL_BRANCH],
+            branches=[],
             expense_categories=[
                 {
                     "value": key,
@@ -121,7 +120,7 @@ class PostingRuleService:
         if control not in ptype.control_types:
             raise _bad(f"{ptype.name} cannot be split by {CONTROL_TYPES.get(control, {}).get('name', control)}.")
         if control == CONTROL_NONE and data.details:
-            raise _bad("Remove the per-branch / per-category accounts, or choose how to split them.")
+            raise _bad("Remove the per-category accounts, or choose how to split them.")
         if data.account_id is None and not data.details:
             raise _bad("Choose an account, or reset the posting to its default.")
 
@@ -137,7 +136,7 @@ class PostingRuleService:
             if control == CONTROL_EXPENSE_CATEGORY:
                 value = normalize_expense_category(value)
             if not value:
-                raise _bad("Every row needs a branch or category.")
+                raise _bad("Every row needs a category.")
             if valid_values is not None and value not in valid_values:
                 raise _bad(f"Unknown branch {value}.")
             if value in details:

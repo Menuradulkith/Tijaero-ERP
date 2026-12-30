@@ -1,4 +1,5 @@
 import {
+  TEditButton,
   TChip,
   handleApiError,
   showErrorToast,
@@ -18,7 +19,6 @@ import { usePermission } from "@/auth/permissions";
 import BusinessIcon from "@mui/icons-material/Business";
 import CreditCardIcon from "@mui/icons-material/CreditCard";
 import AddIcon from "@mui/icons-material/Add";
-import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
@@ -390,11 +390,7 @@ export default function CompanySettingsPage() {
         headerAlign: "center",
         renderCell: (params: GridRenderCellParams<PaymentCard>) => (
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%" }}>
-            <Tooltip title="Edit">
-              <IconButton size="small" onClick={() => handleOpenEditCard(params.row)}>
-                <EditIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
+            <TEditButton onClick={() => handleOpenEditCard(params.row)} />
           </Box>
         ),
       },
@@ -482,11 +478,7 @@ export default function CompanySettingsPage() {
         renderCell: (params: GridRenderCellParams<Currency>) => (
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", gap: 0.5 }}>
             {canUpdate && (
-            <Tooltip title="Edit">
-              <IconButton size="small" onClick={() => handleOpenEditCurrency(params.row)}>
-                <EditIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
+            <TEditButton onClick={() => handleOpenEditCurrency(params.row)} />
             )}
             {canUpdate && (
             <Tooltip title={params.row.code === activeCurrencyCode ? "Cannot delete the active currency" : "Delete"}>

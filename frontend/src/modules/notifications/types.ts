@@ -1,5 +1,5 @@
 /**
- * Notification system types (user-based + branch-based delivery).
+ * Notification system types (user-based delivery).
  *
  * `id` is the per-user *recipient* id — it is what the client uses to mark a
  * notification read or delete it, so each user only ever acts on their own copy.
@@ -30,7 +30,6 @@ export interface AppNotification {
   category: NotificationCategory | string;
   action_url?: string | null;
   extra_data?: Record<string, unknown> | null;
-  branch_code?: string | null;
   is_read: boolean;
   created_date: string;
   read_date?: string | null;
@@ -51,6 +50,5 @@ export interface NotificationCreate {
   action_url?: string;
   extra_data?: Record<string, unknown>;
   user_ids?: number[];
-  branch_codes?: string[];
   broadcast?: boolean;
 }

@@ -115,19 +115,10 @@ class TestCustomerFindings:
         text = superclient.get(f"{C}/export-csv").text
         header = text.splitlines()[0]
         for col in ("Customer No", "Bank Account Name", "Bank Name", "Bank Account No", "Bank Branch",
-                    "Bank Branch Code", "Bank SWIFT Code", "Billing Country", "Shipping Country", "Currency"):
+                    "Bank Branch Code", "Bank SWIFT Code", "Billing Address", "Shipping Address", "Warehouse Address", "Agent", "Currency"):
             assert col in header
         assert header.split(",")[0] == "Title" and header.split(",")[23] == "Updated At"
         assert "QAQAQAQA" in text
-
-    def test_business_to_individual_with_contacts_is_400(self, superclient):  # #14
-        c = superclient.post(f"{C}/", json=_cust(customer_type="business", company_name=f"QA Co {_u()}",
-                                                 title=None, gender=None, civil_status=None, no_of_kids=None)).json()
-        assert superclient.post(f"{C}/{c['id']}/contact-persons",
-                                json={"title": "Mr", "full_name": "QA P", "phone": "+94771234500"}).status_code == 201
-        r = superclient.put(f"{C}/{c['id']}", json={"customer_type": "individual", "title": "Mr", "gender": "m",
-                                                    "civil_status": "single", "no_of_kids": "0"})
-        assert r.status_code == 400 and "contact persons" in r.json()["detail"]
 
 
 class TestCrossCutting:

@@ -8,7 +8,6 @@
  * <TFilterBar
  *   filters={[
  *     { key: "status", label: "Status", type: "select", options: statusOptions },
- *     { key: "branch", label: "Branch", type: "text" },
  *     { key: "dateFrom", label: "From Date", type: "date" },
  *   ]}
  *   values={filterValues}

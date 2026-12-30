@@ -373,4 +373,4 @@ class TestProductPriceValidation:
                 ),
                 user_id=1,
             )
-        assert exc.value.status_code == 400
+        assert exc.value.status_code == 409

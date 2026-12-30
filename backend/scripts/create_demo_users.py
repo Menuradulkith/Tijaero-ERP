@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Create demo users with different roles and branch assignments
+Create demo users with different roles
 """
 import sys
 from datetime import date
@@ -8,7 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.auth.models import Branch, Group, User
+from app.auth.models import Group, User
+from app.common.site import main_branch
 from app.core.security import get_password_hash
 
 # Import init_db first to ensure all models are registered
@@ -24,16 +25,6 @@ def create_demo_users():
         print("=" * 60)
         print("Creating Demo Users")
         print("=" * 60)
-
-        # Get branches
-        branches = db.query(Branch).all()
-        if not branches:
-            print("\n❌ No branches found. Please create branches first.")
-            return
-
-        print(f"\n📍 Found {len(branches)} branches")
-        for branch in branches[:3]:
-            print(f"   - {branch.branch_name} ({branch.branch_code})")
 
         # Get groups/roles
         groups = db.query(Group).all()
@@ -55,9 +46,8 @@ def create_demo_users():
                 "first_name": "John",
                 "last_name": "Manager",
                 "employee_id": "EMP001",
-                "occupation": "Branch Manager",
-                "role": "Branch Manager",
-                "branches": [0],  # First branch
+                "occupation": "Manager",
+                "role": "Manager",
             }
         ]
 
@@ -126,10 +116,7 @@ def create_demo_users():
             if not existing_employee:
                 employee.user_id = user.id
 
-            # Assign branches
-            for branch_idx in user_data["branches"]:
-                if branch_idx < len(branches):
-                    user.branches.append(branches[branch_idx])
+            user.branches.append(main_branch(db))
 
             # Assign role
             role_name = user_data["role"]
@@ -139,17 +126,11 @@ def create_demo_users():
             db.commit()
 
             # Print success
-            branch_names = [
-                branches[idx].branch_code
-                for idx in user_data["branches"]
-                if idx < len(branches)
-            ]
             print(f"\n✅ Created: {user_data['username']}")
             print(f"   Name: {user_data['first_name']} {user_data['last_name']}")
             print(f"   Email: {user_data['email']}")
             print(f"   Password: {user_data['password']}")
             print(f"   Role: {user_data['role']}")
-            print(f"   Branches: {', '.join(branch_names)}")
             print(f"   Employee ID: {user_data['employee_id']}")
 
             created_count += 1
@@ -175,7 +156,7 @@ def create_demo_users():
         print("   Login with any of the credentials above")
 
         print("\n👥 User Roles:")
-        print("   - Branch Manager: Full branch operations")
+        print("   - Manager: Full operations")
         print("   - Sales Staff: Customer and sales operations")
         print("   - Inventory Manager: Stock and purchasing")
         print("   - Cashier: Sales and payments")

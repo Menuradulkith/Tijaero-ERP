@@ -16,11 +16,10 @@ interface Props {
   params: ReportParam[];
   values: ParamValues;
   onChange: (values: ParamValues) => void;
-  branches: Option[];
 }
 
 /** Filter form generated from a report's parameter definitions. */
-export default function ReportParamsForm({ params, values, onChange, branches }: Props) {
+export default function ReportParamsForm({ params, values, onChange }: Props) {
   const set = (key: string, value: ParamValues[string]) => onChange({ ...values, [key]: value });
 
   return (
@@ -65,9 +64,6 @@ export default function ReportParamsForm({ params, values, onChange, branches }:
               />
             );
           case "select":
-          case "branch": {
-            const options = p.type === "branch" ? branches : p.options;
-            const emptyLabel = p.type === "branch" ? (branches.length > 1 ? "All my branches" : "—") : "Any";
             return (
               <FormControl key={p.key} size="small">
                 <InputLabel shrink>{label}</InputLabel>
@@ -78,8 +74,8 @@ export default function ReportParamsForm({ params, values, onChange, branches }:
                   value={(value as string) ?? ""}
                   onChange={(e) => set(p.key, e.target.value || null)}
                 >
-                  {!p.required && <MenuItem value="">{emptyLabel}</MenuItem>}
-                  {options.map((o) => (
+                  {!p.required && <MenuItem value="">Any</MenuItem>}
+                  {p.options.map((o) => (
                     <MenuItem key={o.value} value={o.value}>
                       {o.label}
                     </MenuItem>
@@ -87,7 +83,6 @@ export default function ReportParamsForm({ params, values, onChange, branches }:
                 </Select>
               </FormControl>
             );
-          }
           case "customer":
           case "supplier":
           case "product":

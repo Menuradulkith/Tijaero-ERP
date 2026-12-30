@@ -377,7 +377,6 @@ def seed_customers():
                 credit_days=credit_days,
                 max_credit_limit=float(max_credit),
                 active=True,
-                is_customer_agent=False,
                 date_joined=datetime.now(),
                 country_id=country.id,
             ))
@@ -398,7 +397,6 @@ def seed_customers():
                 credit_days=credit_days,
                 max_credit_limit=float(max_credit),
                 active=True,
-                is_customer_agent=False,
                 date_joined=datetime.now(),
                 country_id=country.id,
             ))
@@ -489,7 +487,6 @@ def seed_customers():
                 credit_days=30,
                 max_credit_limit=1000.00,
                 active=True,
-                is_customer_agent=False,
                 date_joined=datetime.now(),
                 
                 # Optional
@@ -518,7 +515,6 @@ def seed_customers():
                 credit_days=60,
                 max_credit_limit=50000.00,
                 active=True,
-                is_customer_agent=False, # Not an agent
                 date_joined=datetime.now(),
                 
                 country_id=country.id if country else None
@@ -527,35 +523,6 @@ def seed_customers():
             db.flush()
         else:
              print(f"   Customer exists: {biz_name}")
-
-        # 3. Agent Customer
-        print("🕵️ Checking agent customers...")
-        agent_name = "Agent Smith"
-        agent = db.query(Customer).filter(Customer.customer_name == agent_name).first()
-        
-        if not agent:
-            print(f"   Creating agent customer: {agent_name}")
-            agent = Customer(
-                title="Mr",
-                customer_name=agent_name,
-                mobile_contact_number="555-0007",
-                email="agent.smith@matrix.com",
-                
-                gender="Male",
-                civil_status="Single",
-                no_of_kids="0",
-                credit_days=45,
-                max_credit_limit=10000.00,
-                active=True,
-                is_customer_agent=True, # THIS IS THE KEY
-                date_joined=datetime.now(),
-                
-                country_id=country.id if country else None
-            )
-            db.add(agent)
-            db.flush()
-        else:
-             print(f"   Customer exists: {agent_name}")
 
         db.commit()
         print("✅ Customer seeding completed successfully!")

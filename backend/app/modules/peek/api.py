@@ -176,7 +176,7 @@ def _quotation(db: Session, user: User, rid: int) -> dict:
     detail = qs.SalesQuoteWithItems.model_validate(quote).model_dump(mode="json")
     if not show_pricing:
         for field in ("total_amount", "discount_type", "discount_value", "tax_mode", "tax_rate",
-                      "advance_payment_id", "advance_amount"):
+                      "payment_term_days", "advance_payment_id", "advance_amount"):
             detail.pop(field, None)
         for item in detail["items"]:
             for field in ("selling_price", "minimum_selling_price", "discount_percentage"):
@@ -211,7 +211,7 @@ def _customer(db: Session, user: User, rid: int) -> dict:
     and registration numbers only for users who hold customers:view."""
     from app.modules.customers import schemas as cs
     from app.modules.customers.models import Customer
-    from app.modules.customers.service import CustomerContactPersonService, customer_service
+    from app.modules.customers.service import customer_service
 
     if not db.query(Customer.id).filter(Customer.id == rid).first():
         return {}
@@ -231,13 +231,9 @@ def _customer(db: Session, user: User, rid: int) -> dict:
         "kind": "customer",
         "title": name,
         "subtitle": customer.customer_no,
-        "status": "active" if getattr(customer, "active", True) else "inactive",
+        "status": "pending_approval" if customer.pending_approval else "draft" if customer.is_draft else "active" if customer.active else "inactive",
         "customer": detail,
         "show_sensitive": show_sensitive,
-        "contact_persons": [
-            cs.CustomerContactPerson.model_validate(c).model_dump(mode="json")
-            for c in CustomerContactPersonService().list_contacts(db, rid)
-        ],
         "fields": [],
     }
 

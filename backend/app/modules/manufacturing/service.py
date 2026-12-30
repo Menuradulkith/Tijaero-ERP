@@ -61,13 +61,14 @@ from app.modules.manufacturing.items import (
 from app.modules.materials.models import Material
 from app.modules.products.models import Product
 from app.modules.purchasing.items import stock_product_for_material
+from app.common.site import doc_prefix
 
 D = Decimal
 CENT = D("0.01")
 OPEN_STATUSES = (PS.DRAFT, PS.RELEASED, PS.IN_PROGRESS)
 ACTIVE_STATUSES = (PS.RELEASED, PS.IN_PROGRESS)
 OPEN_PO_STATUSES = (
-    PurchaseOrderStatus.PENDING_APPROVAL, PurchaseOrderStatus.PENDING,
+    PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.PENDING_APPROVAL, PurchaseOrderStatus.PENDING,
     PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.PARTIALLY_COMPLETED,
 )
 
@@ -321,14 +322,15 @@ class BOMService:
             raise _not_found("BOM")
         return bom
 
-    def rollup(self, bom: m.MfgBOM) -> dict:
-        """Cost of ``bom.output_quantity`` units at current component costs and work-center rates."""
+    def rollup(self, bom: m.MfgBOM, item_prices: Optional[dict] = None) -> dict:
+        """Cost of ``bom.output_quantity`` units at current component costs and work-center rates.
+        ``item_prices`` {material id: price} replaces the standard cost of those components."""
         out_qty = D(str(bom.output_quantity or 1))
         material = D("0")
         items = []
         manufactured = _active_bom_items(self.db, [i.material_id for i in bom.items])
         for i in bom.items:
-            cost = _part_cost(self.db, i)
+            cost = (item_prices or {}).get(i.material_id) or _part_cost(self.db, i)
             line = _money(D(str(i.quantity)) * (1 + D(str(i.scrap_pct or 0)) / 100) * cost)
             material += line
             items.append(dict(
@@ -927,7 +929,7 @@ class ProductionOrderService:
             self._check_location(data.location_id, data.branch_code)
         yy = str(tz.today().year)[-2:]
         order = m.MfgProductionOrder(
-            order_no=next_document_number(self.db, m.MfgProductionOrder.order_no, f"MO-{data.branch_code}-{yy}", 6),
+            order_no=next_document_number(self.db, m.MfgProductionOrder.order_no, f"{doc_prefix('MO', data.branch_code)}-{yy}", 6),
             material_id=material_id, product_id=product_id, bom_id=bom.id, branch_code=data.branch_code,
             location_id=data.location_id or self._default_location(data.branch_code),
             planned_quantity=data.planned_quantity, planned_start_date=data.planned_start_date,
@@ -1107,7 +1109,7 @@ class ProductionOrderService:
         got = units_in(taken)
         if got < qty:
             name = item_label(mat)
-            raise _bad(f"Not enough '{name}' in branch {order.branch_code}: {qty} needed, {got} available")
+            raise _bad(f"Not enough '{name}' in stock: {qty} needed, {got} available")
         # Issue cost of the lots actually taken (inventory/costing.py), read before they leave stock
         total = _money(rows_cost(self.db, taken))
         for row in taken:

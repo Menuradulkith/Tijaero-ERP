@@ -9,6 +9,7 @@ from . import models, schemas
 from app.core.concurrency import next_document_number
 from app.core import timezone as tz
 from app.common.enums import PurchaseOrderStatus
+from app.common.site import MAIN_SITE, doc_prefix
 
 class SupplierRepository:
     def __init__(self, db: Session):
@@ -523,11 +524,11 @@ class PurchasingOrderRepository:
     def __init__(self, db: Session):
         self.db = db
     
-    def get_next_po_number(self, branch_code: str = "HQ") -> str:
+    def get_next_po_number(self, branch_code: str = MAIN_SITE) -> str:
         """Generate next PO number: PO-BranchCode-YYXXXXXX with advisory lock"""
         year_yy = str(tz.year())[-2:]
-        branch = branch_code or "HQ"
-        prefix = f"PO-{branch}-{year_yy}"
+        branch = branch_code or MAIN_SITE
+        prefix = f"{doc_prefix('PO', branch)}-{year_yy}"
         return next_document_number(self.db, models.PurchasingOrder.purchasing_order_no, prefix)
     
     def create(
@@ -539,7 +540,7 @@ class PurchasingOrderRepository:
     ) -> models.PurchasingOrder:
         order_data = order.model_dump(exclude={'items'})
         # Server-side sequential number generation with branch code
-        branch_code = order_data.get('branch_code', 'HQ')
+        branch_code = order_data.get('branch_code', MAIN_SITE)
         order_data['purchasing_order_no'] = self.get_next_po_number(branch_code)
         # Treat 0 as NULL for optional FK fields
         if not order_data.get('second_suppliers_id'):
@@ -803,9 +804,9 @@ class PurchasingReturnRepository:
         year_yy = str(tz.year())[-2:]
         
         # Extract branch code with default
-        branch_code = branch_code or "HQ"
+        branch_code = branch_code or MAIN_SITE
         
-        prefix = f"PRN-{branch_code}-{year_yy}"
+        prefix = f"{doc_prefix('PRN', branch_code)}-{year_yy}"
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:prefix))"), {"prefix": prefix})
         last = (
             self.db.query(models.PurchasingReturn)
@@ -827,7 +828,7 @@ class PurchasingReturnRepository:
     def create(self, return_data: schemas.PurchasingReturnCreate) -> models.PurchasingReturn:
         return_dict = return_data.model_dump(exclude={'items'})
         # Server-side sequential number generation
-        branch_code = return_data.branch_code or "HQ"
+        branch_code = return_data.branch_code or MAIN_SITE
         return_dict['purchasing_return_no'] = self.get_next_return_number(branch_code)
         db_return = models.PurchasingReturn(**return_dict, added_date=tz.today())
         self.db.add(db_return)
@@ -863,11 +864,11 @@ class GoodReceivedNoteRepository:
     def __init__(self, db: Session):
         self.db = db
     
-    def get_next_grn_number(self, branch_code: str = "HQ") -> str:
+    def get_next_grn_number(self, branch_code: str = MAIN_SITE) -> str:
         """Generate next GRN number: GRN-BranchCode-YYXXXXXX with advisory lock"""
         year_yy = str(tz.year())[-2:]
-        branch = branch_code or "HQ"
-        prefix = f"GRN-{branch}-{year_yy}"
+        branch = branch_code or MAIN_SITE
+        prefix = f"{doc_prefix('GRN', branch)}-{year_yy}"
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:prefix))"), {"prefix": prefix})
         last = (
             self.db.query(models.GoodReceivedNote)
@@ -891,7 +892,7 @@ class GoodReceivedNoteRepository:
         if not grn_data.get('supplier_invoice_date'):
             grn_data['supplier_invoice_date'] = grn_data['good_received_date']
         # Server-side sequential number generation with branch code
-        branch_code = grn_data.get('branch_code', 'HQ')
+        branch_code = grn_data.get('branch_code', MAIN_SITE)
         grn_data['good_received_no'] = self.get_next_grn_number(branch_code)
         db_grn = models.GoodReceivedNote(
             **grn_data,

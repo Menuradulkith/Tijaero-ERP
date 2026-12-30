@@ -59,7 +59,7 @@ export default function EmployeeSelect(props: Props) {
           <Box>
             <Typography variant="body2">{labelOf(e)}</Typography>
             <Typography variant="caption" color="text.secondary">
-              {[e.designation_name, e.department_name, e.branch_code].filter(Boolean).join(" · ") || "No job details yet"}
+              {[e.designation_name, e.department_name].filter(Boolean).join(" · ") || "No job details yet"}
             </Typography>
           </Box>
         </Box>

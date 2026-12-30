@@ -24,7 +24,6 @@ import {
   TSearchField,
   TSearchBar,
 } from "@/components/tijaero";
-import { useReferenceData } from "@/hooks";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -47,7 +46,6 @@ import { useMemo, useState } from "react";
 type Voucher = {
   id: number;
   voucher_no: string;
-  branch_code: string;
   payee_name: string;
   amount: number;
   status: string;
@@ -74,7 +72,6 @@ const fmt = (v: number | string | null | undefined) =>
 
 export default function PaymentVouchersPage() {
   const canCreate = usePermission("payment_voucher", "create");
-  const { filteredBranches, defaultBranchCode } = useReferenceData();
 
   // UI State
   const [selectedVoucherId, setSelectedVoucherId] = useState<number | null>(null);
@@ -90,8 +87,6 @@ export default function PaymentVouchersPage() {
 
   // Form states
   const emptyForm = () => ({
-    // The user's own branch, or blank for all-branch users: never silently the first branch.
-    branch_code: defaultBranchCode ?? "",
     payee_name: "",
     amount: 0,
     payment_date: format(new Date(), "yyyy-MM-dd"),
@@ -117,8 +112,7 @@ export default function PaymentVouchersPage() {
     return mockVouchers.filter((voucher) => {
       const matchesSearch =
         voucher.voucher_no.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        voucher.payee_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        voucher.branch_code.toLowerCase().includes(searchTerm.toLowerCase());
+        voucher.payee_name.toLowerCase().includes(searchTerm.toLowerCase());
 
       const matchesStatus = !statusFilter || voucher.status === statusFilter;
 
@@ -173,7 +167,6 @@ export default function PaymentVouchersPage() {
     { field: "created_date", header: "Date", width: 120, type: "date" },
     { field: "payee_name", header: "Payee", minWidth: 180, flex: 1.4 },
     { field: "category", header: "Category", minWidth: 130, flex: 1 },
-    { field: "branch_code", header: "Branch", width: 120 },
     { field: "amount", header: "Amount", width: 130, type: "currency", align: "right", headerAlign: "right" },
     { field: "status", header: "Status", width: 120, type: "status", statusMap: "expenseStatus" },
   ];
@@ -188,20 +181,7 @@ export default function PaymentVouchersPage() {
   const createForm = (
     <>
       {notImplementedBanner}
-      <FormSection title="Voucher" columns={3}>
-        <TextField
-          label="Branch"
-          select
-          size="small"
-          value={formData.branch_code}
-          onChange={(e) => setFormData({ ...formData, branch_code: e.target.value })}
-        >
-          {filteredBranches.map((branch) => (
-            <MenuItem key={branch.branch_code} value={branch.branch_code}>
-              {branch.branch_name}
-            </MenuItem>
-          ))}
-        </TextField>
+      <FormSection title="Voucher" columns={2}>
         <TextField
           label="Payee Name"
           size="small"
@@ -257,7 +237,6 @@ export default function PaymentVouchersPage() {
       <FormSection title="Voucher Information" columns={3}>
         <TextField label="Voucher No" size="small" value={selectedVoucher.voucher_no} disabled />
         <TextField label="Date" size="small" value={selectedVoucher.created_date} disabled />
-        <TextField label="Branch" size="small" value={selectedVoucher.branch_code} disabled />
         <TextField label="Payee Name" size="small" value={selectedVoucher.payee_name} disabled />
         <TextField label="Amount" size="small" value={fmt(selectedVoucher.amount)} disabled />
         <TextField label="Category" size="small" value={selectedVoucher.category} disabled />

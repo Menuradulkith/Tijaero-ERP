@@ -2,7 +2,7 @@
  * DashboardHero - Modern gradient hero banner used across module dashboards.
  *
  * Inspired by Odoo / Zoho / Dynamics 365 ERP dashboards: gradient strip with
- * greeting, contextual subtitle, period selector, optional branch filter,
+ * greeting, contextual subtitle, period selector, 
  * refresh button, and a primary CTA. Designed to be consistent across the
  * Main, Sales, and Purchasing dashboards.
  */
@@ -32,11 +32,6 @@ const PERIOD_LABELS: Record<DashboardPeriod, string> = {
   year: "This Year",
 };
 
-interface BranchOption {
-  branch_code: string;
-  branch_name: string;
-}
-
 interface DashboardHeroProps {
   /** Eyebrow label above the title (e.g. "Sales Module") */
   eyebrow?: string;
@@ -50,10 +45,6 @@ interface DashboardHeroProps {
   period?: DashboardPeriod;
   onPeriodChange?: (period: DashboardPeriod) => void;
   periods?: DashboardPeriod[];
-  /** Optional branch filter */
-  branches?: BranchOption[];
-  branchValue?: string | null;
-  onBranchChange?: (branchCode: string | null) => void;
   /** Refresh handler */
   onRefresh?: () => void;
   isRefreshing?: boolean;
@@ -80,9 +71,6 @@ export default function DashboardHero({
   period,
   onPeriodChange,
   periods = ["today", "week", "month", "quarter", "year"],
-  branches,
-  branchValue,
-  onBranchChange,
   onRefresh,
   isRefreshing,
   primaryAction,
@@ -185,24 +173,6 @@ export default function DashboardHero({
           spacing={1.25}
           sx={{ flexShrink: 0 }}
         >
-          {branches && (
-            <Autocomplete
-              size="small"
-              options={branches}
-              getOptionLabel={(o) => `${o.branch_code} — ${o.branch_name}`}
-              value={branches.find((b) => b.branch_code === branchValue) || null}
-              onChange={(_, v) => onBranchChange?.(v?.branch_code || null)}
-              sx={{
-                minWidth: 240,
-                bgcolor: alpha("#ffffff", 0.95),
-                borderRadius: 2,
-                "& .MuiOutlinedInput-root": { borderRadius: 2 },
-              }}
-              renderInput={(p) => (
-                <TextField {...p} placeholder="All Branches" size="small" />
-              )}
-            />
-          )}
           {extra}
           {primaryAction}
           {onRefresh && (

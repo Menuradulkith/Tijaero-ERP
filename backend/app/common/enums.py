@@ -115,6 +115,7 @@ class ReturnReason(str, Enum):
 
 
 class PurchaseOrderStatus(str, Enum):
+    DRAFT = "draft"  # saved, not submitted for approval yet
     PENDING_APPROVAL = "pending_approval"
     PENDING = "pending"
     APPROVED = "approved"

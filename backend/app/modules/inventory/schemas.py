@@ -6,6 +6,7 @@ from decimal import Decimal
 from app.common.base_schemas import TijaeroBaseSchema
 from app.common.validators import warranty_months
 from app.common.enums import StockStatus, AssetStatus
+from app.common.site import MAIN_SITE
 
 
 class ProductBase(BaseModel):
@@ -29,7 +30,7 @@ class SalesStockBase(BaseModel):
     material_id: Optional[int] = None  # Item Catalog item this stock belongs to (central stock)
     # Required for serial-tracked products; None for batch/none lots.
     barcode: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     location_id: Optional[int] = None  # good_received_locations_id from GRN
     # None for manufactured stock (received from a production order, not a GRN)
     good_received_note_id: Optional[int] = None
@@ -131,7 +132,7 @@ class CompanyAssetBase(BaseModel):
     inventory_no: str
     item: str
     description: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     asigned_to: Optional[int] = None
     barcode: Optional[str] = None
     warranty_month: Optional[str] = None  # Warranty period from PO or entered in GRN
@@ -174,7 +175,7 @@ class ReclassifyResponse(BaseModel):
 class GRNStockItemCreate(BaseModel):
     product_id: int
     barcode: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     purchasing_order_items_id: int
     save_to_sales_stock: bool = False
     save_to_company_assets: bool = False

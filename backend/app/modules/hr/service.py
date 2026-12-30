@@ -243,7 +243,7 @@ class ReimbursementService:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This claim was just recorded; check the list before adding it again")
 
     def create_reimbursement(self, data: schemas.ReimbursementCreate, actor: User) -> schemas.Reimbursement:
-        """Create a reimbursement with line items and auto-create the approval request."""
+        """Create a draft reimbursement with line items; submit_reimbursement sends it for approval."""
         employee = _live_employee(self.db, data.employee_id)
         branch = self.db.query(Branch).filter(Branch.branch_code == data.branch_code).first()
         if not branch:
@@ -262,7 +262,7 @@ class ReimbursementService:
         db_reimbursement = Reimbursements(
             reimbursement_no=reimbursement_no, employee_id=data.employee_id, branch_code=data.branch_code, claim_date=data.claim_date,
             description=data.description, reimbursement_type=data.reimbursement_type, total_amount=total_amount,
-            status=DocumentStatus.PENDING, remark=data.remark,
+            status=DocumentStatus.DRAFT, remark=data.remark,
         )
         self.db.add(db_reimbursement)
         self.db.flush()
@@ -271,16 +271,42 @@ class ReimbursementService:
                 reimbursement_id=db_reimbursement.id, expense_type=item_data.expense_type, item_description=item_data.item_description,
                 amount=item_data.amount, receipt_date=item_data.receipt_date, receipt_number=item_data.receipt_number,
             ))
-        approval_record = approval_service.create_approval_request(
-            db=self.db, approval_type=ApprovalType.REIMBURSEMENT, reference_id=db_reimbursement.id, reference_no=reimbursement_no,
-            branch_code=data.branch_code, requested_by=actor.id, remarks=f"Reimbursement claim pending approval - {reimbursement_no}",
-            approval_group="reimbursement_approvers",
-        )
-        db_reimbursement.approval_id = approval_record.id
         _audit(self.db, actor.id, "create", "reimbursement", db_reimbursement.id, no=reimbursement_no, total=str(total_amount))
         self.db.commit()
         self.db.refresh(db_reimbursement)
         return self._to_response(db_reimbursement)
+
+    def _check_receipts_unused(self, r: Reimbursements) -> None:
+        """While a claim was rejected its receipts could be claimed elsewhere."""
+        lock_key(self.db, "reimbursement-create")
+        for item in r.items:
+            if not item.receipt_number:
+                continue
+            other = self.db.query(Reimbursements.reimbursement_no).join(ReimbursementItem, ReimbursementItem.reimbursement_id == Reimbursements.id).filter(
+                Reimbursements.id != r.id, Reimbursements.status.notin_(("rejected", "cancelled")), ReimbursementItem.amount == item.amount,
+                func.lower(func.btrim(ReimbursementItem.receipt_number)) == item.receipt_number.strip().lower()).first()
+            if other:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Receipt {item.receipt_number} is already claimed on {other[0]}")
+
+    def _request_approval(self, r: Reimbursements, user_id: int) -> None:
+        r.approval_id = approval_service.create_approval_request(
+            db=self.db, approval_type=ApprovalType.REIMBURSEMENT, reference_id=r.id, reference_no=r.reimbursement_no,
+            branch_code=r.branch_code, requested_by=user_id, remarks=f"Reimbursement claim pending approval - {r.reimbursement_no}",
+            approval_group="reimbursement_approvers",
+        ).id
+        r.status = DocumentStatus.PENDING
+        r.rejection_reason = None
+
+    def submit_reimbursement(self, reimbursement_id: int, actor: User) -> schemas.Reimbursement:
+        """Send a draft claim for approval."""
+        r = self._locked(reimbursement_id, actor)
+        if r.status != "draft":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Only a draft can be submitted for approval. Current status: {r.status}")
+        self._request_approval(r, actor.id)
+        _audit(self.db, actor.id, "submit", "reimbursement", r.id)
+        self.db.commit()
+        self.db.refresh(r)
+        return self._to_response(r)
 
     def get_reimbursement(self, reimbursement_id: int, actor: User) -> schemas.Reimbursement:
         reimbursement = self.db.query(Reimbursements).options(
@@ -312,10 +338,27 @@ class ReimbursementService:
 
     def update_reimbursement(self, reimbursement_id: int, data: schemas.ReimbursementUpdate, actor: User) -> schemas.Reimbursement:
         r = self._locked(reimbursement_id, actor)
-        if r.status not in ("pending",):
+        if r.status not in ("draft", "pending", "rejected"):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot edit reimbursement with status '{r.status}'")
-        for key, value in data.model_dump(exclude_unset=True).items():
+        # items, the date and the type are never emptied; the other fields can be
+        changes = {k: v for k, v in data.model_dump(exclude_unset=True, exclude={"items"}).items()
+                   if v is not None or k not in ("claim_date", "reimbursement_type")}
+        if changes.get("claim_date"):
+            joined = self.db.query(Employee.date_of_joining).filter(Employee.employee_id == r.employee_id).scalar()
+            if joined and changes["claim_date"] < joined:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The claim date is before the employee joined")
+        for key, value in changes.items():
             setattr(r, key, value)
+        if data.items is not None:
+            self.db.query(ReimbursementItem).filter(ReimbursementItem.reimbursement_id == r.id).delete(synchronize_session=False)
+            self.db.add_all([ReimbursementItem(reimbursement_id=r.id, **item.model_dump()) for item in data.items])
+            r.total_amount = sum((item.amount for item in data.items), Decimal("0"))
+            self.db.flush()
+            self.db.expire(r, ["items"])
+        if data.items is not None or r.status == "rejected":
+            self._check_receipts_unused(r)
+        if r.status == "rejected":  # corrected: it goes for approval again by itself
+            self._request_approval(r, actor.id)
         r.updated_by = actor.id
         _audit(self.db, actor.id, "update", "reimbursement", r.id)
         self.db.commit()
@@ -428,7 +471,7 @@ class ReimbursementService:
 
     def delete_reimbursement(self, reimbursement_id: int, actor: User):
         r = self._locked(reimbursement_id, actor)
-        if r.status not in ("pending", "rejected"):
+        if r.status not in ("draft", "pending", "rejected"):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Cannot delete reimbursement with status '{r.status}'")
         if r.status == "pending":
             self._close_approval(r, ApprovalStatus.CANCELLED, actor.id, "Claim deleted")

@@ -1,5 +1,5 @@
 /**
- * SupplierReadOnlyView - the Suppliers page detail panel (General / Address / Contact Person /
+ * SupplierReadOnlyView - the Suppliers page detail panel (Basic Info / Address / Contact Person /
  * Payment tabs), same layout and fields, view only. Used by the supplier "peek" popup so a user
  * who may not open the Suppliers page can still see exactly what it shows.
  *
@@ -34,7 +34,7 @@ import type {
 } from "@/modules/purchasing/types";
 
 const TABS: TTabConfig[] = [
-  { id: "general", label: "General", icon: <BusinessIcon fontSize="small" /> },
+  { id: "general", label: "Basic Info", icon: <BusinessIcon fontSize="small" /> },
   { id: "address", label: "Address", icon: <LocationOnOutlinedIcon fontSize="small" /> },
   { id: "contactPerson", label: "Contact Person", icon: <PersonOutlineIcon fontSize="small" /> },
   { id: "payment", label: "Payment", icon: <AccountBalanceWalletOutlinedIcon fontSize="small" /> },

@@ -14,7 +14,7 @@ from app.modules.inventory.models import SalesStock
 from app.modules.manufacturing import models as m
 from app.modules.manufacturing.planning import MrpService
 from app.modules.materials.models import Material
-from tests.conftest import mfg_item, purchasable_item
+from tests.conftest import allow_orders, mfg_item, purchasable_item
 from tests.test_purchasing_items_2026_11_20 import _create_po, _receive
 
 M = "/api/v1/manufacturing"
@@ -85,7 +85,8 @@ def _quote(superclient, shop, customer, qty):
                    "minimum_selling_price": 60, "warrenty_month": "0"}]})
     assert r.status_code == 201, r.text
     q = r.json()
-    assert superclient.post(f"{A}/{q['approval_id']}/approve", json={}).status_code == 200
+    assert superclient.post(f"{S}/quotes/{q['id']}/send").status_code == 200
+    allow_orders(q["id"])  # an older quotation: orders can still be made from it
     return superclient.get(f"{S}/quotes/{q['id']}").json()["items"][0]["id"]
 
 

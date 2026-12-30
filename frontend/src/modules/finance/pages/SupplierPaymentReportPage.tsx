@@ -48,7 +48,6 @@ import {
   TSearchBar,
   TFilterDraft,
   TSearchableSelect,
-  TBranchFilter,
   TSupplierFilter,
 } from "@/components/tijaero";
 import {
@@ -61,7 +60,6 @@ import {
   PurchaseInvoiceListItem,
 } from "@/modules/purchasing/purchaseInvoiceApi";
 import { suppliersApi } from "@/modules/purchasing/api";
-import { useReferenceData } from "@/hooks";
 import type { Supplier } from "@/modules/purchasing/types";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { escapeHtml } from "@/utils/escapeHtml";
@@ -69,7 +67,7 @@ import { todayISO, localDateISO, displayDate, formatDateTimeReadable } from "@/u
 
 type SortDir = "asc" | "desc";
 type HistSortField = "date" | "supplier_name" | "type" | "amount" | "invoice_no";
-type OutSortField = "supplier_invoice_date" | "supplier_name" | "balance_due" | "days_overdue" | "branch_code" | "payment_type";
+type OutSortField = "supplier_invoice_date" | "supplier_name" | "balance_due" | "days_overdue" | "payment_type";
 
 export default function SupplierPaymentReportPage() {
   const navigate = useNavigate();
@@ -86,7 +84,6 @@ export default function SupplierPaymentReportPage() {
 
   // Shared filters
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
-  const [selectedBranch, setSelectedBranch] = useState("all");
 
   // History-only filters
   const [dateFrom, setDateFrom] = useState(defaultFrom);
@@ -111,7 +108,6 @@ export default function SupplierPaymentReportPage() {
   const [outSortDir, setOutSortDir] = useState<SortDir>("desc");
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const { filteredBranches: branches = [] } = useReferenceData(["branches"]);
 
   useEffect(() => {
     suppliersApi.getAll({ active: true }).then(setSuppliers).catch(() => {});
@@ -125,7 +121,6 @@ export default function SupplierPaymentReportPage() {
       if (dateFrom) params.date_from = dateFrom;
       if (dateTo) params.date_to = dateTo;
       if (selectedSupplier) params.supplier_id = selectedSupplier.id;
-      if (selectedBranch !== "all") params.branch_code = selectedBranch;
       const data = await supplierPaymentsApi.getPaymentReport(params as any);
       setHistItems(data.items);
       setHistSummary(data.summary);
@@ -136,7 +131,7 @@ export default function SupplierPaymentReportPage() {
     } finally {
       setHistLoading(false);
     }
-  }, [dateFrom, dateTo, selectedSupplier, selectedBranch]);
+  }, [dateFrom, dateTo, selectedSupplier]);
 
   useEffect(() => {
     if (activeTab === 0) fetchHistory();
@@ -148,7 +143,6 @@ export default function SupplierPaymentReportPage() {
     try {
       const params: Record<string, string | number> = {};
       if (selectedSupplier) params.supplier_id = selectedSupplier.id;
-      if (selectedBranch !== "all") params.branch_code = selectedBranch;
       if (paymentTypeFilter !== "all") params.payment_type = paymentTypeFilter;
       const data = await purchaseInvoicesApi.getOutstandingInvoices(params as any);
       setOutItems(data);
@@ -158,7 +152,7 @@ export default function SupplierPaymentReportPage() {
     } finally {
       setOutLoading(false);
     }
-  }, [selectedSupplier, selectedBranch, paymentTypeFilter]);
+  }, [selectedSupplier, paymentTypeFilter]);
 
   useEffect(() => {
     if (activeTab === 1) fetchOutstanding();
@@ -192,7 +186,6 @@ export default function SupplierPaymentReportPage() {
       else if (outSortField === "supplier_name") cmp = (a.supplier_name || "").localeCompare(b.supplier_name || "");
       else if (outSortField === "balance_due") cmp = a.balance_due - b.balance_due;
       else if (outSortField === "days_overdue") cmp = a.days_overdue - b.days_overdue;
-      else if (outSortField === "branch_code") cmp = (a.branch_code || "").localeCompare(b.branch_code || "");
       else if (outSortField === "payment_type") cmp = (a.payment_type || "").localeCompare(b.payment_type || "");
       return outSortDir === "asc" ? cmp : -cmp;
     });
@@ -218,7 +211,6 @@ export default function SupplierPaymentReportPage() {
     setDateFrom(defaultFrom);
     setDateTo(defaultTo);
     setSelectedSupplier(null);
-    setSelectedBranch("all");
     setSelectedStatus("all");
     setPaymentTypeFilter("all");
     setOutOverdueOnly(false);
@@ -227,21 +219,21 @@ export default function SupplierPaymentReportPage() {
   // ── CSV Export ───────────────────────────────────────────────────────────
   const handleExportCSV = () => {
     if (activeTab === 1) {
-      const headers = ["Invoice No.", "Supplier", "Supplier Invoice No.", "Invoice Date", "Payment Type", `Total (${currencySymbol})`, `Paid (${currencySymbol})`, `Balance Due (${currencySymbol})`, "Due Date", "Days Overdue", "Overdue", "Status", "Branch"];
+      const headers = ["Invoice No.", "Supplier", "Supplier Invoice No.", "Invoice Date", "Payment Type", `Total (${currencySymbol})`, `Paid (${currencySymbol})`, `Balance Due (${currencySymbol})`, "Due Date", "Days Overdue", "Overdue", "Status"];
       const rows = filteredOut.map((i) => [
         i.invoice_no, i.supplier_name || "", i.supplier_invoice_no || "",
         i.supplier_invoice_date || "", i.payment_type === "credit" ? "Credit" : "Non-Credit",
         i.total_amount.toFixed(2), i.paid_amount.toFixed(2), i.balance_due.toFixed(2),
         i.due_date || "", i.days_overdue.toString(), i.is_overdue ? "Yes" : "No",
-        i.payment_status, i.branch_code,
+        i.payment_status,
       ]);
       exportToCSV({ filename: "outstanding_invoices", headers, rows });
       return;
     }
-    const headers = ["Date", "Supplier", "Type", "Payment No.", "Invoice No.", "Method", `Amount (${currencySymbol})`, "Status", "Branch", "Remarks"];
+    const headers = ["Date", "Supplier", "Type", "Payment No.", "Invoice No.", "Method", `Amount (${currencySymbol})`, "Status", "Remarks"];
     const rows = filteredHist.map((i) => [
       i.date, i.supplier_name, i.type, i.document_no, i.invoice_no || "",
-      i.payment_method || "", i.amount.toFixed(2), i.status, i.branch_code || "", i.remarks || "",
+      i.payment_method || "", i.amount.toFixed(2), i.status, i.remarks || "",
     ]);
     exportToCSV({
       filename: `payment_history_${dateFrom}_to_${dateTo}`,
@@ -269,7 +261,6 @@ export default function SupplierPaymentReportPage() {
           <td style="text-align:right;font-weight:bold;color:${i.is_overdue ? "#c62828" : "#1565c0"}">${fmtLKR(i.balance_due)}</td>
           <td>${i.due_date ? displayDate(i.due_date) : "-"}</td>
           <td style="text-align:center;color:${i.is_overdue ? "#c62828" : "#2e7d32"}">${i.is_overdue ? `${escapeHtml(i.days_overdue)}d overdue` : "Current"}</td>
-          <td>${escapeHtml(i.branch_code)}</td>
         </tr>`).join("");
       win.document.write(`<!DOCTYPE html><html><head><title>Outstanding Invoices</title>
 <style>body{font-family:Segoe UI,sans-serif;padding:20px;max-width:1100px;margin:0 auto}h1{color:#1976d2;border-bottom:2px solid #1976d2;padding-bottom:10px}
@@ -286,7 +277,7 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
   <div class="sc"><div class="lbl">Non-Credit Outstanding</div><div class="val" style="color:#2e7d32">${currencySymbol} ${fmtLKR(outSummary.non_credit_outstanding)}</div></div>
 </div>
 <table><thead><tr><th>Invoice No.</th><th>Supplier</th><th>Supplier Invoice</th><th>Date</th><th>Type</th>
-<th>Total</th><th>Paid</th><th>Balance Due</th><th>Due Date</th><th>Overdue</th><th>Branch</th></tr></thead>
+<th>Total</th><th>Paid</th><th>Balance Due</th><th>Due Date</th><th>Overdue</th></tr></thead>
 <tbody>${rowsHtml}</tbody></table>
 <script>window.onload=function(){window.print()}</script></body></html>`);
       win.document.close();
@@ -303,7 +294,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
         <td>${escapeHtml(i.payment_method || "-")}</td>
         <td style="text-align:right;font-weight:bold">${currencySymbol} ${fmtLKR(i.amount)}</td>
         <td>${escapeHtml(i.status)}</td>
-        <td>${escapeHtml(i.branch_code || "-")}</td>
         <td>${escapeHtml(i.remarks || "-")}</td>
       </tr>`).join("");
     win.document.write(`<!DOCTYPE html><html><head><title>Payment History Report</title>
@@ -313,9 +303,9 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
 .total-row{background:#f5f5f5;font-weight:bold}@media print{body{padding:10px}}</style></head>
 <body><h1>Supplier Payment History</h1>
 <div class="meta">${escapeHtml(supplierLabel)} | ${displayDate(dateFrom)} to ${displayDate(dateTo)} | Generated ${formatDateTimeReadable(new Date())}</div>
-<table><thead><tr><th>Date</th><th>Supplier</th><th>Type</th><th>Payment No.</th><th>Invoice No.</th><th>Method</th><th>Amount (${currencySymbol})</th><th>Status</th><th>Branch</th><th>Remarks</th></tr></thead>
+<table><thead><tr><th>Date</th><th>Supplier</th><th>Type</th><th>Payment No.</th><th>Invoice No.</th><th>Method</th><th>Amount (${currencySymbol})</th><th>Status</th><th>Remarks</th></tr></thead>
 <tbody>${rowsHtml}
-<tr class="total-row"><td colspan="6" style="text-align:right">TOTAL:</td><td style="text-align:right">${currencySymbol} ${fmtLKR(histSummary?.total_amount || 0)}</td><td colspan="3"></td></tr>
+<tr class="total-row"><td colspan="6" style="text-align:right">TOTAL:</td><td style="text-align:right">${currencySymbol} ${fmtLKR(histSummary?.total_amount || 0)}</td><td colspan="2"></td></tr>
 </tbody></table>
 <script>window.onload=function(){window.print()}</script></body></html>`);
     win.document.close();
@@ -377,11 +367,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
             suppliers={suppliers}
             value={selectedSupplier?.id ?? null}
             onChange={(id) => setSelectedSupplier(suppliers.find((s) => s.id === id) || null)}
-          />
-          <TBranchFilter
-            branches={branches}
-            value={selectedBranch === "all" ? null : selectedBranch}
-            onChange={(v) => setSelectedBranch(v ?? "all")}
           />
           {activeTab === 0 && (
             <TSearchableSelect
@@ -467,7 +452,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
                         <TableCell>Method</TableCell>
                         <TableCell align="right"><TableSortLabel active={histSortField === "amount"} direction={histSortField === "amount" ? histSortDir : "asc"} onClick={() => handleHistSort("amount")}>{`Amount (${currencySymbol})`}</TableSortLabel></TableCell>
                         <TableCell>Status</TableCell>
-                        <TableCell>Branch</TableCell>
                         <TableCell>Remarks</TableCell>
                       </TableRow>
                     </TableHead>
@@ -486,7 +470,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
                               color={item.status === "verified" ? "success" : item.status === "pending" ? "warning" : "default"}
                               variant="outlined" />
                           </TableCell>
-                          <TableCell>{item.branch_code || "-"}</TableCell>
                           <TableCell sx={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={item.remarks || ""}>{item.remarks || "-"}</TableCell>
                         </TableRow>
                       ))}
@@ -550,7 +533,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
                         <TableCell align="right"><TableSortLabel active={outSortField === "balance_due"} direction={outSortField === "balance_due" ? outSortDir : "asc"} onClick={() => handleOutSort("balance_due")}>Balance Due</TableSortLabel></TableCell>
                         <TableCell>Due Date</TableCell>
                         <TableCell align="center"><TableSortLabel active={outSortField === "days_overdue"} direction={outSortField === "days_overdue" ? outSortDir : "asc"} onClick={() => handleOutSort("days_overdue")}>Overdue</TableSortLabel></TableCell>
-                        <TableCell><TableSortLabel active={outSortField === "branch_code"} direction={outSortField === "branch_code" ? outSortDir : "asc"} onClick={() => handleOutSort("branch_code")}>Branch</TableSortLabel></TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -579,7 +561,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
                               ? <TChip label={`${item.days_overdue}d`} size="small" color="error" />
                               : <TChip label="Current" size="small" color="success" variant="outlined" />}
                           </TableCell>
-                          <TableCell>{item.branch_code}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

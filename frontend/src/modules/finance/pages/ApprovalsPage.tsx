@@ -15,7 +15,6 @@ import {
   Payment as PaymentIcon,
   AccountBalance as BankIcon,
   ReceiptLong as ExpenseIcon,
-  MonetizationOn as CommissionIcon,
 } from "@mui/icons-material";
 
 import { TPageHeader } from "@/components/tijaero";
@@ -24,7 +23,6 @@ import { useAuthStore } from "@/state/authStore";
 import { expensesApi } from "@/modules/finance/api";
 import { bankTransferApi } from "@/modules/finance/api/bankTransfer";
 import { supplierPaymentsApi, supplierCreditsSettleApi } from "@/modules/purchasing/api";
-import { commissionPaymentsApi } from "@/modules/sales/commission-api";
 
 type CardColor = "primary" | "success" | "warning" | "info" | "error";
 
@@ -89,7 +87,6 @@ export default function ApprovalsPage() {
   const canPayments = can(PERMISSIONS.PAYMENT_APPROVALS_VIEW);
   const canExpenses = can(PERMISSIONS.EXPENSE_APPROVALS_VIEW);
   const canBank = can(PERMISSIONS.BANK_TRANSFER_VERIFY_VIEW);
-  const canCommission = can(PERMISSIONS.COMMISSION_PAYMENT_APPROVALS_VIEW);
 
   // Supplier payments + credit settlements are verified on the same page.
   const payments = useQuery({
@@ -115,12 +112,6 @@ export default function ApprovalsPage() {
     queryFn: async () =>
       (await bankTransferApi.getPending()).filter((t) => t.bank_transfer_status === "pending_verification").length,
     enabled: canBank,
-  });
-
-  const commission = useQuery({
-    queryKey: ["approval-count", "commission-payments"],
-    queryFn: async () => (await commissionPaymentsApi.getAll({ status: "pending", limit: 1 })).total,
-    enabled: canCommission,
   });
 
   const cards: (ApprovalCardProps & { show: boolean })[] = [
@@ -153,16 +144,6 @@ export default function ApprovalsPage() {
       color: "success",
       count: bank.data,
       loading: bank.isLoading,
-    },
-    {
-      show: canCommission,
-      title: "Commission Payments",
-      description: "Agent commission payments waiting to be checked",
-      icon: <CommissionIcon sx={{ fontSize: 40 }} />,
-      path: "/finance/approvals/commission-payment-approvals",
-      color: "info",
-      count: commission.data,
-      loading: commission.isLoading,
     },
   ];
   const visible = cards.filter((c) => c.show);

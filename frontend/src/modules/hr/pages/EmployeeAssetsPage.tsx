@@ -283,7 +283,7 @@ export default function EmployeeAssetsPage() {
               <EmployeeSelect by="code" value={formData.employee_id} onChange={(code) => setFormData({ ...formData, employee_id: code })} disabled={isDisabled || !isCreating} required />
               <TextField label="Asset" size="small" select value={formData.asset_id || ""} onChange={(e) => setFormData({ ...formData, asset_id: Number(e.target.value) })} disabled={isDisabled || !isCreating} required>
                 {assetOptions.map((a) => (
-                  <MenuItem key={a.id} value={a.id}>{a.inventory_no} — {a.item} ({a.branch_code}){a.status === "in_use" ? " · in use" : ""}</MenuItem>
+                  <MenuItem key={a.id} value={a.id}>{a.inventory_no} — {a.item}{a.status === "in_use" ? " · in use" : ""}</MenuItem>
                 ))}
               </TextField>
               <Box sx={{ gridColumn: "1 / -1" }}>

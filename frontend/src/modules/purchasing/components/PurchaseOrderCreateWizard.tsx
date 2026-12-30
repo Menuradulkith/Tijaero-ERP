@@ -49,7 +49,6 @@ import {
   type TStepConfig,
 } from "@/components/tijaero";
 import { useCurrencyStore } from "@/state/currencyStore";
-import { useReferenceData } from "@/hooks";
 import { materialsApi, type Material } from "@/modules/materials/api";
 import { purchaseOrdersApi, suppliersApi, supplierItemsApi } from "@/modules/purchasing/api";
 import { EntityPeekButton } from "@/components/tijaero/peek";
@@ -139,14 +138,10 @@ const PurchaseOrderCreateWizard = forwardRef<PurchaseOrderWizardHandle, Purchase
   const creditWarningDialog = useTConfirmDialog();
 
   const [activeStep, setActiveStep] = useState(0);
-  const [branchCode, setBranchCode] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([newLine()]);
   // The PO's order date isn't a user-facing field anymore — it's always today.
   const orderDate = TODAY_STR;
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
 
   // Purchasing buys Item Catalog items only (active ones are offered).
   const { data: items = [] } = useQuery({
@@ -158,12 +153,6 @@ const PurchaseOrderCreateWizard = forwardRef<PurchaseOrderWizardHandle, Purchase
     (materialId: number): Material | undefined => items.find((m) => m.id === materialId),
     [items],
   );
-
-  // Default the branch to the user's own branch once reference data
-  // resolves, without clobbering a choice the user already made.
-  useEffect(() => {
-    if (defaultBranchCode && !branchCode) setBranchCode(defaultBranchCode);
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: suppliers } = useQueries({
     queries: [{ queryKey: ["suppliers"], queryFn: () => suppliersApi.getAll() }],
@@ -204,17 +193,17 @@ const PurchaseOrderCreateWizard = forwardRef<PurchaseOrderWizardHandle, Purchase
   // Currently-available stock for every item on the cart — lets the user
   // see what's already on hand before deciding how much to order.
   const { data: availableStockByItem } = useQuery({
-    queryKey: ["po-wizard-available-stock", branchCode, itemIdsNeedingSuppliers],
-    queryFn: () => purchaseOrdersApi.getAvailableStock(itemIdsNeedingSuppliers, branchCode),
-    enabled: !!branchCode && itemIdsNeedingSuppliers.length > 0,
+    queryKey: ["po-wizard-available-stock", itemIdsNeedingSuppliers],
+    queryFn: () => purchaseOrdersApi.getAvailableStock(itemIdsNeedingSuppliers),
+    enabled: itemIdsNeedingSuppliers.length > 0,
   });
 
   // Units already ordered on approved POs for these items and not yet
   // received — so the user doesn't re-order what is already on its way.
   const { data: inTransitByItem } = useQuery({
-    queryKey: ["po-wizard-in-transit", branchCode, itemIdsNeedingSuppliers],
-    queryFn: () => purchaseOrdersApi.getInTransit(itemIdsNeedingSuppliers, branchCode),
-    enabled: !!branchCode && itemIdsNeedingSuppliers.length > 0,
+    queryKey: ["po-wizard-in-transit", itemIdsNeedingSuppliers],
+    queryFn: () => purchaseOrdersApi.getInTransit(itemIdsNeedingSuppliers),
+    enabled: itemIdsNeedingSuppliers.length > 0,
   });
 
   const getInTransitQty = useCallback(
@@ -284,7 +273,6 @@ const PurchaseOrderCreateWizard = forwardRef<PurchaseOrderWizardHandle, Purchase
   }, []);
 
   const isProductsStepValid =
-    !!branchCode &&
     lines.length > 0 &&
     lines.every(
       (l) => l.material_id > 0 && !lineAmountError(l.quantity, true) && l.supplier_id > 0 && !lineAmountError(l.unit_price),
@@ -399,7 +387,6 @@ const PurchaseOrderCreateWizard = forwardRef<PurchaseOrderWizardHandle, Purchase
         const requiredDate = estimatedDeliveryDate(group.supplier?.lead_time_days);
         return {
           purchasing_order_no: "",
-          branch_code: branchCode,
           purchasing_order_date: orderDate,
           // The date the supplier is expected to deliver by (lead-time estimate, else the order date).
           good_received_note_date: requiredDate || orderDate,
@@ -422,9 +409,9 @@ const PurchaseOrderCreateWizard = forwardRef<PurchaseOrderWizardHandle, Purchase
 
       const result = await purchaseOrdersApi.createBatch({ groups });
       showSuccessToast(
-        `${result.orders.length} purchase order(s) created: ${result.orders
+        `${result.orders.length} purchase order(s) saved as drafts: ${result.orders
           .map((o) => o.purchasing_order_no)
-          .join(", ")}. All are pending approval.`,
+          .join(", ")}. Submit them for approval when they are ready.`,
       );
       queryClient.invalidateQueries({ queryKey: ["purchaseOrders"] });
       onCreated(result);
@@ -436,7 +423,6 @@ const PurchaseOrderCreateWizard = forwardRef<PurchaseOrderWizardHandle, Purchase
   }, [
     isSubmitting,
     supplierGroups,
-    branchCode,
     orderDate,
     creditWarningDialog,
     confirmMoq,
@@ -493,17 +479,6 @@ const PurchaseOrderCreateWizard = forwardRef<PurchaseOrderWizardHandle, Purchase
 
       {activeStep === 0 && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <TFormSection title="Branch" columns={3}>
-            <Autocomplete
-              size="small"
-              options={branches}
-              getOptionLabel={(option) => `${option.branch_code} - ${option.branch_name}`}
-              value={branches.find((b) => b.branch_code === branchCode) || null}
-              onChange={(_, newValue) => setBranchCode(newValue?.branch_code || "")}
-              renderInput={(params) => <TextField {...params} label="Branch" required />}
-            />
-          </TFormSection>
-
           <TFormSection title="Items & Suppliers" columns={1}>
             <Paper variant="outlined" sx={{ overflowX: "auto", borderRadius: 3 }}>
               <Table size="small">

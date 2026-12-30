@@ -12,7 +12,7 @@ from app.modules.manufacturing.planning import MrpService, ReorderRuleService
 from app.modules.manufacturing.service import ProductionOrderService
 from app.modules.purchasing.models import PurchasingOrder
 from app.modules.sales.quotation_models import SalesQuote, SalesQuoteItem
-from tests.conftest import purchasable_item
+from tests.conftest import allow_orders, purchasable_item
 from tests.test_manufacturing_2026_10_26 import _order, plant  # noqa: F401  (fixture)
 
 Q = "/api/v1/sales/quotes"
@@ -36,7 +36,7 @@ def _rows(db, p, product):
 def quote(superclient, plant, make_customer):  # noqa: F811
     customer = make_customer()
 
-    def _make(qty=4, product=None, approve=True):
+    def _make(qty=4, product=None, sent=True):
         r = superclient.post(f"{Q}/", json={
             "branch_code": plant["branch"].branch_code, "customer_id": customer.id,
             "valid_until": (date.today() + timedelta(days=14)).isoformat(),
@@ -45,8 +45,9 @@ def quote(superclient, plant, make_customer):  # noqa: F811
         })
         assert r.status_code == 201, r.text
         j = r.json()
-        if approve:
-            assert superclient.post(f"{A}/{j['approval_id']}/approve", json={}).status_code == 200
+        if sent:
+            assert superclient.post(f"{Q}/{j['id']}/send").status_code == 200
+            allow_orders(j["id"])  # an older quotation: orders can still be made from it
         return superclient.get(f"{Q}/{j['id']}").json()
     return _make
 
@@ -64,7 +65,7 @@ class TestDemandDrivenMrp:
         assert any(src["source_type"] == "planned" for src in top["demand_sources"])
 
     def test_unapproved_quotations_are_not_demand(self, db, plant, quote):  # noqa: F811
-        quote(qty=12, approve=False)
+        quote(qty=12, sent=False)
         assert _rows(db, plant, plant["fg"]) is None
 
     def test_reorder_rule_orders_up_to_max_in_multiples(self, db, plant):  # noqa: F811
@@ -176,7 +177,7 @@ class TestMakeToOrder:
         assert _rows(db, plant, plant["fg"])["quote_demand"] == 2
 
     def test_unapproved_quote_line_cannot_be_produced(self, superclient, plant, quote):  # noqa: F811
-        q = quote(qty=2, approve=False)
+        q = quote(qty=2, sent=False)
         r = superclient.post(f"{M}/orders/from-quote", json={"quote_item_id": q["items"][0]["id"]})
         assert r.status_code == 400 and "approved" in r.json()["detail"]
 

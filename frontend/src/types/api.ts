@@ -84,7 +84,6 @@ export interface AuthUser {
   is_superuser: boolean;
   permissions: string[];
   groups: string[];
-  branch_id?: ID;
 }
 
 // Permission
@@ -102,19 +101,6 @@ export interface Group {
   name: string;
   description?: string;
   permissions: Permission[];
-}
-
-// Branch
-export interface Branch {
-  id: ID;
-  branch_name: string;
-  branch_code: string;
-  address?: string;
-  email?: string;
-  contact_number?: string;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
 }
 
 // Bulk action response

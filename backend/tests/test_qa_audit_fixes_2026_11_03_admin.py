@@ -12,7 +12,6 @@ from app.common.audit import AuditLog
 from app.core.security import get_password_hash
 
 USERS = "/api/v1/users/"
-BRANCHES = "/api/v1/branches/"
 S = "/api/v1/settings"
 AUTH = "/api/v1/auth"
 GOOD_PW = "Qa!Pass#2026"
@@ -71,14 +70,6 @@ def test_adm01_password_containing_stored_username_is_422(db, superclient, make_
 
 
 # ---------------------------------------------------------------- ADM-03
-def test_adm03_branch_performance_requires_branch_access(client, api, make_user, make_branch):
-    own, other = make_branch(), make_branch()
-    _, token = make_user(permissions=[("branches", "view")], branches=[own])
-    c = api(token)
-    assert c.get(f"{BRANCHES}{other.id}/performance").status_code == 403
-    assert c.get(f"{BRANCHES}{own.id}/performance").status_code == 200
-
-
 # ---------------------------------------------------------------- ADM-04 / ADM-08 (small)
 def test_adm04_deactivated_user_cannot_use_self_service_settings(client, api, make_user):
     _, token = make_user(is_active=False)
@@ -216,22 +207,6 @@ def test_adm11_role_shared_with_other_branches_cannot_be_edited(db, client, api,
 
 
 # ---------------------------------------------------------------- ADM-13 / ADM-17
-def test_adm13_branch_code_change_and_stranding_deactivation_refused(superclient, make_user, make_branch):
-    b = make_branch()
-    make_user(branches=[b])
-    assert superclient.put(f"{BRANCHES}{b.id}", json={"branch_code": f"X{_u()}"}).status_code == 400
-    r = superclient.put(f"{BRANCHES}{b.id}", json={"active": False})
-    assert r.status_code == 400 and "only branch" in r.json()["detail"]
-    empty = make_branch()
-    assert superclient.put(f"{BRANCHES}{empty.id}", json={"active": False}).status_code == 200
-
-
-def test_adm17_branch_list_is_ordered(superclient):
-    items = superclient.get(BRANCHES, params={"page": 1, "size": 500}).json()["items"]
-    ids = [b["id"] for b in items]
-    assert ids == sorted(ids)
-
-
 # ---------------------------------------------------------------- ADM-14 / ADM-15 / ADM-16
 def test_adm14_change_password_rejects_same_or_username(client, api, make_user):
     user, token = make_user(password=GOOD_PW)

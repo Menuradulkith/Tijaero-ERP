@@ -55,6 +55,7 @@ from app.modules.sales.quotation_schemas import (
 )
 from app.modules.sales.quotation_schemas import QuoteStatusEnum
 from app.modules.sales.quotation_service import SalesQuoteService
+from tests.conftest import allow_orders
 
 
 SERVICE = SalesQuoteService()
@@ -96,10 +97,8 @@ class TestQuoteCreate:
         quote = _make_quote(db, branch, customer, [_item(product.id, qty=2, price=200.0)])
 
         assert quote.id is not None
-        # Every new quote starts pending internal approval (mirrors Purchase
-        # Orders) rather than draft — see SalesQuoteService.create_quote.
-        assert quote.status == "pending_approval"
-        assert quote.approval_id is not None
+        # a quotation needs no approval: "created" until it is sent
+        assert quote.status == "created" and quote.approval_id is None
         assert quote.quote_no
         assert len(quote.items) == 1
         # 2 * 200 = 400
@@ -163,16 +162,15 @@ class TestQuoteEditDelete:
         )
         assert float(updated.total_amount) == 600.0
 
-    def test_cannot_edit_cancelled_quote(self, db, make_branch, make_customer, make_product):
+    def test_cannot_edit_rejected_quote(self, db, make_branch, make_customer, make_product):
         branch, customer, product = make_branch(), make_customer(), make_product()
-        quote = _make_quote(db, branch, customer, [_item(product.id)])
-        SERVICE.cancel_quote(db, quote.id)
+        quote = _make_rejected_quote(db, branch, customer, [_item(product.id)])
         with pytest.raises(HTTPException) as exc:
             SERVICE.update_quote(db, quote.id, SalesQuoteUpdate(remarks="x"))
         assert exc.value.status_code == 400
 
     def test_quotations_cannot_be_deleted(self):
-        # Quotations are never deleted; cancel or reject them instead.
+        # Quotations are never deleted; they are rejected or expire.
         assert not hasattr(SERVICE, "delete_quote")
 
 
@@ -195,55 +193,60 @@ class TestStatusMachine:
                 self._set_status(db, quote.id, target)
             assert exc.value.status_code == 400
 
-    def test_accept_needs_prior_approval(self, db, make_branch, make_customer, make_product):
+    def test_confirm_needs_a_sent_quote(self, db, make_branch, make_customer, make_product):
         branch, customer, product = make_branch(), make_customer(), make_product()
         quote = _make_quote(db, branch, customer, [_item(product.id)])
-        with pytest.raises(HTTPException) as exc:
-            self._set_status(db, quote.id, QuoteStatusEnum.ACCEPTED)
-        assert exc.value.status_code == 400
-        SERVICE.resolve_quote_approval(db, quote.id, approve=True, user_id=1)
-        assert self._set_status(db, quote.id, QuoteStatusEnum.ACCEPTED).status == "accepted"
+        for answer in (lambda: SERVICE.confirm_quote(db, quote.id),
+                       lambda: self._set_status(db, quote.id, QuoteStatusEnum.ACCEPTED)):
+            with pytest.raises(HTTPException) as exc:
+                answer()
+            assert exc.value.status_code == 400
+        SERVICE.mark_as_sent(db, quote.id, user_id=1)
+        assert SERVICE.confirm_quote(db, quote.id).status == "confirmed"
 
-    def test_cannot_leave_cancelled_state(self, db, make_branch, make_customer, make_product):
+    @pytest.mark.parametrize("answer", ["rejected", "confirmed"])
+    def test_an_answered_quote_is_final(self, db, make_branch, make_customer, make_product, answer):
         branch, customer, product = make_branch(), make_customer(), make_product()
-        quote = _make_quote(db, branch, customer, [_item(product.id)])
-        SERVICE.cancel_quote(db, quote.id)
-        with pytest.raises(HTTPException) as exc:
-            self._set_status(db, quote.id, QuoteStatusEnum.SENT)
-        assert exc.value.status_code == 400
-
-    def test_cancel_cascades_pending_items(self, db, make_branch, make_customer, make_product):
-        branch, customer, product = make_branch(), make_customer(), make_product()
-        quote = _make_quote(db, branch, customer, [_item(product.id), _item(product.id)])
-        cancelled = SERVICE.cancel_quote(db, quote.id, reason="customer withdrew")
-        assert cancelled.status == "cancelled"
-        assert all(i.item_status == "cancelled" for i in cancelled.items)
-
-    def test_cancel_already_cancelled_400(self, db, make_branch, make_customer, make_product):
-        branch, customer, product = make_branch(), make_customer(), make_product()
-        quote = _make_quote(db, branch, customer, [_item(product.id)])
-        SERVICE.cancel_quote(db, quote.id)
-        with pytest.raises(HTTPException) as exc:
-            SERVICE.cancel_quote(db, quote.id)
-        assert exc.value.status_code == 400
+        if answer == "rejected":
+            quote = _make_rejected_quote(db, branch, customer, [_item(product.id)])
+            assert quote.rejection_reason == "too expensive"
+        else:
+            quote = SERVICE.confirm_quote(db, _make_sent_quote(db, branch, customer, [_item(product.id)]).id)
+        for change in (lambda: SERVICE.mark_as_sent(db, quote.id), lambda: SERVICE.confirm_quote(db, quote.id),
+                       lambda: SERVICE.reject_quote(db, quote.id, reason="again"),
+                       lambda: self._set_status(db, quote.id, QuoteStatusEnum.EXPIRED)):
+            with pytest.raises(HTTPException) as exc:
+                change()
+            assert exc.value.status_code == 400
+        assert quote.status == answer
 
 
 # --------------------------------------------------------------------------- #
 # Partial SO conversion (money path)
 # --------------------------------------------------------------------------- #
 #
-# create_partial_so requires (a) the quote to be approved — `approval`, not
-# `status`, is the gate a later Phase added — and (b) real physical stock:
+# create_partial_so requires (a) an older quotation, approved before orders stopped
+# being made from quotations — `approval`, not `status`, is the gate — and (b) real physical stock:
 # it locks and consumes matching `sales_stock` rows the same way a normal
 # barcode-less POS sale does, rather than trusting item_status/converted_qty.
-# _make_quote (used by every other class in this file) deliberately leaves
-# the quote unapproved so those tests can see the pending_approval state, so
-# this class uses its own helper that approves it, and seeds real stock via
+# This class uses its own helper for such a quotation, and seeds real stock via
 # a minimal PO -> GRN -> sales_stock chain (mirrors test_concurrency.py)
 # instead of going through the full service layer for that setup.
-def _make_approved_quote(db, branch, customer, items):
-    quote = SERVICE.create_quote(db, _quote_create(branch.branch_code, customer.id, items))
-    return SERVICE.resolve_quote_approval(db, quote.id, approve=True, user_id=1)
+def _make_sent_quote(db, branch, customer, items):
+    quote = _make_quote(db, branch, customer, items)
+    return SERVICE.mark_as_sent(db, quote.id, user_id=1)
+
+
+def _make_rejected_quote(db, branch, customer, items):
+    quote = _make_sent_quote(db, branch, customer, items)
+    return SERVICE.reject_quote(db, quote.id, reason="too expensive")
+
+
+def _make_older_quote(db, branch, customer, items):
+    """A sent quotation that a sales order can still be made from (see allow_orders)."""
+    quote = _make_sent_quote(db, branch, customer, items)
+    allow_orders(quote.id)
+    return quote
 
 
 def _seed_stock(db, branch, location, supplier, product, qty=1, *, unit_price=100.0):
@@ -332,7 +335,7 @@ class TestPartialSO:
         branch, customer, supplier, product = make_branch(), make_customer(), make_supplier(), make_product()
         location = make_location(branch=branch)
         _seed_stock(db, branch, location, supplier, product, qty=2)
-        quote = _make_approved_quote(db, branch, customer, [_item(product.id, qty=2)])
+        quote = _make_older_quote(db, branch, customer, [_item(product.id, qty=2)])
         item = quote.items[0]
 
         invoice = SERVICE.create_partial_so(
@@ -367,7 +370,7 @@ class TestPartialSO:
         location = make_location(branch=branch)
         p1, p2 = make_product(), make_product()
         _seed_stock(db, branch, location, supplier, p1, qty=2)
-        quote = _make_approved_quote(db, branch, customer, [_item(p1.id), _item(p2.id)])
+        quote = _make_older_quote(db, branch, customer, [_item(p1.id), _item(p2.id)])
         first_item = quote.items[0]
 
         SERVICE.create_partial_so(
@@ -389,7 +392,7 @@ class TestPartialSO:
         branch, customer, supplier, product = make_branch(), make_customer(), make_supplier(), make_product()
         location = make_location(branch=branch)
         _seed_stock(db, branch, location, supplier, product, qty=2)
-        quote = _make_approved_quote(db, branch, customer, [_item(product.id, qty=2)])
+        quote = _make_older_quote(db, branch, customer, [_item(product.id, qty=2)])
         item = quote.items[0]
         SERVICE.create_partial_so(
             db, quote.id,
@@ -414,7 +417,7 @@ class TestPartialSO:
         branch, customer, supplier, product = make_branch(), make_customer(), make_supplier(), make_product()
         location = make_location(branch=branch)
         _seed_stock(db, branch, location, supplier, product, qty=5)
-        quote = _make_approved_quote(db, branch, customer, [_item(product.id, qty=2)])
+        quote = _make_older_quote(db, branch, customer, [_item(product.id, qty=2)])
         item = quote.items[0]
         with pytest.raises(HTTPException) as exc:
             SERVICE.create_partial_so(
@@ -434,7 +437,7 @@ class TestPartialSO:
         sales_stock exists at all. This must be rejected, not silently
         allowed through on the item's bookkeeping fields alone."""
         branch, customer, product = make_branch(), make_customer(), make_product()
-        quote = _make_approved_quote(db, branch, customer, [_item(product.id, qty=2)])
+        quote = _make_older_quote(db, branch, customer, [_item(product.id, qty=2)])
         item = quote.items[0]
         with pytest.raises(HTTPException) as exc:
             SERVICE.create_partial_so(
@@ -446,13 +449,13 @@ class TestPartialSO:
             )
         assert exc.value.status_code == 409
 
-    def test_convert_on_cancelled_quote_400(
+    def test_convert_on_rejected_quote_400(
         self, db, make_branch, make_customer, make_product
     ):
         branch, customer, product = make_branch(), make_customer(), make_product()
-        quote = _make_quote(db, branch, customer, [_item(product.id, qty=2)])
+        quote = _make_older_quote(db, branch, customer, [_item(product.id, qty=2)])
         item_id = quote.items[0].id
-        SERVICE.cancel_quote(db, quote.id)
+        SERVICE.reject_quote(db, quote.id, reason="too expensive")
         with pytest.raises(HTTPException) as exc:
             SERVICE.create_partial_so(
                 db, quote.id,

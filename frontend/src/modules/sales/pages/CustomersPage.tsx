@@ -1,16 +1,24 @@
 /**
  * CustomersPage - Refactored to use Tijaero-style reusable components
+ *
+ * A new customer is a draft: once its tabs are complete it is submitted for approval (locked meanwhile) and
+ * becomes active when approved. /sales/approvals/customer-approvals is this same page with `approvals`: the
+ * customers waiting for approval, read-only, with Approve / Reject.
  */
 
 import { formatDateTimeReadable, formatCurrency } from "@/utils/formatters";
 import PersonIcon from "@mui/icons-material/Person";
 import AddIcon from "@mui/icons-material/Add";
+import ApproveIcon from "@mui/icons-material/CheckCircleOutline";
+import RejectIcon from "@mui/icons-material/ThumbDown";
+import SendIcon from "@mui/icons-material/Send";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import AccountBalanceWalletOutlinedIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
 import LocationOnOutlinedIcon from "@mui/icons-material/LocationOnOutlined";
-import PersonOutlineIcon from "@mui/icons-material/PersonOutline";
+import LocalShippingOutlinedIcon from "@mui/icons-material/LocalShippingOutlined";
 import {
+  Alert,
   Avatar,
   Box,
   Button,
@@ -55,7 +63,6 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TTabs,
-  TPhoneField,
   normalizePhone,
   isValidPhone,
   TTabPanel,
@@ -70,25 +77,29 @@ import {
 import { usePermission } from "@/auth/permissions";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { useReferenceData, type CountryRef, type CurrencyRef } from "@/hooks/useReferenceData";
-import CustomerContactPersons from "@/modules/sales/components/CustomerContactPersons";
+import CustomerAddresses from "@/modules/sales/components/CustomerAddresses";
+import CustomerContactInfo from "@/modules/sales/components/CustomerContactInfo";
+import CustomerShippingInfo from "@/modules/sales/components/CustomerShippingInfo";
 import { customersApi } from "@/modules/customers/api";
+import { areAddressesValid, isEmptyAddress, isGeneralContactValid, isRepeatedNumber, sameAddresses } from "@/modules/customers/addresses";
+import { isShippingAgentValid, shippingAgentChange } from "@/modules/customers/shipping";
+import { approvalsApi } from "@/modules/common/api";
+import { RejectReasonDialog } from "@/modules/inventory/components/DesignDocParts";
 import {
+  CUSTOMER_STATUS_COLOR,
   Customer,
-  CustomerContactPersonCreate,
+  CustomerAgent,
   CustomerCreate,
-  CustomerType,
   customerDisplayName,
+  customerStatus,
 } from "@/modules/customers/types";
 
 // Status filter options
 const CUSTOMER_STATUS_OPTIONS = [
+  { value: "draft", label: "Draft" },
+  { value: "pending", label: "Pending Approval" },
   { value: "active", label: "Active" },
   { value: "inactive", label: "Inactive" },
-];
-
-const AGENT_FILTER_OPTIONS = [
-  { value: "agent", label: "Agents Only" },
-  { value: "non-agent", label: "Non-Agents" },
 ];
 
 const CUSTOMER_TYPE_OPTIONS = [
@@ -96,14 +107,16 @@ const CUSTOMER_TYPE_OPTIONS = [
   { value: "business", label: "Company" },
 ];
 
-type CustomerSection = "general" | "address" | "contactPerson" | "payment";
+// The Category field (Customer / Prospect / End Customer) is hidden, not removed:
+// set this to true to show it again. While hidden, new customers are saved as "customer".
+const SHOW_CUSTOMER_CATEGORY: boolean = false;
 
-// Same section layout as the Suppliers page. "Contact Person" only applies
-// to company customers, so it is dropped from the list for individuals.
+type CustomerSection = "general" | "shipping" | "address" | "payment";
+
 const CUSTOMER_DETAIL_TABS: (TTabConfig & { id: CustomerSection })[] = [
-  { id: "general", label: "General", icon: <PersonIcon fontSize="small" /> },
+  { id: "general", label: "Basic Info", icon: <PersonIcon fontSize="small" /> },
+  { id: "shipping", label: "Shipping Info", icon: <LocalShippingOutlinedIcon fontSize="small" /> },
   { id: "address", label: "Address", icon: <LocationOnOutlinedIcon fontSize="small" /> },
-  { id: "contactPerson", label: "Contact Person", icon: <PersonOutlineIcon fontSize="small" /> },
   { id: "payment", label: "Payment", icon: <AccountBalanceWalletOutlinedIcon fontSize="small" /> },
 ];
 
@@ -117,13 +130,18 @@ const INITIAL_FORM_DATA: CustomerCreate = {
   title: "",
   email: "",
   mobile_contact_number: "",
-  home_contact_number: "",
+  extra_contact_numbers: [],
+  contact_person_title: "",
+  contact_person_name: "",
+  contact_person_designation: "",
+  contact_person_phone: "",
+  contact_person_email: "",
   company_name: "",
   tax_registration_number: "",
   vat_registration_number: "",
   tax_area: undefined,
   accounting_group: undefined,
-  customer_category: undefined,
+  customer_category: SHOW_CUSTOMER_CATEGORY ? undefined : "customer",
   company_registration_number: "",
   occupation: "",
   gender: "m",
@@ -132,18 +150,6 @@ const INITIAL_FORM_DATA: CustomerCreate = {
   birthdate: "",
   id_card_number: "",
   passport_no: "",
-  billing_address_line1: "",
-  billing_address_line2: "",
-  billing_city: "",
-  billing_state: "",
-  billing_postal_code: "",
-  billing_country_id: undefined,
-  shipping_address_line1: "",
-  shipping_address_line2: "",
-  shipping_city: "",
-  shipping_state: "",
-  shipping_postal_code: "",
-  shipping_country_id: undefined,
   bank_details: "",
   name_in_cheque_card: "",
   bank_account_name: "",
@@ -159,10 +165,13 @@ const INITIAL_FORM_DATA: CustomerCreate = {
   credit_days: 0,
   max_credit_limit: 0,
   default_currency: undefined,
-  // No defaults: the user must pick Status and Agent on the General tab.
-  active: undefined,
-  is_customer_agent: undefined,
-  commission_rate: 0,
+  agent_user_id: null,
+  incoterm: null,
+  shipment_method: null,
+  shipping_agent_id: null,
+  shipping_agent: null,
+  shipping_agent_existing: false,
+  addresses: [],
 };
 
 const resetFormFromCustomer = (customer: Customer): CustomerCreate => ({
@@ -172,13 +181,18 @@ const resetFormFromCustomer = (customer: Customer): CustomerCreate => ({
   title: TITLE_CHOICES.find((t) => t.value === (customer.title || "").trim().replace(/\.$/, "").toLowerCase())?.value ?? "",
   email: customer.email || "",
   mobile_contact_number: normalizePhone(customer.mobile_contact_number),
-  home_contact_number: normalizePhone(customer.home_contact_number),
+  extra_contact_numbers: (customer.extra_contact_numbers ?? []).map(normalizePhone),
+  contact_person_title: customer.contact_person_title || "",
+  contact_person_name: customer.contact_person_name || "",
+  contact_person_designation: customer.contact_person_designation || "",
+  contact_person_phone: normalizePhone(customer.contact_person_phone),
+  contact_person_email: customer.contact_person_email || "",
   company_name: customer.company_name || "",
   tax_registration_number: customer.tax_registration_number || "",
   vat_registration_number: customer.vat_registration_number || "",
   tax_area: customer.tax_area || undefined,
   accounting_group: customer.accounting_group || undefined,
-  customer_category: customer.customer_category || undefined,
+  customer_category: customer.customer_category || (SHOW_CUSTOMER_CATEGORY ? undefined : "customer"),
   company_registration_number: customer.company_registration_number || "",
   occupation: customer.occupation || "",
   gender: customer.gender,
@@ -187,18 +201,6 @@ const resetFormFromCustomer = (customer: Customer): CustomerCreate => ({
   birthdate: customer.birthdate || "",
   id_card_number: customer.id_card_number || "",
   passport_no: customer.passport_no || "",
-  billing_address_line1: customer.billing_address_line1 || "",
-  billing_address_line2: customer.billing_address_line2 || "",
-  billing_city: customer.billing_city || "",
-  billing_state: customer.billing_state || "",
-  billing_postal_code: customer.billing_postal_code || "",
-  billing_country_id: customer.billing_country_id,
-  shipping_address_line1: customer.shipping_address_line1 || "",
-  shipping_address_line2: customer.shipping_address_line2 || "",
-  shipping_city: customer.shipping_city || "",
-  shipping_state: customer.shipping_state || "",
-  shipping_postal_code: customer.shipping_postal_code || "",
-  shipping_country_id: customer.shipping_country_id,
   default_currency: customer.default_currency || undefined,
   bank_details: customer.bank_details || "",
   bank_account_name: customer.bank_account_name || "",
@@ -214,9 +216,14 @@ const resetFormFromCustomer = (customer: Customer): CustomerCreate => ({
   name_in_cheque_card: customer.name_in_cheque_card || "",
   credit_days: customer.credit_days,
   max_credit_limit: customer.max_credit_limit,
-  active: customer.active,
-  is_customer_agent: customer.is_customer_agent,
-  commission_rate: customer.commission_rate || 0,
+  agent_user_id: customer.agent_user_id ?? null,
+  incoterm: customer.incoterm ?? null,
+  shipment_method: customer.shipment_method ?? null,
+  shipping_agent_id: customer.shipping_agent_id ?? null,
+  shipping_agent: customer.shipping_agent ?? null,
+  // An agent other customers use too is a picked one: its details are not edited here.
+  shipping_agent_existing: !!customer.shipping_agent_shared,
+  addresses: customer.addresses ?? [],
 });
 
 /** Customer avatar: shows the name's initials, or a generic placeholder icon
@@ -240,32 +247,30 @@ function CustomerAvatarCircle({ name, size = 36 }: { name?: string; size?: numbe
   );
 }
 
-export default function CustomersPage() {
+export default function CustomersPage({ approvals = false }: { approvals?: boolean }) {
   const queryClient = useQueryClient();
 
   // Permissions
-  const canCreate = usePermission("customers", "create");
-  const canUpdate = usePermission("customers", "update");
+  const canCreate = usePermission("customers", "create") && !approvals;
+  const mayUpdate = usePermission("customers", "update") && !approvals;
+  const canApprove = usePermission("customer_approvals", "approve") && approvals;
+  const defaultStatus = approvals ? "pending" : null;
 
   // Filter state - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterStatus, setFilterStatus] = useState<string | null>(null);
+  const [filterStatus, setFilterStatus] = useState<string | null>(defaultStatus);
   const [filterAgent, setFilterAgent] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<CustomerSection>("general");
   // The customer just created in this session: it is walked through the remaining tabs with Next.
   const [justCreatedId, setJustCreatedId] = useState<number | null>(null);
-  // Delivery address is optional: blank means "same as payment address".
-  const [deliverySameAsPayment, setDeliverySameAsPayment] = useState(true);
-  // Contact persons entered while creating a company; saved right after the
-  // customer itself is created.
   const [paymentTermsCustom, setPaymentTermsCustom] = useState(false);
   const currencySymbol = useCurrencyStore((s) => s.symbol);
   const systemCurrencyCode = useCurrencyStore((s) => s.code);
   const { data: countryRefData } = useReferenceData(["countries", "currencies"]);
   const countries: CountryRef[] = countryRefData?.countries || [];
   const currencies: CurrencyRef[] = countryRefData?.currencies || [];
-  const [draftContactPersons, setDraftContactPersons] = useState<CustomerContactPersonCreate[]>([]);
+  const { data: salesAgents } = useQuery({ queryKey: ["customers", "agents"], queryFn: customersApi.getAgents, staleTime: 5 * 60 * 1000 });
 
   // Use reusable state hook
   const {
@@ -283,11 +288,15 @@ export default function CustomersPage() {
     handleNew: handleNewCustomer,
     handleCancel: baseHandleCancel,
     handleStartEdit,
+    openItem: openCustomer,
   } = useMasterDetailState<Customer, CustomerCreate>({
     initialFormData: INITIAL_FORM_DATA,
     resetFormFromItem: resetFormFromCustomer,
     defaultSortField: "customer_name",
   });
+
+  // A customer waiting for approval is locked until it is approved or rejected.
+  const canUpdate = mayUpdate && !selectedCustomer?.pending_approval;
 
   // Activity History is opened on demand from a detail icon next to the
   // Activity History section title, rather than shown inline.
@@ -295,7 +304,7 @@ export default function CustomersPage() {
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterStatus(null);
+    setFilterStatus(defaultStatus);
     setFilterAgent(null);
     setFilterCategory(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -316,9 +325,11 @@ export default function CustomersPage() {
     page,
     size,
     q: debouncedSearch.trim(),
-    active: filterStatus ? filterStatus === "active" : undefined,
+    active: filterStatus === "active" ? true : filterStatus === "inactive" ? false : undefined,
+    draft: filterStatus === "draft" ? true : undefined,
+    pending: filterStatus === "pending" ? true : undefined,
     customer_type: filterCategory ?? undefined,
-    agent: filterAgent ? filterAgent === "agent" : undefined,
+    agent_user_id: filterAgent ? Number(filterAgent) : undefined,
     sort_by: sort?.field,
     order: sort?.sort,
   });
@@ -338,23 +349,10 @@ export default function CustomersPage() {
   const createMutation = useCrudMutation({
     mutationFn: customersApi.create,
     invalidateQueryKeys: [["customers"], ["customers-all"], ["referenceData"]],
-    successMessage: "Customer created successfully",
+    getSuccessMessage: (saved) =>
+      saved.is_draft ? "Customer saved as a draft. Complete the other tabs, then submit it for approval." : "Customer created successfully",
     errorMessage: "Failed to create customer",
-    onSuccess: async (newCustomer) => {
-      // Contact persons entered while creating a company are saved now that
-      // the customer has an id. A failure here shouldn't undo the customer.
-      if (newCustomer.customer_type === "business" && draftContactPersons.length > 0) {
-        try {
-          for (const draft of draftContactPersons) {
-            await customersApi.createContactPerson(newCustomer.id, draft);
-          }
-        } catch {
-          showErrorToast(
-            "Customer saved, but some contact persons could not be added. Add them from the Contact Person tab.",
-          );
-        }
-      }
-      setDraftContactPersons([]);
+    onSuccess: (newCustomer) => {
       // Reset state first to avoid "unsaved changes" prompt
       setIsCreating(false);
       setIsEditing(false);
@@ -367,16 +365,83 @@ export default function CustomersPage() {
     mutationFn: ({ id, data }: { id: number; data: CustomerCreate }) =>
       customersApi.update(id, data),
     invalidateQueryKeys: [["customers"], ["customers-all"], ["referenceData"]],
-    successMessage: "Customer updated successfully",
+    getSuccessMessage: (saved) =>
+      saved.pending_approval
+        ? "Customer saved and sent for approval again"
+        : saved.is_draft && !saved.missing_tabs?.length
+        ? "Customer saved. All tabs are complete: you can submit it for approval on the General tab."
+        : "Customer updated successfully",
     errorMessage: "Failed to update customer",
     onSuccess: (updatedCustomer) => {
-      setIsEditing(false);
-      // Refresh selectedCustomer with the latest data from the server
-      setSelectedCustomer(updatedCustomer as Customer);
+      // Also reloads the form: rows just added (addresses, shipping agent) now have ids, so the next save updates them.
+      openCustomer(updatedCustomer as Customer);
     },
   });
 
   const confirmDialog = useTConfirmDialog();
+
+  // The Active switch only moves a customer between active and inactive; it saves at once, without Edit.
+  const statusMutation = useCrudMutation({
+    mutationFn: ({ customer, active }: { customer: Customer; active: boolean }) =>
+      customersApi.setActive(customer, active),
+    invalidateQueryKeys: [["customers"], ["customers-all"], ["referenceData"]],
+    getSuccessMessage: (saved) => (saved.active ? "Customer is now active" : "Customer is now inactive"),
+    errorMessage: "Failed to change the customer status",
+    onSuccess: (saved) => setSelectedCustomer(saved),
+  });
+  const handleToggleActive = async (customer: Customer) => {
+    if (statusMutation.isPending) return;
+    if (customer.active) {
+      const confirmed = await confirmDialog.confirm({
+        title: "Make customer inactive",
+        message: `Make "${customerDisplayName(customer)}" inactive? New sales cannot be made to this customer until you activate it again.`,
+        confirmText: "Make inactive",
+        confirmColor: "warning",
+      });
+      if (!confirmed) return;
+    }
+    statusMutation.mutate({ customer, active: !customer.active });
+  };
+
+  const submitMutation = useCrudMutation({
+    mutationFn: customersApi.submit,
+    invalidateQueryKeys: [["customers"], ["customers-all"], ["referenceData"]],
+    successMessage: "Customer submitted for approval",
+    errorMessage: "Failed to submit the customer",
+    onSuccess: (saved) => setSelectedCustomer(saved),
+  });
+  const handleSubmitForApproval = async (customer: Customer) => {
+    const confirmed = await confirmDialog.confirm({
+      title: "Submit for approval",
+      message: `Submit "${customerDisplayName(customer)}" for approval? It cannot be changed until it is approved or rejected.`,
+      confirmText: "Submit",
+    });
+    if (confirmed && !submitMutation.isPending) submitMutation.mutate(customer);
+  };
+
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const decideMutation = useCrudMutation({
+    mutationFn: ({ approvalId, approve }: { approvalId: number; approve: boolean }) =>
+      approve ? approvalsApi.approve(approvalId) : approvalsApi.reject(approvalId, rejectReason.trim()),
+    invalidateQueryKeys: [["customers"], ["customers-all"], ["referenceData"]],
+    getSuccessMessage: (_data, { approve }) => (approve ? "Customer approved" : "Customer rejected"),
+    errorMessage: "Failed to save the decision",
+    onSuccess: () => {
+      setRejectOpen(false);
+      setSelectedCustomer(null); // decided: back to the list of those still waiting
+    },
+  });
+  const handleApprove = async (customer: Customer) => {
+    if (!customer.approval_id) return;
+    const confirmed = await confirmDialog.confirm({
+      title: "Approve customer",
+      message: `Approve "${customerDisplayName(customer)}"? It can then be used in sales orders.`,
+      confirmText: "Approve",
+      confirmColor: "success",
+    });
+    if (confirmed && !decideMutation.isPending) decideMutation.mutate({ approvalId: customer.approval_id, approve: true });
+  };
 
   // Handlers
   // One save at a time: Enter + click (or two quick clicks) used to create the customer twice.
@@ -388,7 +453,12 @@ export default function CustomersPage() {
     const payload: CustomerCreate =
       formData.customer_type === "business"
         ? { ...formData, customer_name: formData.company_name ?? "" }
-        : formData;
+        : { ...formData };
+    // Sent only when changed: an address saved before city and country were required must not block other edits.
+    if (sameAddresses(payload.addresses, selectedCustomer?.addresses)) delete payload.addresses;
+    delete payload.shipping_agent;
+    delete payload.shipping_agent_id;
+    Object.assign(payload, shippingAgentChange(formData, selectedCustomer));
     saveInFlightRef.current = true;
     try {
       if (isCreating) {
@@ -413,62 +483,41 @@ export default function CustomersPage() {
     }
   }, [selectedCustomer, formData, setFormData, handleNewCustomer]);
 
-  // Start on "General" whenever a different customer is selected or a new one
+  // Start on "Basic Info" whenever a different customer is selected or a new one
   // is started, not on whichever tab the previous record was left on.
   useEffect(() => {
     setActiveSection("general");
   }, [selectedCustomer?.id, isCreating]);
 
   const isBusiness = formData.customer_type === "business";
-  const detailTabs = useMemo(
-    () => CUSTOMER_DETAIL_TABS.filter((t) => t.id !== "contactPerson" || isBusiness),
-    [isBusiness],
-  );
-  // Falls back to General if the Contact Person tab disappears (e.g. the
-  // category is switched to Individual, or another customer is opened).
-  const currentSection: CustomerSection =
-    activeSection === "contactPerson" && !isBusiness ? "general" : activeSection;
-  // The toggle mirrors the saved data: a customer with no delivery address of
-  // their own is "same as payment address"; a new customer starts that way.
-  const savedDeliveryLine1 = selectedCustomer?.shipping_address_line1;
-  useEffect(() => {
-    setDeliverySameAsPayment(isCreating || !savedDeliveryLine1);
-  }, [selectedCustomer?.id, savedDeliveryLine1, isCreating]);
-  // Drafts belong to one "New Customer" session only.
-  useEffect(() => {
-    if (!isCreating) setDraftContactPersons([]);
-  }, [isCreating]);
+  // An agent who can no longer be picked still shows on the customers they already have.
+  const agentOptions: CustomerAgent[] = useMemo(() => {
+    const list = salesAgents ?? [];
+    const saved = selectedCustomer?.agent_user_id;
+    return saved && !list.some((a) => a.id === saved)
+      ? [...list, { id: saved, name: selectedCustomer?.agent_name || `User ${saved}` }]
+      : list;
+  }, [salesAgents, selectedCustomer?.agent_user_id, selectedCustomer?.agent_name]);
   // Individuals need a mobile number; companies need a company name instead.
-  // Contact No 1 and 2 must be different numbers.
-  const phonesMatch =
-    !!formData.mobile_contact_number &&
-    formData.mobile_contact_number === formData.home_contact_number;
+  // Every contact number must be a different one.
+  const extraNumbersValid = (formData.extra_contact_numbers ?? []).every((n, i) => isValidPhone(n) && !isRepeatedNumber(formData, i));
   // Each tab saves on its own: only the fields of the section being saved
-  // gate Save, so a customer can be created from General alone and the
-  // Address / Payment tabs filled in afterwards.
+  // gate Save, so a customer can be created from Basic Info alone and the
+  // other tabs filled in afterwards.
   const isGeneralValid = !!(
     (isBusiness ? formData.company_name?.trim() : formData.customer_name && formData.title) &&
     formData.mobile_contact_number &&
     isValidPhone(formData.mobile_contact_number) &&
-    isValidPhone(formData.home_contact_number) &&
-    !phonesMatch &&
-    formData.active !== undefined &&
-    formData.is_customer_agent !== undefined &&
-    formData.customer_category &&
+    extraNumbersValid &&
+    isGeneralContactValid(formData) &&
+    formData.customer_category
+  );
+  const isShippingValid = isShippingAgentValid(formData);
+  const isAddressValid = areAddressesValid(formData.addresses);
+  const isPaymentValid = !!(
+    formData.vat_registration_number?.trim() &&
     formData.tax_area &&
     formData.accounting_group &&
-    formData.vat_registration_number?.trim()
-  );
-  const isAddressValid = !!(
-    formData.billing_address_line1?.trim() &&
-    formData.billing_city?.trim() &&
-    formData.billing_country_id &&
-    (deliverySameAsPayment ||
-      (formData.shipping_address_line1?.trim() &&
-        formData.shipping_city?.trim() &&
-        formData.shipping_country_id))
-  );
-  const isPaymentValid = !!(
     formData.bank_account_name?.trim() &&
     formData.bank_name?.trim() &&
     formData.bank_account_no?.trim() &&
@@ -476,49 +525,41 @@ export default function CustomersPage() {
     (!formData.correspondent_bank_swift_code?.trim() || SWIFT_RE.test(formData.correspondent_bank_swift_code.trim())) &&
     (!formData.correspondent_bank_iban?.trim() || IBAN_RE.test(formData.correspondent_bank_iban.replace(/\s/g, "")))
   );
-  // A new customer only needs General; afterwards Save validates the tab it is on.
+  // A new customer only needs Basic Info; afterwards Save validates the tab it is on.
   const isFormValid = isCreating
     ? isGeneralValid
-    : currentSection === "address"
+    : activeSection === "address"
       ? isAddressValid
-      : currentSection === "payment"
+      : activeSection === "shipping"
+      ? isShippingValid
+      : activeSection === "payment"
         ? isPaymentValid
         : isGeneralValid;
 
-  // Address and Payment stay editable without an Edit click for as long as
+  // Shipping Info, Address and Payment stay editable without an Edit click for as long as
   // they have nothing saved in them yet (users who can update customers).
-  const isAddressUnfilled =
-    !selectedCustomer ||
-    [
-      selectedCustomer.billing_address_line1,
-      selectedCustomer.billing_address_line2,
-      selectedCustomer.billing_city,
-      selectedCustomer.billing_state,
-      selectedCustomer.billing_postal_code,
-      selectedCustomer.shipping_address_line1,
-      selectedCustomer.shipping_address_line2,
-      selectedCustomer.shipping_city,
-      selectedCustomer.shipping_state,
-      selectedCustomer.shipping_postal_code,
-    ].every((field) => !field) &&
-      !selectedCustomer.billing_country_id &&
-      !selectedCustomer.shipping_country_id;
+  const isAddressUnfilled = (selectedCustomer?.addresses ?? []).every(isEmptyAddress);
+  const isShippingUnfilled =
+    !selectedCustomer?.incoterm && !selectedCustomer?.shipment_method && !selectedCustomer?.shipping_agent_id;
   const isPaymentUnfilled =
     !selectedCustomer ||
     (!selectedCustomer.bank_account_name &&
       !selectedCustomer.bank_name &&
-      !selectedCustomer.bank_account_no);
+      !selectedCustomer.bank_account_no &&
+      !selectedCustomer.vat_registration_number &&
+      !selectedCustomer.tax_area &&
+      !selectedCustomer.accounting_group);
+  const isShippingEditable = isEditing || isCreating || (canUpdate && isShippingUnfilled);
   const isAddressEditable = isEditing || isCreating || (canUpdate && isAddressUnfilled);
   const isPaymentEditable = isEditing || isCreating || (canUpdate && isPaymentUnfilled);
-  // Contact persons save through their own dialog, never the toolbar.
   const showToolbarSave =
-    currentSection === "contactPerson"
-      ? false
-      : currentSection === "address"
-        ? isAddressEditable
-        : currentSection === "payment"
-          ? isPaymentEditable
-          : isEditing || isCreating;
+    activeSection === "address"
+      ? isAddressEditable
+      : activeSection === "shipping"
+      ? isShippingEditable
+      : activeSection === "payment"
+        ? isPaymentEditable
+        : isEditing || isCreating;
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const isDisabled = !isEditing && !isCreating;
   // A new customer starts on the system currency (saved with it, not just shown).
@@ -531,10 +572,10 @@ export default function CustomersPage() {
   // Whether we're showing a single customer's detail view (selected or
   // being created) instead of the browse table.
   // "Next" (only after the first save) validates the tab being left (highlighting what is missing) before moving on.
-  const nextCustomerTab = detailTabs[detailTabs.findIndex((t) => t.id === currentSection) + 1];
-  const prevCustomerTab = detailTabs[detailTabs.findIndex((t) => t.id === currentSection) - 1];
-  const currentSectionValid =
-    currentSection === "general" ? isGeneralValid : currentSection === "address" ? isAddressValid : true;
+  const nextCustomerTab = CUSTOMER_DETAIL_TABS[CUSTOMER_DETAIL_TABS.findIndex((t) => t.id === activeSection) + 1];
+  const prevCustomerTab = CUSTOMER_DETAIL_TABS[CUSTOMER_DETAIL_TABS.findIndex((t) => t.id === activeSection) - 1];
+  const activeSectionValid =
+    activeSection === "general" ? isGeneralValid : activeSection === "shipping" ? isShippingValid : activeSection === "address" ? isAddressValid : true;
 
   const isCustomerDetailMode = !!selectedCustomer || isCreating;
 
@@ -600,17 +641,11 @@ export default function CustomersPage() {
       },
       { field: "mobile_contact_number", header: "Contact No", width: 150 },
       {
-        field: "is_customer_agent",
-        header: "Type",
-        width: 110,
-        align: "center",
-        headerAlign: "center",
-        renderCell: (params: GridRenderCellParams<Customer>) =>
-          params.row.is_customer_agent ? (
-            <TChip label="Agent" size="small" color="info" />
-          ) : (
-            <TChip label="Customer" size="small" variant="outlined" />
-          ),
+        field: "agent_name",
+        header: "Agent",
+        width: 160,
+        sortable: false,
+        renderCell: (params: GridRenderCellParams<Customer>) => params.row.agent_name || "-",
       },
       {
         field: "active",
@@ -620,9 +655,9 @@ export default function CustomersPage() {
         headerAlign: "center",
         renderCell: (params: GridRenderCellParams<Customer>) => (
           <TChip
-            label={params.row.active ? "Active" : "Inactive"}
+            label={customerStatus(params.row)}
             size="small"
-            color={params.row.active ? "success" : "default"}
+            color={CUSTOMER_STATUS_COLOR[customerStatus(params.row)]}
           />
         ),
       },
@@ -677,11 +712,17 @@ export default function CustomersPage() {
           loading={isFirstLoad}
           serverPagination={{ rowCount: customersPage?.total ?? 0, paginationModel: paging, onPaginationModelChange: setPaging }}
           onServerSortChange={setSort}
-          exportAllRows={() => fetchAllPages((page) => customersApi.getPage(pageParams(page, 200)))}
+          exportAllRows={async () =>
+            (await fetchAllPages((page) => customersApi.getPage(pageParams(page, 200)))).map(
+              (c) => ({ ...c, active: customerStatus(c) }) as unknown as Customer,
+            )
+          }
           onRowClick={(row) => handleSelectCustomer(row)}
           pageSizeOptions={[10, 25, 50, 100]}
           pageSize={25}
-          emptyMessage="No customers found"
+          emptyMessage={
+            approvals && filterStatus === "pending" && !debouncedSearch.trim() ? "No customers are waiting for approval" : "No customers found"
+          }
           autoHeight={false}
           height="100%"
         />
@@ -705,7 +746,9 @@ export default function CustomersPage() {
       <DetailPanelHeader
         breadcrumbs={[
           { label: "Sales", href: "/sales" },
-          { label: "Customers", href: "/sales/customers" },
+          approvals
+            ? { label: "Customer Approvals", href: "/sales/approvals/customer-approvals" }
+            : { label: "Customers", href: "/sales/customers" },
           ...(selectedCustomer || isCreating
             ? [
                 {
@@ -728,8 +771,8 @@ export default function CustomersPage() {
         tabsSlot={
           (selectedCustomer || isCreating) && (
             <TTabs
-              tabs={detailTabs.map((t) => (isCreating && t.id !== "general" ? { ...t, disabled: true } : t))}
-              activeTab={currentSection}
+              tabs={CUSTOMER_DETAIL_TABS.map((t) => (isCreating && t.id !== "general" ? { ...t, disabled: true } : t))}
+              activeTab={activeSection}
               onChange={(id) => setActiveSection(id as CustomerSection)}
               appearance="segmented"
               showDivider={false}
@@ -741,16 +784,78 @@ export default function CustomersPage() {
           selectedCustomer
             ? [
                 {
-                  label: selectedCustomer.active ? "Active" : "Inactive",
-                  color: selectedCustomer.active
-                    ? "success"
-                    : ("default" as const),
+                  label: customerStatus(selectedCustomer),
+                  color: CUSTOMER_STATUS_COLOR[customerStatus(selectedCustomer)],
                 },
-                ...(selectedCustomer.is_customer_agent
-                  ? [{ label: "Agent", color: "info" as const }]
-                  : []),
               ]
             : []
+        }
+        actions={
+          !selectedCustomer || isCreating ? undefined : selectedCustomer.is_draft ? (
+            selectedCustomer.pending_approval ? (
+              canApprove && (
+                <>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="success"
+                    startIcon={<ApproveIcon />}
+                    onClick={() => handleApprove(selectedCustomer)}
+                    disabled={decideMutation.isPending}
+                  >
+                    Approve
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="error"
+                    startIcon={<RejectIcon />}
+                    onClick={() => {
+                      setRejectReason("");
+                      setRejectOpen(true);
+                    }}
+                    disabled={decideMutation.isPending}
+                  >
+                    Reject
+                  </Button>
+                </>
+              )
+            ) : (
+              canUpdate && activeSection === "general" && !selectedCustomer.submitted_at && (
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+                  {!!selectedCustomer.missing_tabs?.length && (
+                    <Typography variant="body2" color="text.secondary">
+                      Complete the {selectedCustomer.missing_tabs.join(" and ")}{" "}
+                      {selectedCustomer.missing_tabs.length === 1 ? "tab" : "tabs"} to submit this customer
+                    </Typography>
+                  )}
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<SendIcon />}
+                    onClick={() => handleSubmitForApproval(selectedCustomer)}
+                    disabled={!!selectedCustomer.missing_tabs?.length || isEditing || isSaving || submitMutation.isPending}
+                  >
+                    Submit
+                  </Button>
+                </Box>
+              )
+            )
+          ) : canUpdate ? (
+            <FormControlLabel
+              sx={{ m: 0 }}
+              control={
+                <Switch
+                  size="small"
+                  color="success"
+                  checked={selectedCustomer.active}
+                  disabled={isEditing || isSaving || statusMutation.isPending}
+                  onChange={() => handleToggleActive(selectedCustomer)}
+                />
+              }
+              label="Active"
+            />
+          ) : undefined
         }
       />
 
@@ -772,7 +877,7 @@ export default function CustomersPage() {
         }
         onNext={
           nextCustomerTab && !isCreating && selectedCustomer?.id === justCreatedId
-            ? () => continueOrReveal(currentSectionValid, () => setActiveSection(nextCustomerTab.id))
+            ? () => continueOrReveal(activeSectionValid, () => setActiveSection(nextCustomerTab.id))
             : undefined
         }
         onCancel={handleCancelCustomer}
@@ -791,7 +896,25 @@ export default function CustomersPage() {
           />
         ) : (
           <>
-            <TTabPanel value={currentSection} index="general" padding={0}>
+            {selectedCustomer?.pending_approval && (
+              <Alert severity="info" sx={{ mb: 1.5 }}>
+                Waiting for approval. Submitted by <b>{selectedCustomer.submitted_by_name || "-"}</b>
+                {selectedCustomer.submitted_at ? ` on ${formatDateTimeReadable(selectedCustomer.submitted_at)}` : ""}. It
+                cannot be changed until it is approved or rejected.
+              </Alert>
+            )}
+            {selectedCustomer?.is_draft && !selectedCustomer.pending_approval && selectedCustomer.rejection_reason && (
+              <Alert severity="error" sx={{ mb: 1.5 }}>
+                Rejected: {selectedCustomer.rejection_reason}
+                {canUpdate && " — correct it and save: it goes for approval again."}
+              </Alert>
+            )}
+            {isEditing && !isCreating && selectedCustomer && !selectedCustomer.is_draft && (
+              <Alert severity="warning" sx={{ mb: 1.5 }}>
+                Saving a change sends this customer for approval again. New sales orders are blocked until it is approved.
+              </Alert>
+            )}
+            <TTabPanel value={activeSection} index="general" padding={0}>
             {/* Personal Information */}
             <FormSection
               title={isBusiness ? "Company Information" : "Personal Information"}
@@ -806,47 +929,28 @@ export default function CustomersPage() {
                   helperText="Generated automatically"
                 />
               )}
-              <TextField
-                label="Customer Type"
-                size="small"
-                select
-                value={formData.customer_type ?? "individual"}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    customer_type: e.target.value as CustomerType,
-                  })
-                }
-                // Category is fixed once a customer exists; changing it later
-                // would orphan the type-specific fields.
-                disabled={!isCreating}
-              >
-                {CUSTOMER_TYPE_OPTIONS.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
+              {SHOW_CUSTOMER_CATEGORY && (
+                <TextField
+                  select
+                  label="Category"
+                  size="small"
+                  required
+                  value={formData.customer_category ?? ""}
+                  onChange={(e) => setFormData({ ...formData, customer_category: e.target.value || undefined })}
+                  disabled={isDisabled}
+                  SelectProps={{ displayEmpty: true }}
+                  InputLabelProps={{ shrink: true }}
+                >
+                  <MenuItem value="" disabled>
+                    <em>Select category</em>
                   </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="Category"
-                size="small"
-                required
-                value={formData.customer_category ?? ""}
-                onChange={(e) => setFormData({ ...formData, customer_category: e.target.value || undefined })}
-                disabled={isDisabled}
-                SelectProps={{ displayEmpty: true }}
-                InputLabelProps={{ shrink: true }}
-              >
-                <MenuItem value="" disabled>
-                  <em>Select category</em>
-                </MenuItem>
-                {CUSTOMER_CATEGORY.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </TextField>
+                  {CUSTOMER_CATEGORY.map((option) => (
+                    <MenuItem key={option.value} value={option.value}>
+                      {option.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              )}
               {isBusiness ? (
                 <TextField
                   label="Company Name"
@@ -891,63 +995,6 @@ export default function CustomersPage() {
                   required
                 />
               )}
-              <TextField
-                label="VAT Registration No"
-                inputProps={{ maxLength: 50 }}
-                size="small"
-                required
-                value={formData.vat_registration_number ?? ""}
-                onChange={(e) => setFormData({ ...formData, vat_registration_number: e.target.value })}
-                disabled={isDisabled}
-              />
-              <TextField
-                label="Tax Registration No"
-                inputProps={{ maxLength: 50 }}
-                size="small"
-                value={formData.tax_registration_number ?? ""}
-                onChange={(e) => setFormData({ ...formData, tax_registration_number: e.target.value })}
-                disabled={isDisabled}
-              />
-              <TextField
-                select
-                label="Tax Area"
-                size="small"
-                required
-                value={formData.tax_area ?? ""}
-                onChange={(e) => setFormData({ ...formData, tax_area: e.target.value || undefined })}
-                disabled={isDisabled}
-                SelectProps={{ displayEmpty: true }}
-                InputLabelProps={{ shrink: true }}
-              >
-                <MenuItem value="" disabled>
-                  <em>Select tax area</em>
-                </MenuItem>
-                {SUPPLIER_TAX_AREA.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="Accounting Group"
-                size="small"
-                required
-                value={formData.accounting_group ?? ""}
-                onChange={(e) => setFormData({ ...formData, accounting_group: e.target.value || undefined })}
-                disabled={isDisabled}
-                SelectProps={{ displayEmpty: true }}
-                InputLabelProps={{ shrink: true }}
-              >
-                <MenuItem value="" disabled>
-                  <em>Select accounting group</em>
-                </MenuItem>
-                {CUSTOMER_ACCOUNTING_GROUP.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </TextField>
               {isBusiness ? (
                 <>
                   <TextField
@@ -979,79 +1026,22 @@ export default function CustomersPage() {
                   </MenuItem>
                 ))}
               </TextField>
-              <TextField
-                select
-                label="Status"
-                size="small"
-                required
-                value={formData.active === undefined ? "" : formData.active ? "active" : "inactive"}
-                onChange={(e) => setFormData({ ...formData, active: e.target.value === "active" })}
-                disabled={isDisabled}
-              >
-                <MenuItem value="active">Active</MenuItem>
-                <MenuItem value="inactive">Inactive</MenuItem>
-              </TextField>
-              <TextField
-                select
+              <TAutocomplete<CustomerAgent>
                 label="Agent"
-                size="small"
-                required
-                value={formData.is_customer_agent === undefined ? "" : formData.is_customer_agent ? "yes" : "no"}
-                onChange={(e) =>
-                  setFormData({ ...formData, is_customer_agent: e.target.value === "yes" })
-                }
+                options={agentOptions}
+                value={agentOptions.find((a) => a.id === formData.agent_user_id) || null}
+                onChange={(value) => setFormData({ ...formData, agent_user_id: (value as CustomerAgent | null)?.id ?? null })}
+                getOptionLabel={(a) => a.name}
                 disabled={isDisabled}
-              >
-                <MenuItem value="yes">Yes</MenuItem>
-                <MenuItem value="no">No</MenuItem>
-              </TextField>
-              {formData.is_customer_agent && (
-                <TextField
-                  label="Default Commission Rate (%)"
-                  size="small"
-                  type="number"
-                  value={formData.commission_rate || 0}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      commission_rate: parseFloat(e.target.value) || 0,
-                    })
-                  }
-                  disabled={isDisabled}
-                  inputProps={{ min: 0, max: 100, step: 0.01 }}
-                  helperText="Default commission percentage for this agent"
-                />
-              )}
+              />
             </FormSection>
 
             {/* Contact Information */}
-            <FormSection title="Contact Information" columns={3}>
-              <TextField
-                label="Email"
-                inputProps={{ maxLength: 75 }}
-                size="small"
-                type="email"
-                value={formData.email}
-                onChange={(e) =>
-                  setFormData({ ...formData, email: e.target.value })
-                }
-                disabled={isDisabled}
-              />
-              <TPhoneField
-                label="Contact No 1"
-                value={formData.mobile_contact_number}
-                onChange={(v) => setFormData({ ...formData, mobile_contact_number: v })}
-                disabled={isDisabled}
-                required
-              />
-              <TPhoneField
-                label="Contact No 2"
-                value={formData.home_contact_number}
-                onChange={(v) => setFormData({ ...formData, home_contact_number: v })}
-                disabled={isDisabled}
-                helperText={phonesMatch ? "Contact No 2 must be different from Contact No 1" : undefined}
-              />
-            </FormSection>
+            <CustomerContactInfo
+              value={formData}
+              onChange={(patch) => setFormData((prev) => ({ ...prev, ...patch }))}
+              disabled={isDisabled}
+            />
 
             {/* ID & Documents (individuals only) */}
             {!isBusiness && (
@@ -1114,159 +1104,85 @@ export default function CustomersPage() {
             )}
             </TTabPanel>
 
-            <TTabPanel value={currentSection} index="address" padding={0} sx={{ pt: 2 }}>
-            <FormSection title="Payment Address" columns={2}>
-              <TextField
-                label="Address Line 1"
-                inputProps={{ maxLength: 255 }}
-                size="small"
-                required
-                value={formData.billing_address_line1}
-                onChange={(e) => setFormData({ ...formData, billing_address_line1: e.target.value })}
-                disabled={!isAddressEditable}
-              />
-              <TextField
-                label="Address Line 2"
-                inputProps={{ maxLength: 255 }}
-                size="small"
-                value={formData.billing_address_line2}
-                onChange={(e) => setFormData({ ...formData, billing_address_line2: e.target.value })}
-                disabled={!isAddressEditable}
-              />
-              <TextField
-                label="City"
-                inputProps={{ maxLength: 120 }}
-                size="small"
-                required
-                value={formData.billing_city}
-                onChange={(e) => setFormData({ ...formData, billing_city: e.target.value })}
-                disabled={!isAddressEditable}
-              />
-              <TextField
-                label="State / Province"
-                inputProps={{ maxLength: 120 }}
-                size="small"
-                value={formData.billing_state}
-                onChange={(e) => setFormData({ ...formData, billing_state: e.target.value })}
-                disabled={!isAddressEditable}
-              />
-              <TextField
-                label="Postal Code"
-                inputProps={{ maxLength: 20 }}
-                size="small"
-                value={formData.billing_postal_code}
-                onChange={(e) => setFormData({ ...formData, billing_postal_code: e.target.value })}
-                disabled={!isAddressEditable}
-              />
-              <TAutocomplete<CountryRef>
-                label="Country"
-                required
-                options={countries}
-                value={countries.find((c) => c.id === formData.billing_country_id) || null}
-                onChange={(value) =>
-                  setFormData({ ...formData, billing_country_id: (value as CountryRef | null)?.id })
-                }
-                getOptionLabel={(c) => c.name}
-                disabled={!isAddressEditable}
-              />
-            </FormSection>
-
-            <FormSection title="Delivery Address" columns={2}>
-              <FormControlLabel
-                sx={{ gridColumn: "span 2" }}
-                control={
-                  <Switch
-                    checked={deliverySameAsPayment}
-                    disabled={!isAddressEditable}
-                    onChange={(e) => {
-                      const same = e.target.checked;
-                      setDeliverySameAsPayment(same);
-                      if (same) {
-                        setFormData({
-                          ...formData,
-                          shipping_address_line1: "",
-                          shipping_address_line2: "",
-                          shipping_city: "",
-                          shipping_state: "",
-                          shipping_postal_code: "",
-                          shipping_country_id: undefined,
-                        });
-                      }
-                    }}
-                  />
-                }
-                label="Same as payment address"
-              />
-              {!deliverySameAsPayment && (
-                <>
-                  <TextField
-                    label="Address Line 1"
-                    inputProps={{ maxLength: 255 }}
-                    size="small"
-                    required
-                    value={formData.shipping_address_line1}
-                    onChange={(e) => setFormData({ ...formData, shipping_address_line1: e.target.value })}
-                    disabled={!isAddressEditable}
-                  />
-                  <TextField
-                    label="Address Line 2"
-                    inputProps={{ maxLength: 255 }}
-                    size="small"
-                    value={formData.shipping_address_line2}
-                    onChange={(e) => setFormData({ ...formData, shipping_address_line2: e.target.value })}
-                    disabled={!isAddressEditable}
-                  />
-                  <TextField
-                    label="City"
-                    inputProps={{ maxLength: 120 }}
-                    size="small"
-                    required
-                    value={formData.shipping_city}
-                    onChange={(e) => setFormData({ ...formData, shipping_city: e.target.value })}
-                    disabled={!isAddressEditable}
-                  />
-                  <TextField
-                    label="State / Province"
-                    inputProps={{ maxLength: 120 }}
-                    size="small"
-                    value={formData.shipping_state}
-                    onChange={(e) => setFormData({ ...formData, shipping_state: e.target.value })}
-                    disabled={!isAddressEditable}
-                  />
-                  <TextField
-                    label="Postal Code"
-                    inputProps={{ maxLength: 20 }}
-                    size="small"
-                    value={formData.shipping_postal_code}
-                    onChange={(e) => setFormData({ ...formData, shipping_postal_code: e.target.value })}
-                    disabled={!isAddressEditable}
-                  />
-                  <TAutocomplete<CountryRef>
-                    label="Country"
-                    required
-                    options={countries}
-                    value={countries.find((c) => c.id === formData.shipping_country_id) || null}
-                    onChange={(value) =>
-                      setFormData({ ...formData, shipping_country_id: (value as CountryRef | null)?.id })
-                    }
-                    getOptionLabel={(c) => c.name}
-                    disabled={!isAddressEditable}
-                  />
-                </>
-              )}
-            </FormSection>
-            </TTabPanel>
-
-            <TTabPanel value={currentSection} index="contactPerson" padding={0} sx={{ pt: 2 }}>
-              <CustomerContactPersons
-                customerId={selectedCustomer && !isCreating ? selectedCustomer.id : undefined}
-                canEdit={canUpdate || isCreating}
-                drafts={draftContactPersons}
-                onDraftsChange={setDraftContactPersons}
+            <TTabPanel value={activeSection} index="shipping" padding={0} sx={{ pt: 2 }}>
+              <CustomerShippingInfo
+                value={formData}
+                saved={selectedCustomer}
+                onChange={(patch) => setFormData((prev) => ({ ...prev, ...patch }))}
+                disabled={!isShippingEditable}
               />
             </TTabPanel>
 
-            <TTabPanel value={currentSection} index="payment" padding={0} sx={{ pt: 2 }}>
+            <TTabPanel value={activeSection} index="address" padding={0} sx={{ pt: 2 }}>
+              <CustomerAddresses
+                addresses={formData.addresses ?? []}
+                onChange={(addresses) => setFormData({ ...formData, addresses })}
+                countries={countries}
+                disabled={!isAddressEditable}
+              />
+            </TTabPanel>
+
+            <TTabPanel value={activeSection} index="payment" padding={0} sx={{ pt: 2 }}>
+            <FormSection title="Tax & Accounting" columns={3}>
+              <TextField
+                label="VAT Registration No"
+                inputProps={{ maxLength: 50 }}
+                size="small"
+                required
+                value={formData.vat_registration_number ?? ""}
+                onChange={(e) => setFormData({ ...formData, vat_registration_number: e.target.value })}
+                disabled={!isPaymentEditable}
+              />
+              <TextField
+                label="Tax Registration No"
+                inputProps={{ maxLength: 50 }}
+                size="small"
+                value={formData.tax_registration_number ?? ""}
+                onChange={(e) => setFormData({ ...formData, tax_registration_number: e.target.value })}
+                disabled={!isPaymentEditable}
+              />
+              <TextField
+                select
+                label="Tax Area"
+                size="small"
+                required
+                value={formData.tax_area ?? ""}
+                onChange={(e) => setFormData({ ...formData, tax_area: e.target.value || undefined })}
+                disabled={!isPaymentEditable}
+                SelectProps={{ displayEmpty: true }}
+                InputLabelProps={{ shrink: true }}
+              >
+                <MenuItem value="" disabled>
+                  <em>Select tax area</em>
+                </MenuItem>
+                {SUPPLIER_TAX_AREA.map((option) => (
+                  <MenuItem key={option.value} value={option.value}>
+                    {option.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                select
+                label="Accounting Group"
+                size="small"
+                required
+                value={formData.accounting_group ?? ""}
+                onChange={(e) => setFormData({ ...formData, accounting_group: e.target.value || undefined })}
+                disabled={!isPaymentEditable}
+                SelectProps={{ displayEmpty: true }}
+                InputLabelProps={{ shrink: true }}
+              >
+                <MenuItem value="" disabled>
+                  <em>Select accounting group</em>
+                </MenuItem>
+                {CUSTOMER_ACCOUNTING_GROUP.map((option) => (
+                  <MenuItem key={option.value} value={option.value}>
+                    {option.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </FormSection>
+
             {/* Banking Details */}
             <FormSection title="Banking Details" columns={3}>
               <Typography variant="body2" fontWeight={600} color="text.secondary" sx={{ gridColumn: "1 / -1" }}>
@@ -1300,7 +1216,7 @@ export default function CustomersPage() {
                 inputProps={{ maxLength: 50 }}
               />
               <TextField
-                label="Branch"
+                label="Bank Branch"
                 size="small"
                 value={formData.bank_branch ?? ""}
                 onChange={(e) => setFormData({ ...formData, bank_branch: e.target.value })}
@@ -1308,7 +1224,7 @@ export default function CustomersPage() {
                 inputProps={{ maxLength: 255 }}
               />
               <TextField
-                label="Branch Code"
+                label="Bank Branch Code"
                 size="small"
                 value={formData.bank_branch_code ?? ""}
                 onChange={(e) => setFormData({ ...formData, bank_branch_code: e.target.value })}
@@ -1456,7 +1372,7 @@ export default function CustomersPage() {
   return (
     <>
       <MasterDetailLayout
-        title="Customers"
+        title={approvals ? "Customer Approvals" : "Customers"}
         titleSlot={
           isCustomerDetailMode ? (
           <Button
@@ -1465,13 +1381,18 @@ export default function CustomersPage() {
             onClick={handleBackToCustomers}
             sx={{ textTransform: "none" }}
           >
-            Back to Customers
+            {approvals ? "Back to Customer Approvals" : "Back to Customers"}
           </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterStatus || filterAgent || filterCategory)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus !== defaultStatus || filterAgent || filterCategory)} onClear={handleClearFilters}>
               <TSearchField label="Search customers" value={searchQuery} onChange={setSearchQuery} />
               <TStatusFilter label="Status" options={CUSTOMER_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
-              <TStatusFilter label="Type" options={AGENT_FILTER_OPTIONS} value={filterAgent} onChange={setFilterAgent} />
+              <TStatusFilter
+                label="Agent"
+                options={(salesAgents ?? []).map((a) => ({ value: String(a.id), label: a.name }))}
+                value={filterAgent}
+                onChange={setFilterAgent}
+              />
               <TStatusFilter
                 label="Category"
                 options={CUSTOMER_TYPE_OPTIONS}
@@ -1500,7 +1421,6 @@ export default function CustomersPage() {
         }
         onRefresh={() => {
           queryClient.invalidateQueries({ queryKey: ["customers"] });
-          queryClient.invalidateQueries({ queryKey: ["branches"] });
         }}
         isLoading={isLoading}
         {...(isCustomerDetailMode
@@ -1508,6 +1428,20 @@ export default function CustomersPage() {
           : { children: customerTablePanel })}
       />
       <TConfirmDialog {...confirmDialog.dialogProps} />
+      <RejectReasonDialog
+        open={rejectOpen}
+        title="Reject customer"
+        reason={rejectReason}
+        onReasonChange={setRejectReason}
+        onClose={() => setRejectOpen(false)}
+        onSubmit={() => {
+          if (selectedCustomer?.approval_id && !decideMutation.isPending)
+            decideMutation.mutate({ approvalId: selectedCustomer.approval_id, approve: false });
+        }}
+        pending={decideMutation.isPending}
+        placeholder="e.g. The bank account number is wrong"
+        note="A reason is required. Once the customer is corrected and saved, it comes back for approval."
+      />
 
       <TActivityHistoryPanel
         open={activityHistoryOpen}

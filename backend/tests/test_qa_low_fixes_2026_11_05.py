@@ -270,14 +270,6 @@ class TestFinanceInputs:
         with pytest.raises(ValidationError):
             acs.AssetClassUpdate(name="  ")
 
-    def test_blank_branch_address_becomes_none(self):
-        from app.modules.branches.schemas import BranchUpdate
-        u = BranchUpdate(address="   ", city=" ", address_line1="  Main St ")
-        assert (u.address, u.city, u.address_line1) == (None, None, "Main St")
-        with pytest.raises(ValidationError):
-            BranchUpdate(branch_name="   ")
-
-
 # ═══════════════════════════════════════ F14 / F41 inverted ranges ═══════════════════════════════════════
 @pytest.mark.parametrize("url", [
     "/api/v1/finance/cashbook",

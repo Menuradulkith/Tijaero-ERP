@@ -31,12 +31,11 @@ const todayISO = () => format(new Date(), "yyyy-MM-dd");
 
 export interface FromQuotationDialogProps {
   open: boolean;
-  branchCode?: string | null;
   onClose: () => void;
   onCreated: (order: ProductionOrder) => void;
 }
 
-export default function FromQuotationDialog({ open, branchCode, onClose, onCreated }: FromQuotationDialogProps) {
+export default function FromQuotationDialog({ open, onClose, onCreated }: FromQuotationDialogProps) {
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [quantity, setQuantity] = useState("");
@@ -48,8 +47,8 @@ export default function FromQuotationDialog({ open, branchCode, onClose, onCreat
   const savingRef = useRef(false);
 
   const { data: lines = [], isLoading } = useQuery({
-    queryKey: ["quote-demand", branchCode],
-    queryFn: () => productionOrdersApi.getQuoteDemand({ branch_code: branchCode || undefined }),
+    queryKey: ["quote-demand"],
+    queryFn: () => productionOrdersApi.getQuoteDemand(),
     enabled: open,
   });
 
@@ -162,7 +161,6 @@ export default function FromQuotationDialog({ open, branchCode, onClose, onCreat
                   <TableCell padding="checkbox"><Radio size="small" checked={l.quote_item_id === selectedId} /></TableCell>
                   <TableCell>
                     <Typography variant="body2" fontWeight={600}>{l.quote_no}</Typography>
-                    <Typography variant="caption" color="text.secondary">{l.branch_code}</Typography>
                   </TableCell>
                   <TableCell>{l.customer_name || "-"}</TableCell>
                   <TableCell>

@@ -54,7 +54,6 @@ export interface PurchaseOrderPeekData {
     items: OrderItem[];
   };
   show_pricing: boolean;
-  branch_name: string;
 }
 
 function Field({ label, value, helperText }: { label: string; value: unknown; helperText?: string }) {
@@ -72,16 +71,15 @@ function Field({ label, value, helperText }: { label: string; value: unknown; he
 
 const fmtDate = (value?: string | null) => (value ? new Date(value).toLocaleDateString() : "");
 
-export default function PurchaseOrderReadOnlyView({ order, show_pricing, branch_name }: PurchaseOrderPeekData) {
+export default function PurchaseOrderReadOnlyView({ order, show_pricing }: PurchaseOrderPeekData) {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
   const total = order.items.reduce((sum, i) => sum + i.quantity * Number(i.unit_price ?? 0), 0);
   const status = (order.status || "").toLowerCase();
 
   return (
     <Box>
-      <FormSection title="Order Information" columns={3}>
+      <FormSection title="Order Information" columns={2}>
         <Field label="PO Number" value={order.purchasing_order_no} />
-        <Field label="Branch" value={branch_name} />
         <Field label="Supplier" value={order.supplier_name} />
       </FormSection>
 

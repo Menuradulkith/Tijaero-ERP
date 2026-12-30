@@ -195,7 +195,7 @@ COA_DATA = [
     ("5140", "Travel Expense", "Expense", "Operating", "Debit", False,
      "Business travel and transport expenses", "5100"),
     ("5150", "Commission Expense", "Expense", "Operating", "Debit", True,
-     "Sales agent and broker commissions", "5100"),
+     "Sales commissions", "5100"),
     ("5160", "Discount Given Expense", "Expense", "Operating", "Debit", True,
      "Discounts and coupons given to customers", "5100"),
     ("5170", "Depreciation Expense", "Expense", "Operating", "Debit", True,

@@ -68,7 +68,7 @@ _TYPES: List[PostingType] = [
     # Inventory
     PostingType("INVENTORY", "Inventory", "Inventory", "1210", (_A,), "Stock value: goods received, sold, issued to production."),
     PostingType("WIP", "Work in progress", "Inventory", "1230", (_A,), "Value of production orders not yet finished."),
-    PostingType("GOODS_IN_TRANSIT", "Goods in transit", "Inventory", "1220", (_A,), "Stock moving between branches (clears when the receiving branch books it)."),
+    PostingType("GOODS_IN_TRANSIT", "Goods in transit", "Inventory", "1220", (_A,), "Stock on its way between locations (clears when it is received)."),
     PostingType("INVENTORY_WRITE_OFF", "Stock write-offs", "Inventory", "5186", (_X,), "Stock marked damaged or otherwise lost."),
     PostingType("COMPANY_ASSETS", "Stock used as company assets", "Inventory", "1310", (_A,), "Stock taken out of sale for the company's own use."),
     PostingType("STOCK_COUNT_LOSS", "Stock count losses", "Inventory", "5186", (_X,), "Stock missing at a stock count (written off)."),
@@ -94,7 +94,6 @@ _TYPES: List[PostingType] = [
     PostingType("SALARIES_EXPENSE", "Salaries expense", "Payroll", "5110", (_X,), "Gross salary cost."),
     PostingType("EPF_EMPLOYER_EXPENSE", "EPF employer expense", "Payroll", "5210", (_X,), "Employer share of EPF."),
     PostingType("ETF_EMPLOYER_EXPENSE", "ETF employer expense", "Payroll", "5220", (_X,), "Employer share of ETF."),
-    PostingType("COMMISSION_EXPENSE", "Commission expense", "Payroll", "5150", (_X,), "Sales commissions paid."),
     # Sales
     PostingType("CASH_SALES", "Cash sales", "Sales", "4010", (_R,), "Revenue from sales paid immediately."),
     PostingType("CREDIT_SALES", "Credit sales", "Sales", "4020", (_R,), "Revenue from sales on credit."),
@@ -343,7 +342,8 @@ VOUCHER_TYPES: List[Tuple[str, str, str, bool, str]] = [
     ("EXP", "Expenses", "finance", False, "Paid expenses and expense reclassifications."),
     ("PAY", "Payroll", "hr", False, "Monthly payroll batches."),
     ("STT", "Statutory payments", "hr", False, "EPF, ETF and APIT payments."),
-    ("COM", "Commissions", "hr", False, "Sales commission payments."),
+    # Agent commissions were removed (s162); the type stays so journals already posted keep their name.
+    ("COM", "Commissions", "hr", False, "Agent commission payments posted before the feature was removed."),
     ("RMB", "Reimbursements", "hr", False, "Employee reimbursement payments."),
     ("BNK", "Bank deposits", "finance", False, "Cash and cheques deposited to the bank."),
     ("CAD", "Customer advances", "customers", False, "Advances received from customers."),
@@ -360,7 +360,7 @@ VOUCHER_TYPES: List[Tuple[str, str, str, bool, str]] = [
     ("PINV", "Supplier invoices", "purchasing", False, "VAT and discounts on verified supplier invoices."),
     ("VAT", "VAT settlement", "finance", False, "Output and input VAT cleared to the tax authority account."),
     ("CHQB", "Bounced cheques", "finance", False, "Cheques returned unpaid: the amount is owed by the customer again."),
-    ("STK", "Stock movements", "inventory", False, "Branch transfers, damaged stock and stock moved to company assets."),
+    ("STK", "Stock movements", "inventory", False, "Stock transfers, damaged stock and stock moved to company assets."),
     ("FA", "Fixed assets", "finance", False, "Asset purchases, depreciation and disposals."),
     ("OB", "Opening balances", "finance", True, "Balances brought in when the books start."),
     ("WOFF", "Customer write-offs", "finance", False, "Customer balances written off and their reversals."),

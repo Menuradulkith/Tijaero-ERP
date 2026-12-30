@@ -18,7 +18,6 @@ export interface RecurringJournal {
   id: number;
   name: string;
   description: string;
-  branch_code?: string | null;
   frequency: "monthly" | "quarterly" | "yearly";
   next_date: string;
   end_date?: string | null;
@@ -31,7 +30,6 @@ export interface RecurringJournal {
 export interface RecurringJournalCreate {
   name: string;
   description: string;
-  branch_code?: string | null;
   frequency: RecurringJournal["frequency"];
   next_date: string;
   end_date?: string | null;
@@ -56,6 +54,6 @@ export const recurringJournalsApi = {
 };
 
 export const openingBalancesApi = {
-  create: async (data: { entry_date: string; branch_code?: string; description?: string; lines: OpeningBalanceLine[] }) =>
+  create: async (data: { entry_date: string; description?: string; lines: OpeningBalanceLine[] }) =>
     (await apiClient.post<{ id: number; journal_entry_no: string }>(`${ACCT_BASE}/opening-balances`, data)).data,
 };

@@ -3,11 +3,9 @@ from typing import Annotated, List, Literal, Optional
 from app.auth.dependencies import get_current_active_user, get_user_branch_filter
 from app.auth.models import User
 from app.auth.rbac import Permissions, require_permission
-from app.common import related_history
 from app.db.session import get_db
 from app.modules.customers import schemas, service
-from app.modules.customers.models import CustomerContactPerson
-from app.modules.customers.enums import CustomerType
+from app.modules.customers.enums import CustomerAddressType, CustomerType
 from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 from app.utils.csv_export import csv_safe
@@ -51,18 +49,45 @@ def list_customers_paged(
     page: int = Query(0, ge=0, le=1_000_000),
     size: int = Query(25, ge=1, le=200),
     q: Optional[str] = Query(None, max_length=255),
-    active: Optional[bool] = None,
+    active: Optional[bool] = Query(None, description="true = active, false = inactive (drafts are neither)"),
+    draft: Optional[bool] = Query(None, description="Only drafts not submitted yet / none of them"),
+    pending: Optional[bool] = Query(None, description="Only customers waiting for approval / none of them"),
     customer_type: Optional[CustomerType] = None,
-    agent: Optional[bool] = None,
+    agent_user_id: Optional[int] = Query(None, ge=1, le=2_147_483_647, description="Only this agent's customers"),
     sort_by: Optional[str] = Query(None, max_length=40),
     order: Literal["asc", "desc"] = Query("asc"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.CUSTOMER_VIEW)),
 ):
     return service.customer_service.get_customers_page(
-        db, page, size, q=q, active=active, customer_type=customer_type.value if customer_type else None,
-        agent=agent, sort_by=sort_by, order=order,
+        db, page, size, q=q, active=active, draft=draft, pending=pending, customer_type=customer_type.value if customer_type else None,
+        agent_user_id=agent_user_id, sort_by=sort_by, order=order,
     )
+
+
+@router.get(
+    "/agents",
+    response_model=List[schemas.CustomerAgent],
+    summary="Users who can be a customer's agent",
+    description="Active users whose role lets them create quotations or sales orders",
+)
+def list_customer_agents(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission(*Permissions.CUSTOMER_VIEW)),
+):
+    return service.customer_service.sales_agents(db)
+
+
+@router.get(
+    "/shipping-agents",
+    response_model=List[schemas.ShippingAgent],
+    summary="Shipping agents (freight companies) already created, for any customer",
+)
+def list_shipping_agents(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission(*Permissions.CUSTOMER_VIEW)),
+):
+    return service.customer_service.shipping_agents(db)
 
 
 @router.get(
@@ -116,7 +141,7 @@ def export_customers_csv(
             "Customer Name",
             "Email",
             "Mobile Contact",
-            "Home Contact",
+            "Other Contact Numbers",
             "Company Name",
             "Occupation",
             "Gender",
@@ -125,15 +150,15 @@ def export_customers_csv(
             "Birthdate",
             "ID Card Number",
             "Passport No",
-            "Payment Address",
-            "Delivery Address",
+            "Billing Address",
+            "Shipping Address",
+            "Warehouse Address",
             "Bank Details",
             "Name in Cheque/Card",
             "Credit Days",
             "Max Credit Limit",
             "Active",
             "Agent",
-            "Commission Rate",
             "Created At",
             "Updated At",
             "Customer No",
@@ -143,8 +168,6 @@ def export_customers_csv(
             "Bank Branch",
             "Bank Branch Code",
             "Bank SWIFT Code",
-            "Billing Country",
-            "Shipping Country",
             "Currency",
             "Correspondent Bank Name",
             "Correspondent Bank Location",
@@ -154,17 +177,16 @@ def export_customers_csv(
             "Tax Area",
             "Accounting Group",
             "VAT Registration No",
+            "Status",
         ]
     )
 
     from app.modules.common.models import Country
-    country_ids = {
-        cid for c in customers for cid in (c.billing_country_id, c.shipping_country_id) if cid
-    }
-    country_names = (
-        dict(db.query(Country.id, Country.name).filter(Country.id.in_(country_ids)).all())
-        if country_ids else {}
-    )
+    country_names = dict(db.query(Country.id, Country.name).all())
+
+    def address_text(customer, kind: CustomerAddressType) -> str:
+        address = customer.address_for(kind)
+        return ", ".join(filter(None, [address.text, country_names.get(address.country_id)])) if address else ""
 
     gender_label = {"m": "Male", "male": "Male", "f": "Female", "female": "Female"}
     for customer in customers:
@@ -174,7 +196,7 @@ def export_customers_csv(
                 customer.customer_name or "",
                 customer.email or "",
                 customer.mobile_contact_number or "",
-                customer.home_contact_number or "",
+                "; ".join(customer.extra_contact_numbers),
                 customer.company_name or "",
                 customer.occupation or "",
                 gender_label.get((customer.gender or "").lower(), "Other" if customer.gender else ""),
@@ -183,15 +205,13 @@ def export_customers_csv(
                 customer.birthdate or "",
                 customer.id_card_number or "",
                 customer.passport_no or "",
-                customer.payment_address or "",
-                customer.delivery_address or "",
+                *(address_text(customer, kind) for kind in CustomerAddressType),
                 customer.bank_details or "",
                 customer.name_in_cheque_card or "",
                 customer.credit_days or 0,
                 customer.max_credit_limit or 0,
                 "Yes" if customer.active else "No",
-                "Yes" if customer.is_customer_agent else "No",
-                customer.commission_rate or 0,
+                customer.agent_name or "",
                 customer.created_at.isoformat() if getattr(customer, "created_at", None) else "",
                 customer.updated_at.isoformat() if getattr(customer, "updated_at", None) else "",
                 customer.customer_no or "",
@@ -201,8 +221,6 @@ def export_customers_csv(
                 customer.bank_branch or "",
                 customer.bank_branch_code or "",
                 customer.bank_swift_code or "",
-                country_names.get(customer.billing_country_id, ""),
-                country_names.get(customer.shipping_country_id, ""),
                 customer.default_currency or "",
                 customer.correspondent_bank_name or "",
                 customer.correspondent_bank_location or "",
@@ -212,6 +230,7 @@ def export_customers_csv(
                 customer.tax_area or "",
                 customer.accounting_group or "",
                 customer.vat_registration_number or "",
+                "Pending Approval" if customer.pending_approval else ("Rejected" if customer.rejection_reason else "Draft") if customer.is_draft else "Active" if customer.active else "Inactive",
             ]]
         )
 
@@ -238,56 +257,19 @@ def create_customer(
     return service.customer_service.create_customer(db, customer, current_user.id)
 
 
-@router.get(
-    "/{customer_id}/contact-persons",
-    response_model=List[schemas.CustomerContactPerson],
-    summary="List Customer Contact Persons",
-    dependencies=[Depends(require_permission(*Permissions.CUSTOMER_VIEW))],
-)
-def list_customer_contact_persons(
-    customer_id: RowId,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission(*Permissions.CUSTOMER_VIEW)),
-):
-    return service.contact_person_service.list_contacts(db, customer_id)
-
-
 @router.post(
-    "/{customer_id}/contact-persons",
-    response_model=schemas.CustomerContactPerson,
-    status_code=status.HTTP_201_CREATED,
-    summary="Add Customer Contact Person",
-    dependencies=[Depends(require_permission(*Permissions.CUSTOMER_UPDATE))],
+    "/{customer_id}/submit",
+    response_model=schemas.Customer,
+    summary="Submit Customer for Approval",
+    description="Send a complete draft for approval. It is locked until approved (becomes active) or rejected (back to draft).",
 )
-def create_customer_contact_person(
+def submit_customer(
     customer_id: RowId,
-    payload: schemas.CustomerContactPersonCreate,
+    payload: schemas.CustomerSubmit,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(*Permissions.CUSTOMER_UPDATE)),
 ):
-    return related_history.logged(
-        db, current_user, "contact_added", "customer", customer_id, CustomerContactPerson,
-        lambda: service.contact_person_service.create_contact(db, customer_id, payload, current_user.id),
-        lambda r: f"Contact person: {r.full_name}", skip=("customer_id",))
-
-
-@router.patch(
-    "/{customer_id}/contact-persons/{contact_id}",
-    response_model=schemas.CustomerContactPerson,
-    summary="Update Customer Contact Person",
-    dependencies=[Depends(require_permission(*Permissions.CUSTOMER_UPDATE))],
-)
-def update_customer_contact_person(
-    customer_id: RowId,
-    contact_id: RowId,
-    payload: schemas.CustomerContactPersonUpdate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_permission(*Permissions.CUSTOMER_UPDATE)),
-):
-    return related_history.logged(
-        db, current_user, "contact_updated", "customer", customer_id, CustomerContactPerson,
-        lambda: service.contact_person_service.update_contact(db, customer_id, contact_id, payload, current_user.id),
-        lambda r: f"Contact person: {r.full_name}", row_id=contact_id, skip=("customer_id",))
+    return service.customer_service.submit_for_approval(db, customer_id, current_user.id, payload.expected_version)
 
 
 from datetime import date

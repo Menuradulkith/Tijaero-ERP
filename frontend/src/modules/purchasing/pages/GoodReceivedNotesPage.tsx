@@ -1,10 +1,6 @@
 /**
  * GoodReceivedNotesPage - Using Tijaero-style reusable components
  * Refactored to use common purchasing components for better code reuse
- * 
- * OPTIMIZED: Uses aggregated reference data endpoint
- * BEFORE: 4 separate API calls (locations, branches, purchaseOrders, grns)
- * AFTER: 3 API calls (reference-data with locations/branches, purchaseOrders, grns)
  */
 
 import { usePermission } from "@/auth/permissions";
@@ -75,7 +71,6 @@ import {
   modernTableStyles,
   showErrorToast,
   showSuccessToast,
-  TBranchFilter,
   TConfirmDialog,
   TPrintButton,
   TPrintPreviewDialog,
@@ -93,8 +88,7 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
-import { locationsApi } from "@/modules/common/api";
+import { useReferenceData, type LocationRef } from "@/hooks";
 import { companyAssetsApi, productsApi, salesStockApi } from "@/modules/inventory/api";
 import ReclassifyDialog from "@/modules/inventory/components/ReclassifyDialog";
 import LandedCostPanel from "@/modules/purchasing/components/LandedCostPanel";
@@ -116,13 +110,6 @@ import { formatDateTimeReadable, todayISO } from "@/utils/formatters";
 import CancelIcon from "@mui/icons-material/Cancel";
 const FORM_STEPS = ["GRN Information", "Received Items"];
 
-// Location type for reference data
-interface Location {
-  id: number;
-  name: string;
-  branch_code: string;
-}
-
 // The GRN date is always today (local date), filled in automatically
 const todayLocal = () => {
   const d = new Date();
@@ -137,8 +124,7 @@ const INITIAL_FORM_DATA: GoodReceivedNoteCreate = {
   vehicle_no: "",
   received_by: "",
   remark: "",
-  branch_code: "",
-  good_received_locations_id: 0, // chosen from the PO branch's locations
+  good_received_locations_id: 0,
   purchasingorders_id: 0,
 };
 
@@ -204,13 +190,12 @@ interface POFilterOption {
   purchasing_order_no: string;
 }
 
-// A GRN row as shown in the browse table, with the PO/supplier/branch
+// A GRN row as shown in the browse table, with the PO/supplier
 // display strings looked up and attached directly so the table's own
 // column-header sort orders by the displayed text rather than raw ids.
 type GRNRow = GoodReceivedNote & {
   po_display: string;
   supplier_display: string;
-  branch_display: string;
 };
 
 const resetFormFromGRN = (grn: GoodReceivedNote): GoodReceivedNoteCreate => ({
@@ -221,7 +206,6 @@ const resetFormFromGRN = (grn: GoodReceivedNote): GoodReceivedNoteCreate => ({
   vehicle_no: grn.vehicle_no || "",
   received_by: grn.received_by || "",
   remark: grn.remark || "",
-  branch_code: grn.branch_code,
   good_received_locations_id: grn.good_received_locations_id,
   purchasingorders_id: grn.purchasingorders_id,
 });
@@ -308,7 +292,6 @@ export default function GoodReceivedNotesPage() {
   };
 
   // Filter states (applied - drives the actual list filtering)
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterSupplier, setFilterSupplier] = useState<number | null>(null);
   const [filterPOId, setFilterPOId] = useState<number | null>(null);
   const [filterCreatedByUser, setFilterCreatedByUser] = useState<string | null>(null);
@@ -348,19 +331,18 @@ export default function GoodReceivedNotesPage() {
   // Activity History section title, rather than shown inline.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  // OPTIMIZED: Fetch locations and branches in a single call
-  const { data: refData, filteredBranches, defaultBranchCode } = useReferenceData(["locations", "branches"]);
+  const { data: refData } = useReferenceData(["locations"]);
+  const locations = useMemo<LocationRef[]>(() => refData?.locations || [], [refData?.locations]);
 
-  // Auto-default branch filter for non-superuser users
+  // A single location needs no choice
   useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
+    if (isCreating && !formData.good_received_locations_id && locations.length === 1) {
+      setFormData((prev) => ({ ...prev, good_received_locations_id: locations[0].id }));
     }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isCreating, formData.good_received_locations_id, locations, setFormData]);
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
     setFilterSupplier(null);
     setFilterPOId(null);
     setFilterCreatedByUser(null);
@@ -378,9 +360,6 @@ export default function GoodReceivedNotesPage() {
     return () => cancelAnimationFrame(frame);
   }, [activeScanItem]);
 
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   // Load suppliers for filter and form
   useEffect(() => {
     const loadSuppliers = async () => {
@@ -394,31 +373,17 @@ export default function GoodReceivedNotesPage() {
     loadSuppliers();
   }, []);
 
-  // Filter locations for the selected branch from the aggregated data
-  const locations = useMemo(() => {
-    if (!refData?.locations || !formData.branch_code) return [];
-    return (refData.locations as Location[]).filter(
-      (loc) => loc.branch_code === formData.branch_code
-    );
-  }, [refData?.locations, formData.branch_code]);
-
-  // Get all branches from reference data
-  const branchesData = useMemo(() => {
-    return { items: filteredBranches || [] };
-  }, [filteredBranches]);
-
   const handleNewGRN = useCallback(() => {
     handleNewGRNBase();
     setFormData(prev => ({
       ...prev,
       good_received_no: "",
       good_received_date: todayLocal(),
-      branch_code: defaultBranchCode || prev.branch_code,
     }));
     setLineItems([]);
     setFormStep(0);
     setTouched({}); // Reset validation state
-  }, [handleNewGRNBase, setFormData, defaultBranchCode]);
+  }, [handleNewGRNBase, setFormData]);
 
   // "Create GRN" shortcut from PurchaseOrdersPage's detail view lands here
   // as /purchasing/grn?poId=123 — jump straight into creation mode with
@@ -618,7 +583,6 @@ export default function GoodReceivedNotesPage() {
   const { data: grns, isLoading, refetch } = useQuery({
     queryKey: ["goodReceivedNotes"],
     queryFn: () => goodReceivedNotesApi.getAll(),
-    enabled: branchResolved,
   });
 
   const { data: purchaseOrders } = useQuery({
@@ -684,11 +648,6 @@ export default function GoodReceivedNotesPage() {
       }
     );
 
-    // Apply branch filter
-    if (filterBranch) {
-      filtered = filtered.filter(grn => grn.branch_code === filterBranch);
-    }
-
     // Apply supplier filter
     if (filterSupplier) {
       const supplierName = suppliers.find(s => s.id === filterSupplier)?.company_name;
@@ -722,7 +681,6 @@ export default function GoodReceivedNotesPage() {
   }, [
     grns,
     searchQuery,
-    filterBranch,
     filterSupplier,
     filterPOId,
     filterCreatedByUser,
@@ -861,7 +819,6 @@ export default function GoodReceivedNotesPage() {
       good_received_note: formData.good_received_no,
       barcode: "",
       tracking_type: "serial",
-      branch_code: formData.branch_code,
       active: true,
       purchasing_order_items_id: 0,
       saveToSalesStock: defaultSaveToSalesStock,
@@ -919,22 +876,12 @@ export default function GoodReceivedNotesPage() {
     return order ? order.purchasing_order_no : "Unknown";
   };
 
-  const getLocationName = (locationId: number) => {
-    const location = locations?.find((l: Location) => l.id === locationId);
-    return location ? location.name : `Location ${locationId}`;
-  };
-
   const getSupplierName = useCallback((poId: number) => {
     const po = purchaseOrders?.find((o: PurchasingOrder) => o.id === poId);
     if (!po) return "N/A";
     const supplier = suppliers.find(s => s.id === po.first_suppliers_id);
     return supplier ? supplier.company_name : "Unknown Supplier";
   }, [purchaseOrders, suppliers]);
-
-  const getBranchDisplay = (branchCode: string) => {
-    const branch = branchesData?.items?.find((b) => b.branch_code === branchCode);
-    return branch ? `${branch.branch_code} - ${branch.branch_name}` : branchCode;
-  };
 
   // Serial products: add one more unit line while the over-receipt tolerance allows it.
   const handleAddExtraUnit = (poItemId: number) => {
@@ -1014,29 +961,11 @@ export default function GoodReceivedNotesPage() {
   const handlePOChange = async (poId: number) => {
     const selectedPO = purchaseOrders?.find((o: PurchasingOrder) => o.id === poId);
     if (selectedPO) {
-      // Fetch locations for the PO's branch to auto-select the first one
-      // (never keep a location of another branch: the server refuses it).
-      let selectedLocationId = 0;
-      try {
-        const branchLocations = await locationsApi.getAll(selectedPO.branch_code);
-        if (branchLocations && branchLocations.length > 0) {
-          selectedLocationId = branchLocations[0].id;
-        }
-      } catch {
-        // fall back to the cached reference data for the PO's branch
-        const cached = ((refData?.locations as Location[]) || []).find(
-          (loc) => loc.branch_code === selectedPO.branch_code
-        );
-        if (cached) selectedLocationId = cached.id;
-      }
-
-      setFormData({
-        ...formData,
+      setFormData((prev) => ({
+        ...prev,
         purchasingorders_id: poId,
-        branch_code: selectedPO.branch_code,
         good_received_date: todayLocal(),
-        good_received_locations_id: selectedLocationId,
-      });
+      }));
 
       // Load PO items when PO is selected
       setRejections({});
@@ -1109,7 +1038,6 @@ export default function GoodReceivedNotesPage() {
                   quantity: remainingQty,
                   max_quantity: receivableCap,
                   batch_no: "",
-                  branch_code: selectedPO.branch_code,
                   active: true,
                   purchasing_order_items_id: poItem.id,
                   product_id: poItem.product_id ?? undefined,
@@ -1134,7 +1062,6 @@ export default function GoodReceivedNotesPage() {
                 good_received_note: formData.good_received_no,
                 barcode: "",
                 tracking_type: "serial",
-                branch_code: selectedPO.branch_code,
                 active: true,
                 purchasing_order_items_id: poItem.id,
                 product_id: poItem.product_id ?? undefined,
@@ -1527,8 +1454,6 @@ export default function GoodReceivedNotesPage() {
     return ids;
   }, [grns]);
 
-  const branches = branchesData?.items || [];
-
   // Validation error messages
   const getFieldError = (fieldName: string): string | undefined => {
     if (!touched[fieldName] && !isCreating) return undefined;
@@ -1545,9 +1470,6 @@ export default function GoodReceivedNotesPage() {
       case 'good_received_locations_id':
         if (!formData.good_received_locations_id || formData.good_received_locations_id === 0) return 'Location is required';
         break;
-      case 'branch_code':
-        if (!formData.branch_code) return 'Branch is required';
-        break;
     }
     return undefined;
   };
@@ -1560,7 +1482,7 @@ export default function GoodReceivedNotesPage() {
   // Step 1 validation: GRN Information, Supplier Invoice, Remarks
   // The GRN number is generated by the server when the GRN is saved, so it is
   // neither shown nor needed while creating.
-  const isStep1Valid = formData.purchasingorders_id > 0;
+  const isStep1Valid = formData.purchasingorders_id > 0 && formData.good_received_locations_id > 0;
 
   // Full form validation
   const isFormValid = isStep1Valid;
@@ -1579,8 +1501,8 @@ export default function GoodReceivedNotesPage() {
 
   const isSaving = createMutation.isPending; // updateMutation removed - GRNs not editable
 
-  // The table sorts by whichever column the user clicks; the PO/Supplier/
-  // Branch columns display looked-up text rather than raw ids, so they need
+  // The table sorts by whichever column the user clicks; the PO/Supplier
+  // columns display looked-up text rather than raw ids, so they need
   // that text as their own fields for the grid to sort on correctly.
   const grnRows: GRNRow[] = useMemo(
     () =>
@@ -1588,9 +1510,8 @@ export default function GoodReceivedNotesPage() {
         ...grn,
         po_display: grn.po_no || getOrderNumber(grn),
         supplier_display: grn.supplier_name || getSupplierName(grn.purchasingorders_id),
-        branch_display: getBranchDisplay(grn.branch_code),
       })),
-    [filteredGRNs, purchaseOrders, suppliers, branchesData] // eslint-disable-line react-hooks/exhaustive-deps
+    [filteredGRNs, purchaseOrders, suppliers] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const grnColumns: TDataGridColumn<GRNRow>[] = useMemo(
@@ -1608,7 +1529,6 @@ export default function GoodReceivedNotesPage() {
       },
       { field: "po_display", header: "PO No", width: 150 },
       { field: "supplier_display", header: "Supplier", flex: 1, minWidth: 170 },
-      { field: "branch_display", header: "Branch", width: 170 },
       { field: "delivery_note_no", header: "Delivery Note", width: 140, valueGetter: (_v: unknown, row: GRNRow) => row.delivery_note_no || "-" },
       { field: "units_received", header: "Units", width: 90, type: "number" },
       {
@@ -1805,7 +1725,6 @@ export default function GoodReceivedNotesPage() {
                   navigate("/purchasing/invoices", {
                     state: {
                       supplier_id: po?.first_suppliers_id || 0,
-                      branch_code: selectedGRN.branch_code,
                       grn_id: selectedGRN.id,
                     },
                   });
@@ -1911,17 +1830,10 @@ export default function GoodReceivedNotesPage() {
                     helperText={isCreating ? "Today's date, set automatically" : undefined}
                   />
                   <TextField
-                    label="Branch"
-                    size="small"
-                    value={getBranchDisplay(formData.branch_code)}
-                    disabled
-                    helperText="Auto-filled from Purchase Order"
-                  />
-                  <TextField
                     select
                     label="Location"
                     size="small"
-                    value={formData.good_received_locations_id}
+                    value={formData.good_received_locations_id || ""}
                     onChange={(e) => {
                       setFormData({ ...formData, good_received_locations_id: parseInt(e.target.value) || 0 });
                       handleBlur('good_received_locations_id');
@@ -1931,13 +1843,13 @@ export default function GoodReceivedNotesPage() {
                     error={hasError('good_received_locations_id')}
                     helperText={getFieldError('good_received_locations_id')}
                   >
-                    {locations?.map((location: Location) => (
+                    {locations.map((location) => (
                       <MenuItem key={location.id} value={location.id}>
                         {location.name}
                       </MenuItem>
                     ))}
-                    {(!locations || locations.length === 0) && (
-                      <MenuItem value={0} disabled>No locations set up for this branch</MenuItem>
+                    {locations.length === 0 && (
+                      <MenuItem value="" disabled>No locations set up</MenuItem>
                     )}
                   </TextField>
                   <TextField
@@ -2452,7 +2364,6 @@ export default function GoodReceivedNotesPage() {
                             <TableCell>Item</TableCell>
                             <TableCell>Warranty</TableCell>
                             <TableCell>Saved To</TableCell>
-                            <TableCell>Branch</TableCell>
                             <TableCell align="center">Active</TableCell>
                             {(isEditing || isCreating) && <TableCell sx={{ width: 50 }} />}
                           </TableRow>
@@ -2460,13 +2371,13 @@ export default function GoodReceivedNotesPage() {
                         <TableBody>
                           {loadingItems ? (
                             <TableRow>
-                              <TableCell colSpan={isEditing || isCreating ? 7 : 6} align="center">
+                              <TableCell colSpan={isEditing || isCreating ? 6 : 5} align="center">
                                 <CircularProgress size={24} sx={{ my: 2 }} />
                               </TableCell>
                             </TableRow>
                           ) : lineItems.length === 0 ? (
                             <TableRow>
-                              <TableCell colSpan={isEditing || isCreating ? 7 : 6} sx={modernTableStyles.emptyCell}>
+                              <TableCell colSpan={isEditing || isCreating ? 6 : 5} sx={modernTableStyles.emptyCell}>
                                 {isCreating
                                   ? "Select a Purchase Order to load items"
                                   : "No items received yet"}
@@ -2501,7 +2412,6 @@ export default function GoodReceivedNotesPage() {
                                     )}
                                   </Box>
                                 </TableCell>
-                                <TableCell>{item.branch_code}</TableCell>
                                 <TableCell align="center">
                                   <TChip size="small" label={item.active ? "Yes" : "No"} color={item.active ? "success" : "default"} />
                                 </TableCell>
@@ -2597,9 +2507,8 @@ export default function GoodReceivedNotesPage() {
             Back to Good Received Notes
           </Button>
           ) : (
-          <TSearchBar canClear={!!(searchQuery || filterBranch || filterSupplier || filterPOId || filterCreatedByUser)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterSupplier || filterPOId || filterCreatedByUser)} onClear={handleClearFilters}>
             <TSearchField label="Search GRN or PO No" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             <TFilterDraft
               value={suppliers.find((s) => s.id === filterSupplier) || null}
               onChange={(newValue) => setFilterSupplier(newValue?.id || null)}

@@ -5,7 +5,7 @@
  * Follows the Purchasing/Sales UI pattern with Tijaero components.
  */
 
-import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useState, useMemo, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Autocomplete,
@@ -38,7 +38,6 @@ import {
   useRecordParam,
   TDetailSkeleton,
   TRemarkField,
-  TBranchFilter,
   GENERIC_PAYMENT_METHOD,
   TConfirmDialog,
   useConfirmDialog,
@@ -56,16 +55,10 @@ import { usePermission } from "@/auth/permissions";
 import { advancePaymentsApi } from "@/modules/finance/api";
 import { customersApi } from "@/modules/customers/api";
 import { CustomerAdvancePayment, CustomerAdvancePaymentCreate } from "@/modules/finance/types";
-import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { todayISO, displayDate, formatDateTimeReadable } from "@/utils/formatters";
 
 // Types
-interface Branch {
-  branch_code: string;
-  branch_name: string;
-}
-
 interface Customer {
   id: number;
   customer_name: string;
@@ -75,7 +68,6 @@ interface Customer {
 const INITIAL_FORM_DATA: Partial<CustomerAdvancePaymentCreate> = {
   advance_payments_no: "",
   payment_method: "cash",
-  branch_code: "",
   payment_amount: 0,
   remarks: "",
   customer_id: 0,
@@ -86,7 +78,6 @@ const INITIAL_FORM_DATA: Partial<CustomerAdvancePaymentCreate> = {
 const resetFormFromItem = (item: CustomerAdvancePayment): Partial<CustomerAdvancePaymentCreate> => ({
   advance_payments_no: item.advance_payments_no || "",
   payment_method: item.payment_method || "cash",
-  branch_code: item.branch_code || "",
   payment_amount: Number(item.payment_amount) || 0,
   remarks: item.remarks || "",
   customer_id: item.customer_id || 0,
@@ -104,10 +95,6 @@ export default function CustomerAdvancePaymentsPage() {
   const handleBlur = (fieldName: string) => {
     setTouched((prev) => ({ ...prev, [fieldName]: true }));
   };
-
-  // Filter state - all filters apply live as the user types/selects, no
-  // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
 
   const {
     searchQuery,
@@ -142,23 +129,9 @@ export default function CustomerAdvancePaymentsPage() {
   // Status section title, rather than shown inline.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  // Reference data
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches: Branch[] = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // Fetch customers
   const { data: customers = [] } = useQuery({
@@ -173,12 +146,9 @@ export default function CustomerAdvancePaymentsPage() {
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ["customer-advance-payments", filterBranch],
+    queryKey: ["customer-advance-payments"],
     queryFn: () =>
-      advancePaymentsApi.getAll({
-        branch_code: filterBranch ?? undefined,
-      }),
-    enabled: branchResolved,
+      advancePaymentsApi.getAll(),
     placeholderData: (prev) => prev,
   });
 
@@ -236,9 +206,6 @@ export default function CustomerAdvancePaymentsPage() {
       case "advance_payments_no":
         if (!formData.advance_payments_no) return "Payment number is required";
         break;
-      case "branch_code":
-        if (!formData.branch_code) return "Branch is required";
-        break;
       case "payment_amount":
         if (!formData.payment_amount || formData.payment_amount <= 0) return "Amount must be greater than 0";
         break;
@@ -255,7 +222,6 @@ export default function CustomerAdvancePaymentsPage() {
     !!formData.customer_id &&
     formData.customer_id > 0 &&
     !!formData.advance_payments_no &&
-    !!formData.branch_code &&
     !!formData.payment_amount &&
     formData.payment_amount > 0 &&
     !!formData.cheque_date;
@@ -274,11 +240,8 @@ export default function CustomerAdvancePaymentsPage() {
 
   const handleNewAdvance = useCallback(() => {
     handleNew();
-    if (defaultBranchCode) {
-      setFormData(prev => ({ ...prev, branch_code: defaultBranchCode }));
-    }
     setTouched({});
-  }, [handleNew, defaultBranchCode, setFormData]);
+  }, [handleNew]);
 
   const handleSelectWithCheck = useCallback(
     async (item: CustomerAdvancePayment) => {
@@ -339,7 +302,6 @@ export default function CustomerAdvancePaymentsPage() {
           params.row.advance_payments_no || `ADV-${params.row.id}`,
       },
       { field: "customer_name", header: "Customer", flex: 1, minWidth: 170 },
-      { field: "branch_code", header: "Branch", width: 120 },
       {
         field: "cheque_date",
         header: "Date",
@@ -449,7 +411,7 @@ export default function CustomerAdvancePaymentsPage() {
           <TDetailSkeleton sections={2} fieldsPerSection={4} showHeader={false} showToolbar={false} />
         ) : (
           <>
-            <FormSection title="Payment Information" columns={3}>
+            <FormSection title="Payment Information" columns={2}>
               <TextField
                 label="Payment Number"
                 size="small"
@@ -482,26 +444,6 @@ export default function CustomerAdvancePaymentsPage() {
                     required
                     error={hasError("customer_id")}
                     helperText={getFieldError("customer_id")}
-                  />
-                )}
-              />
-              <Autocomplete
-                size="small"
-                options={branches}
-                getOptionLabel={(option: Branch) => `${option.branch_code} - ${option.branch_name}`}
-                value={branches.find((b) => b.branch_code === formData.branch_code) || null}
-                onChange={(_, newValue) => {
-                  setFormData({ ...formData, branch_code: newValue?.branch_code || "" });
-                  handleBlur("branch_code");
-                }}
-                disabled={!isEditing && !isCreating}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Branch"
-                    required
-                    error={hasError("branch_code")}
-                    helperText={getFieldError("branch_code")}
                   />
                 )}
               />
@@ -555,7 +497,7 @@ export default function CustomerAdvancePaymentsPage() {
             {selectedItem && !isCreating && (
               <FormSection
                 title="Status"
-                columns={3}
+                columns={2}
                 titleAction={
                   <Tooltip title="View activity history">
                     <IconButton size="small" onClick={() => setActivityHistoryOpen(true)}>
@@ -576,13 +518,6 @@ export default function CustomerAdvancePaymentsPage() {
                   label="Created Date"
                   size="small"
                   value={selectedItem.created_date ? formatDateTimeReadable(selectedItem.created_date) : "-"}
-                  disabled
-                  InputProps={{ readOnly: true }}
-                />
-                <TextField
-                  label="Branch"
-                  size="small"
-                  value={selectedItem.branch_code || "-"}
                   disabled
                   InputProps={{ readOnly: true }}
                 />
@@ -633,9 +568,8 @@ export default function CustomerAdvancePaymentsPage() {
             Back to Customer Advance Payments
           </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterBranch)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!searchQuery} onClear={handleClearFilters}>
               <TSearchField label="Search advances" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             </TSearchBar>
           )
         }

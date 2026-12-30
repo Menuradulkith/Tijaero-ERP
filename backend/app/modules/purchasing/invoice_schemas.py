@@ -7,6 +7,7 @@ from typing import Optional, List
 from decimal import Decimal
 
 from app.modules.purchasing.schemas import MoneyInput, PositiveMoneyInput, _check_payment_reference, _payment_method
+from app.common.site import MAIN_SITE
 
 
 # ==================== PURCHASE INVOICE ITEM SCHEMAS ====================
@@ -60,7 +61,7 @@ class PurchaseInvoiceBase(BaseModel):
     supplier_invoice_no: str
     supplier_invoice_date: date
     supplier_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
     received_date: date
     due_date: date
     payment_type: str = "non_credit"  # "credit" or "non_credit" - inherited from PO
@@ -161,7 +162,7 @@ class PaymentWithAllocationsCreate(BaseModel):
     payment_amount: PositiveMoneyInput  # Total payment amount
     reference_number: Optional[str] = Field(None, max_length=300)
     bank_name: Optional[str] = None
-    branch_code: str
+    branch_code: str = MAIN_SITE
     remarks: Optional[str] = None
     # Allocations to invoices
     allocations: List[PaymentAllocationItem]
@@ -237,7 +238,7 @@ class GRNInvoiceableItem(BaseModel):
     total_received_amount: float
     already_invoiced_amount: float
     remaining_amount: float
-    branch_code: str
+    branch_code: str = MAIN_SITE
     products: List[GRNInvoiceableProductDetail] = []
 
 
@@ -254,5 +255,5 @@ class OutstandingGRNItem(BaseModel):
     total_received_qty: int
     total_received_amount: float
     remaining_amount: float
-    branch_code: str
+    branch_code: str = MAIN_SITE
     days_since_grn: int = 0

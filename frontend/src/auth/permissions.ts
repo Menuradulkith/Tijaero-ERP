@@ -32,9 +32,9 @@ export const PERMISSIONS = {
   QUOTATIONS_CREATE: { resource: "quotations", action: "create" },
   QUOTATIONS_UPDATE: { resource: "quotations", action: "update" },
   QUOTATIONS_DELETE: { resource: "quotations", action: "delete" },
-  // Quotation Approvals
-  QUOTATION_APPROVALS_VIEW: { resource: "quotation_approvals", action: "view" },
-  QUOTATION_APPROVALS_APPROVE: { resource: "quotation_approvals", action: "approve" },
+  // Customer Approvals
+  CUSTOMER_APPROVALS_VIEW: { resource: "customer_approvals", action: "view" },
+  CUSTOMER_APPROVALS_APPROVE: { resource: "customer_approvals", action: "approve" },
   // Sales Orders
   SALES_ORDERS_VIEW: { resource: "sales_orders", action: "view" },
   SALES_ORDERS_CREATE: { resource: "sales_orders", action: "create" },
@@ -43,14 +43,6 @@ export const PERMISSIONS = {
   // SO Approvals
   SO_APPROVALS_VIEW: { resource: "so_approvals", action: "view" },
   SO_APPROVALS_APPROVE: { resource: "so_approvals", action: "approve" },
-  // Agent Commissions
-  AGENT_COMMISSIONS_VIEW: { resource: "agent_commissions", action: "view" },
-  AGENT_COMMISSIONS_CREATE: { resource: "agent_commissions", action: "create" },
-  AGENT_COMMISSIONS_UPDATE: { resource: "agent_commissions", action: "update" },
-  AGENT_COMMISSIONS_DELETE: { resource: "agent_commissions", action: "delete" },
-  // Commission Approvals (Sales)
-  COMMISSION_APPROVALS_VIEW: { resource: "commission_approvals", action: "view" },
-  COMMISSION_APPROVALS_APPROVE: { resource: "commission_approvals", action: "approve" },
   // Sales Settings
   SALES_SETTINGS_VIEW: { resource: "sales_settings", action: "view" },
   SALES_SETTINGS_UPDATE: { resource: "sales_settings", action: "update" },
@@ -228,13 +220,6 @@ export const PERMISSIONS = {
   // Bank Transfer Verify
   BANK_TRANSFER_VERIFY_VIEW: { resource: "bank_transfer_verify", action: "view" },
   BANK_TRANSFER_VERIFY_APPROVE: { resource: "bank_transfer_verify", action: "approve" },
-  // Commission Payments
-  COMMISSION_PAYMENTS_VIEW: { resource: "commission_payments", action: "view" },
-  COMMISSION_PAYMENTS_CREATE: { resource: "commission_payments", action: "create" },
-  COMMISSION_PAYMENTS_UPDATE: { resource: "commission_payments", action: "update" },
-  // Commission Payment Approvals
-  COMMISSION_PAYMENT_APPROVALS_VIEW: { resource: "commission_payment_approvals", action: "view" },
-  COMMISSION_PAYMENT_APPROVALS_APPROVE: { resource: "commission_payment_approvals", action: "approve" },
   // Payment Vouchers
   PAYMENT_VOUCHERS_VIEW: { resource: "payment_vouchers", action: "view" },
   PAYMENT_VOUCHERS_CREATE: { resource: "payment_vouchers", action: "create" },
@@ -394,11 +379,9 @@ export const PERMISSIONS = {
   REPORTING_WAREHOUSE_GENERATE: { resource: "reporting_warehouse", action: "generate" },
   REPORTING_SUPPORT_VIEW: { resource: "reporting_support", action: "view" },
   REPORTING_SUPPORT_GENERATE: { resource: "reporting_support", action: "generate" },
-  REPORTING_BRANCH_SUMMARY_VIEW: { resource: "reporting_branch_summary", action: "view" },
-  REPORTING_BRANCH_SUMMARY_GENERATE: { resource: "reporting_branch_summary", action: "generate" },
 
   // ═══════════════════════════════════════════════════════════════════
-  // ADMINISTRATION — Users, Groups, Branches, Settings
+  // ADMINISTRATION — Users, Groups, Settings
   // ═══════════════════════════════════════════════════════════════════
   // User management
   USER_VIEW: { resource: "users", action: "view" },
@@ -410,11 +393,6 @@ export const PERMISSIONS = {
   GROUP_CREATE: { resource: "groups", action: "create" },
   GROUP_UPDATE: { resource: "groups", action: "update" },
   GROUP_DELETE: { resource: "groups", action: "delete" },
-  // Branches
-  BRANCH_VIEW: { resource: "branches", action: "view" },
-  BRANCH_CREATE: { resource: "branches", action: "create" },
-  BRANCH_UPDATE: { resource: "branches", action: "update" },
-  BRANCH_DELETE: { resource: "branches", action: "delete" },
   // Common / Reference Data
   COMMON_VIEW: { resource: "common", action: "view" },
   COMMON_CREATE: { resource: "common", action: "create" },
@@ -553,7 +531,6 @@ export const MODULE_PERMISSIONS: Record<
   "/warehouse": PERMISSIONS.SALES_STOCK_VIEW,
   "/support": PERMISSIONS.SUPPORT_DASHBOARD_VIEW,
   "/reporting": PERMISSIONS.REPORTING_DASHBOARD_VIEW,
-  "/branches": PERMISSIONS.BRANCH_VIEW,
   "/users": PERMISSIONS.USER_VIEW,
   "/roles": PERMISSIONS.GROUP_VIEW,
   "/settings": PERMISSIONS.SETTINGS_VIEW,

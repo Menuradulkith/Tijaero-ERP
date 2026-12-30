@@ -33,6 +33,7 @@ import {
   handleApiError,
   showErrorToast,
   showSuccessToast,
+  TSubmitForApprovalButton,
   useMasterDetailState,
   useTConfirmDialog,
   TSearchField,
@@ -48,6 +49,7 @@ import type { Leave, LeaveCreate } from "@/modules/hr/types";
 import { formatDate } from "@/utils/formatters";
 
 const STATUS_OPTIONS: TFilterStatusOption[] = [
+  { value: "draft", label: "Draft" },
   { value: "pending", label: "Pending" },
   { value: "approved", label: "Approved" },
   { value: "rejected", label: "Rejected" },
@@ -191,23 +193,26 @@ export default function LeavesPage() {
       qc.invalidateQueries({ queryKey: ["hr-leaves"] });
       qc.invalidateQueries({ queryKey: ["leave-balance"] });
       qc.invalidateQueries({ queryKey: ["hr", "allocations"] });
-      showSuccessToast("Leave application submitted");
+      showSuccessToast("Leave application saved as a draft. Submit it for approval when it is ready.");
       setIsCreating(false);
       setIsEditing(false);
       setTimeout(() => handleSelectItem(rec), 0);
     },
-    onError: (e) => showErrorToast(handleApiError(e, "Failed to submit leave")),
+    onError: (e) => showErrorToast(handleApiError(e, "Failed to save leave")),
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, data }: { id: number; data: Partial<LeaveCreate> }) =>
       leavesApi.update(id, data),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       qc.invalidateQueries({ queryKey: ["hr-leaves"] });
       qc.invalidateQueries({ queryKey: ["leave-balance"] });
       qc.invalidateQueries({ queryKey: ["hr", "allocations"] });
-      showSuccessToast("Leave updated");
+      showSuccessToast(
+        selectedLeave?.status === "rejected" ? "Leave updated and sent for approval again" : "Leave updated",
+      );
       setIsEditing(false);
+      setSelectedItem(saved);
     },
     onError: (e) => showErrorToast(handleApiError(e, "Failed to update leave")),
   });
@@ -300,7 +305,7 @@ export default function LeavesPage() {
     && !!formData.leave_reason.trim() && !daysError;
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const isDisabled = !isEditing && !isCreating;
-  const canEditSelected = selectedLeave?.status === "pending";
+  const canEditSelected = ["draft", "pending", "rejected"].includes(selectedLeave?.status ?? "");
 
   // Whether we're showing a single leave's detail view (selected or being
   // created) instead of the browse table.
@@ -428,7 +433,7 @@ export default function LeavesPage() {
       <ActionToolbar
         canCreate={canCreate}
         canUpdate={canUpdate && canEditSelected}
-        canDelete={canDelete && canEditSelected}
+        canDelete={canDelete && ["draft", "pending"].includes(selectedLeave?.status ?? "")}
         hasSelectedItem={!!selectedLeave}
         isCreating={isCreating}
         isEditing={isEditing}
@@ -440,7 +445,14 @@ export default function LeavesPage() {
         onCancel={handleCancelLeave}
         onEdit={handleStartEdit}
         endActions={
-          selectedLeave?.status === "approved" && canCancelApproved && !isEditing && !isCreating ? (
+          selectedLeave?.status === "draft" && (canCreate || canUpdate) && !isEditing && !isCreating ? (
+            <TSubmitForApprovalButton
+              name="Leave application"
+              submit={() => leavesApi.submit(selectedLeave.id)}
+              invalidateQueryKeys={[["hr-leaves"], ["leave-balance"], ["hr", "allocations"]]}
+              onSubmitted={(saved) => handleSelectItem(saved)}
+            />
+          ) : selectedLeave?.status === "approved" && canCancelApproved && !isEditing && !isCreating ? (
             <Button
               size="small"
               color="warning"

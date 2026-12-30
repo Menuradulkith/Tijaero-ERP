@@ -57,7 +57,7 @@
 #### 5. Scripts Ready
 
 ✅ `init_permissions.py` - Initialize permissions and roles (executed)
-✅ `create_user_with_branch.py` - Interactive user creation
+✅ `create_user.py` - Interactive user creation
 
 ### ✅ System Verified
 
@@ -100,7 +100,7 @@ Password: admin123
 
 ```bash
 cd backend
-poetry run python scripts/create_user_with_branch.py
+poetry run python scripts/create_user.py
 ```
 
 Follow the prompts to create a user with:
@@ -152,7 +152,7 @@ With access based on their assigned role.
 ```bash
 # 1. Create Branch Manager
 cd backend
-poetry run python scripts/create_user_with_branch.py
+poetry run python scripts/create_user.py
 
 # Input:
 # Username: manager.downtown
@@ -165,7 +165,7 @@ poetry run python scripts/create_user_with_branch.py
 # Role: Branch Manager
 
 # 2. Create Sales Staff
-poetry run python scripts/create_user_with_branch.py
+poetry run python scripts/create_user.py
 
 # Input:
 # Username: sales.jane
@@ -178,7 +178,7 @@ poetry run python scripts/create_user_with_branch.py
 # Role: Sales Staff
 
 # 3. Create Cashier
-poetry run python scripts/create_user_with_branch.py
+poetry run python scripts/create_user.py
 
 # Input:
 # Username: cashier.bob
@@ -303,7 +303,7 @@ APIs:
 
 Scripts:
   ✅ init_permissions.py (executed)
-  ✅ create_user_with_branch.py (ready to use)
+  ✅ create_user.py (ready to use)
 ```
 
 ## 🔜 Next Steps (Optional)
@@ -361,7 +361,7 @@ poetry run uvicorn app.main:app --reload
 
 ```bash
 cd backend
-poetry run python scripts/create_user_with_branch.py
+poetry run python scripts/create_user.py
 ```
 
 ### View API Docs

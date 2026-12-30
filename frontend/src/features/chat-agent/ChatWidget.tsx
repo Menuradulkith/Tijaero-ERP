@@ -95,7 +95,6 @@ const TOOL_LABELS: Record<string, string> = {
   approve_purchase_order: "Approve/reject purchase order",
   update_stock_status: "Update stock status",
   update_company_asset_status: "Update company asset status",
-  create_branch: "Create branch",
   create_customer: "Create customer",
   create_quotation: "Create quotation",
   record_customer_payment: "Record customer payment",
@@ -473,7 +472,7 @@ export default function ChatAgentWidget() {
                 </Typography>
                 <Typography variant="caption" component="div" sx={{ mt: 1, textAlign: "left" }}>
                   • “What do we owe supplier ABC?”
-                  <br />• “Stock level of iPhone 15 in COL branch”
+                  <br />• “Stock level of iPhone 15”
                   <br />• “Overdue purchase invoices this month”
                   <br />• “Create a PO for supplier 3 …”
                 </Typography>

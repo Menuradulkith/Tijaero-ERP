@@ -936,7 +936,7 @@ export default function JournalEntriesPage() {
                                   onChange={(e) => handleUpdateLine(line._id, "cost_center_id", e.target.value ? Number(e.target.value) : null)}
                                   title={isPL ? "" : "Only income and expense lines take a cost center"}
                                 >
-                                  <MenuItem value="">{isPL ? "Branch default" : "—"}</MenuItem>
+                                  <MenuItem value="">{isPL ? "None" : "—"}</MenuItem>
                                   {costCenters.map((c) => (
                                     <MenuItem key={c.id} value={c.id}>
                                       {c.code} - {c.name}

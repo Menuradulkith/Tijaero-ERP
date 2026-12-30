@@ -3,7 +3,7 @@
  * Follows the Purchasing/Sales UI pattern with Tijaero components.
  */
 
-import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useState, useMemo, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -34,7 +34,6 @@ import {
   useMasterDetailState,
   useRecordParam,
   TDetailSkeleton,
-  TBranchFilter,
   TStatusFilter,
   TDataGrid,
   type TDataGridColumn,
@@ -53,7 +52,6 @@ import { usePermission } from "@/auth/permissions";
 
 import { bankDepositsApi, bankReconciliationApi, cashbookApi } from "@/modules/finance/api";
 import { BankAccount, BankDeposit, BankDepositCreate } from "@/modules/finance/types";
-import { useReferenceData } from "@/hooks";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { displayDate, formatCurrency, todayISO } from "@/utils/formatters";
 
@@ -83,31 +81,19 @@ const bankAccountLabel = (a: BankAccount) =>
     .filter(Boolean)
     .join(" · ");
 
-interface Branch {
-  branch_code: string;
-  branch_name: string;
-}
-
-// A bank deposit row as shown in the browse table, with the branch name
-// looked up and attached directly so the table's own column-header sort
-// orders by the displayed name rather than the raw branch_code.
-type BankDepositRow = BankDeposit & { branch_name: string };
-
 const INITIAL_FORM_DATA: Partial<BankDepositCreate> = {
   deposits_amount: 0,
-  branch_code: "",
   bank_name: "",
   remarks: "",
   payment_for: "",
   invoice_no: "",
 };
 
-// Cash taken from a branch to the bank (the only kind of deposit created from this page).
+// Cash taken to the bank (the only kind of deposit created from this page).
 const CASH_DEPOSIT = "cash_deposit";
 
 const resetFormFromItem = (item: BankDeposit): Partial<BankDepositCreate> => ({
   deposits_amount: Number(item.deposits_amount) || 0,
-  branch_code: item.branch_code || "",
   bank_name: item.bank_name || "",
   remarks: item.remarks || "",
   payment_for: item.payment_for || "",
@@ -118,7 +104,6 @@ export default function BankDepositsPage() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
   // Filter state - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterVerified, setFilterVerified] = useState<string | null>(null);
 
   const {
@@ -144,32 +129,17 @@ export default function BankDepositsPage() {
   // Status section title, rather than shown inline.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches: Branch[] = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
     setFilterVerified(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
-
   const { data: deposits = [], isLoading, refetch } = useQuery({
-    queryKey: ["bank-deposits", filterBranch, filterVerified],
+    queryKey: ["bank-deposits", filterVerified],
     queryFn: () =>
       bankDepositsApi.getAll({
-        branch_code: filterBranch || undefined,
         verified: filterVerified === null ? undefined : filterVerified === "verified",
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -221,11 +191,10 @@ export default function BankDepositsPage() {
   const savingRef = useRef(false);
 
   const fieldErrors = {
-    branch_code: !formData.branch_code ? "Branch is required" : undefined,
     bank_name: !(formData.bank_name || "").trim() ? "Bank name is required" : undefined,
     deposits_amount: !(Number(formData.deposits_amount) > 0) ? "Amount must be greater than 0" : undefined,
   };
-  const isFormValid = !fieldErrors.branch_code && !fieldErrors.bank_name && !fieldErrors.deposits_amount;
+  const isFormValid = !fieldErrors.bank_name && !fieldErrors.deposits_amount;
 
   // Registered bank accounts (Bank Reconciliation). Free text only when there are none
   // (or this user may not see them).
@@ -235,43 +204,40 @@ export default function BankDepositsPage() {
     enabled: isCreating,
     retry: false,
   });
-  const bankOptions = useMemo(() => {
-    const active = bankAccounts.filter((a) => a.is_active);
-    const forBranch = active.filter((a) => !a.branch_code || a.branch_code === formData.branch_code);
-    return (forBranch.length ? forBranch : active).map((a) => ({ id: a.id, label: bankAccountLabel(a) }));
-  }, [bankAccounts, formData.branch_code]);
+  const bankOptions = useMemo(
+    () => bankAccounts.filter((a) => a.is_active).map((a) => ({ id: a.id, label: bankAccountLabel(a) })),
+    [bankAccounts]
+  );
 
-  // "How much cash is there to deposit?" — the cashbook's cash in hand for the branch
-  // today, less cash deposits still waiting for verification.
-  const depositBranch = isCreating ? formData.branch_code || "" : "";
-  const { data: branchCashbook } = useQuery({
-    queryKey: ["cashbook", "cash-in-hand", depositBranch, todayISO()],
-    queryFn: () => cashbookApi.getReport({ branch_code: depositBranch, date_from: todayISO(), date_to: todayISO() }),
-    enabled: !!depositBranch,
+  // "How much cash is there to deposit?" — the cashbook's cash in hand today,
+  // less cash deposits still waiting for verification.
+  const { data: todayCashbook } = useQuery({
+    queryKey: ["cashbook", "cash-in-hand", todayISO()],
+    queryFn: () => cashbookApi.getReport({ date_from: todayISO(), date_to: todayISO() }),
+    enabled: isCreating,
     retry: false,
   });
   const { data: pendingDeposits = [] } = useQuery({
-    queryKey: ["bank-deposits", "pending", depositBranch],
-    queryFn: () => bankDepositsApi.getAll({ branch_code: depositBranch, verified: false }),
-    enabled: !!depositBranch,
+    queryKey: ["bank-deposits", "pending"],
+    queryFn: () => bankDepositsApi.getAll({ verified: false }),
+    enabled: isCreating,
     retry: false,
   });
   const cashAvailable =
-    branchCashbook?.summary?.cash_closing_balance === undefined
+    todayCashbook?.summary?.cash_closing_balance === undefined
       ? null
-      : Number(branchCashbook.summary.cash_closing_balance) -
+      : Number(todayCashbook.summary.cash_closing_balance) -
         pendingDeposits
           .filter((d) => !d.verified && !NON_CASH_SOURCES.includes(d.payment_for || ""))
           .reduce((s, d) => s + Number(d.deposits_amount || 0), 0);
-  const depositBranchName = branches.find((b) => b.branch_code === depositBranch)?.branch_name || depositBranch;
   const errorFor = (field: keyof typeof fieldErrors) => (isCreating && showErrors ? fieldErrors[field] : undefined);
 
   const handleNewDeposit = useCallback(async () => {
     const ok = await handleNew();
     if (!ok) return;
     setShowErrors(false);
-    setFormData({ ...INITIAL_FORM_DATA, branch_code: defaultBranchCode || "", payment_for: CASH_DEPOSIT });
-  }, [handleNew, setFormData, defaultBranchCode]);
+    setFormData({ ...INITIAL_FORM_DATA, payment_for: CASH_DEPOSIT });
+  }, [handleNew, setFormData]);
 
   const createMutation = useCrudMutation({
     mutationFn: bankDepositsApi.create,
@@ -301,12 +267,11 @@ export default function BankDepositsPage() {
     if (!isCreating || savingRef.current) return;
     if (!isFormValid) {
       setShowErrors(true);
-      showErrorToast("Enter the branch, bank name and an amount greater than 0");
+      showErrorToast("Enter the bank name and an amount greater than 0");
       return;
     }
     const payload: BankDepositCreate = {
       deposits_amount: Number(formData.deposits_amount),
-      branch_code: formData.branch_code || "",
       bank_name: (formData.bank_name || "").trim(),
       invoice_no: (formData.invoice_no || "").trim() || undefined,
       remarks: (formData.remarks || "").trim() || undefined,
@@ -337,34 +302,21 @@ export default function BankDepositsPage() {
     );
   }, [selectedItem, verifyDialog, verifyMutation, currencySymbol]);
 
-  // The table sorts by whichever column the user clicks; the Branch column
-  // displays a looked-up name rather than the raw branch_code, so it needs
-  // that name as its own field for the grid to sort on correctly.
-  const depositRows: BankDepositRow[] = useMemo(
-    () =>
-      filteredDeposits.map((dep) => ({
-        ...dep,
-        branch_name: branches.find((b) => b.branch_code === dep.branch_code)?.branch_name || dep.branch_code || "-",
-      })),
-    [filteredDeposits, branches]
-  );
-
-  const depositColumns: TDataGridColumn<BankDepositRow>[] = useMemo(
+  const depositColumns: TDataGridColumn<BankDeposit>[] = useMemo(
     () => [
       {
         field: "id",
         header: "Deposit No",
         width: 130,
-        renderCell: (params: GridRenderCellParams<BankDepositRow>) => depositNo(params.row),
+        renderCell: (params: GridRenderCellParams<BankDeposit>) => depositNo(params.row),
       },
       { field: "bank_name", header: "Bank", flex: 1, minWidth: 150 },
-      { field: "branch_name", header: "Branch", width: 150 },
       { field: "created_date", header: "Date", width: 120, type: "date" },
       {
         field: "payment_for",
         header: "Payment For",
         width: 170,
-        renderCell: (params: GridRenderCellParams<BankDepositRow>) => paymentForLabel(params.row.payment_for),
+        renderCell: (params: GridRenderCellParams<BankDeposit>) => paymentForLabel(params.row.payment_for),
       },
       {
         field: "deposits_amount",
@@ -372,13 +324,13 @@ export default function BankDepositsPage() {
         width: 140,
         align: "right",
         headerAlign: "right",
-        renderCell: (params: GridRenderCellParams<BankDepositRow>) => `${currencySymbol} ${fmtLKR(Number(params.row.deposits_amount || 0))}`,
+        renderCell: (params: GridRenderCellParams<BankDeposit>) => `${currencySymbol} ${fmtLKR(Number(params.row.deposits_amount || 0))}`,
       },
       {
         field: "invoice_no",
         header: "Reference",
         width: 150,
-        renderCell: (params: GridRenderCellParams<BankDepositRow>) => params.row.invoice_no || "-",
+        renderCell: (params: GridRenderCellParams<BankDeposit>) => params.row.invoice_no || "-",
       },
       {
         field: "verified",
@@ -386,7 +338,7 @@ export default function BankDepositsPage() {
         width: 120,
         align: "center",
         headerAlign: "center",
-        renderCell: (params: GridRenderCellParams<BankDepositRow>) => (
+        renderCell: (params: GridRenderCellParams<BankDeposit>) => (
           <TChip
             label={params.row.verified ? "Verified" : "Pending"}
             size="small"
@@ -401,7 +353,7 @@ export default function BankDepositsPage() {
         sortable: false,
         align: "center",
         headerAlign: "center",
-        renderCell: (params: GridRenderCellParams<BankDepositRow>) => (
+        renderCell: (params: GridRenderCellParams<BankDeposit>) => (
           <Tooltip title="Open">
             <IconButton
               size="small"
@@ -425,8 +377,8 @@ export default function BankDepositsPage() {
   const depositTablePanel = (
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex" }}>
-        <TDataGrid<BankDepositRow>
-          rows={depositRows}
+        <TDataGrid<BankDeposit>
+          rows={filteredDeposits}
           columns={depositColumns}
           loading={isLoading}
           onRowClick={(row) => handleSelectWithCheck(row)}
@@ -492,7 +444,7 @@ export default function BankDepositsPage() {
           <TDetailSkeleton sections={2} fieldsPerSection={4} showHeader={false} showToolbar={false} />
         ) : (
           <>
-            <FormSection title="Deposit Information" columns={3}>
+            <FormSection title="Deposit Information" columns={2}>
               <TextField
                 label="Deposit Amount"
                 size="small"
@@ -505,26 +457,6 @@ export default function BankDepositsPage() {
                 InputProps={{ readOnly: !isCreating }}
                 error={!!errorFor("deposits_amount")}
                 helperText={errorFor("deposits_amount")}
-              />
-              <Autocomplete
-                size="small"
-                options={branches}
-                getOptionLabel={(option: Branch) => `${option.branch_code} - ${option.branch_name}`}
-                isOptionEqualToValue={(o: Branch, v: Branch) => o.branch_code === v.branch_code}
-                value={branches.find((b) => b.branch_code === formData.branch_code) || null}
-                onChange={(_, v: Branch | null) => setFormData((prev) => ({ ...prev, branch_code: v?.branch_code || "" }))}
-                disabled={!isCreating}
-                readOnly={!isCreating}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Branch"
-                    required={isCreating}
-                    error={!!errorFor("branch_code")}
-                    helperText={errorFor("branch_code")}
-                    InputProps={{ ...params.InputProps, readOnly: !isCreating }}
-                  />
-                )}
               />
               {isCreating && bankOptions.length > 0 ? (
                 <Autocomplete
@@ -562,13 +494,13 @@ export default function BankDepositsPage() {
                   helperText={errorFor("bank_name")}
                 />
               )}
-              {isCreating && depositBranch && cashAvailable !== null && (
+              {isCreating && cashAvailable !== null && (
                 <Alert
                   severity={Number(formData.deposits_amount || 0) > cashAvailable + 0.005 ? "error" : "info"}
                   variant="outlined"
                   sx={{ gridColumn: "1 / -1", py: 0 }}
                 >
-                  Cash available at {depositBranchName}: <strong>{formatCurrency(Math.max(cashAvailable, 0))}</strong>
+                  Cash available: <strong>{formatCurrency(Math.max(cashAvailable, 0))}</strong>
                   <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
                     (cash and cheques in the till, less deposits waiting for verification)
                   </Typography>
@@ -672,9 +604,8 @@ export default function BankDepositsPage() {
             Back to Bank Deposits
           </Button>
           ) : (
-          <TSearchBar canClear={!!(searchQuery || filterBranch || filterVerified)} onClear={handleClearFilters}>
+          <TSearchBar canClear={!!(searchQuery || filterVerified)} onClear={handleClearFilters}>
             <TSearchField label="Search deposits" value={searchQuery} onChange={setSearchQuery} />
-            <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             <TStatusFilter
               label="Status"
               options={[

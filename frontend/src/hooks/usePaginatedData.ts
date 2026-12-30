@@ -6,7 +6,6 @@
  * - Debounced search (reduces API calls)
  * - Optimistic page transitions (keepPreviousData)
  * - Configurable cache and stale times
- * - Branch filtering integration
  * 
  * @example
  * ```tsx
@@ -41,7 +40,6 @@ export interface PaginatedResponse<T> {
 }
 
 export interface PaginatedDataFilters {
-  branchCode?: string;
   status?: string;
   [key: string]: string | number | boolean | undefined;
 }

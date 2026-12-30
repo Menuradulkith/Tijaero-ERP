@@ -30,7 +30,6 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import HistoryIcon from "@mui/icons-material/History";
 import { usePermission } from "@/auth/permissions";
-import { useAuthStore } from "@/state/authStore";
 import { showErrorToast, showSuccessToast, TConfirmDialog, useTConfirmDialog } from "@/components/tijaero";
 import { handleApiError } from "@/utils/errorHandling";
 import { settingsApi } from "../api";
@@ -73,7 +72,6 @@ const EMPTY_SETTINGS: PrintLayoutSettings = {
 
 const emptyDraft = (): PrintTemplatePayload => ({
   name: "",
-  branch_code: null,
   paper_size: null,
   orientation: "portrait",
   settings: { ...EMPTY_SETTINGS },
@@ -83,7 +81,6 @@ const emptyDraft = (): PrintTemplatePayload => ({
 
 const toDraft = (t: PrintTemplateDetail): PrintTemplatePayload => ({
   name: t.name,
-  branch_code: t.branch_code,
   paper_size: t.paper_size,
   orientation: t.orientation,
   settings: { ...EMPTY_SETTINGS, ...t.settings },
@@ -93,7 +90,7 @@ const toDraft = (t: PrintTemplateDetail): PrintTemplatePayload => ({
 
 /**
  * Settings → Print Templates: how printed documents look (logo, colour, texts,
- * sections, paper), per document type, company-wide or per branch.
+ * sections, paper), per document type.
  * Figures on a document always come from the backend; templates only lay them out.
  */
 export default function PrintTemplatesSettings() {
@@ -101,7 +98,6 @@ export default function PrintTemplatesSettings() {
   const canUpdate = usePermission("print_templates", "update");
   const canDelete = usePermission("print_templates", "delete");
   const canEditHtml = usePermission("print_templates", "edit_html");
-  const userBranches = useAuthStore((s) => s.user?.branches ?? []);
   const confirmDialog = useTConfirmDialog();
 
   const [docTypes, setDocTypes] = useState<PrintDocumentType[]>([]);
@@ -339,9 +335,6 @@ export default function PrintTemplatesSettings() {
     }
   };
 
-  const branchLabel = (code: string | null) =>
-    code ? userBranches.find((b) => b.branch_code === code)?.branch_name ?? code : "Company-wide";
-
   if (loading) {
     return (
       <Box display="flex" justifyContent="center" p={4}>
@@ -356,9 +349,9 @@ export default function PrintTemplatesSettings() {
         Print Templates
       </Typography>
       <Typography variant="body2" color="text.secondary" paragraph>
-        Choose how printed documents look. A branch's default layout is used for that branch's documents,
-        otherwise the company-wide default, otherwise the built-in layout. Amounts and totals always come from the
-        system; templates only change how they are shown.
+        Choose how printed documents look. The default layout is used for every document of
+        its type; without one, the built-in layout is used. Amounts and totals always come from the system; templates
+        only change how they are shown.
       </Typography>
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "280px 380px 1fr" }, gap: 2 }}>
@@ -391,7 +384,6 @@ export default function PrintTemplatesSettings() {
                   primary={t.name}
                   secondary={
                     <Stack direction="row" spacing={0.5} component="span" sx={{ mt: 0.5, flexWrap: "wrap" }}>
-                      <Chip size="small" label={branchLabel(t.branch_code)} component="span" />
                       {t.is_default && <Chip size="small" color="primary" label="Default" component="span" />}
                       {t.has_custom_html && <Chip size="small" variant="outlined" label="HTML" component="span" />}
                       {!t.is_active && <Chip size="small" color="warning" label="Inactive" component="span" />}
@@ -432,23 +424,6 @@ export default function PrintTemplatesSettings() {
                     disabled={readOnly}
                     required
                   />
-                  <FormControl size="small" disabled={readOnly}>
-                    <InputLabel shrink>Applies to</InputLabel>
-                    <Select
-                      label="Applies to"
-                      displayEmpty
-                      notched
-                      value={draft.branch_code ?? ""}
-                      onChange={(e) => setField("branch_code", e.target.value || null)}
-                    >
-                      <MenuItem value="">Company-wide</MenuItem>
-                      {userBranches.map((b) => (
-                        <MenuItem key={b.branch_code} value={b.branch_code}>
-                          {b.branch_name}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
                   <Stack direction="row" spacing={1}>
                     <FormControl size="small" fullWidth disabled={readOnly}>
                       <InputLabel shrink>Paper</InputLabel>
@@ -658,7 +633,6 @@ export default function PrintTemplatesSettings() {
                   {samples.map((s) => (
                     <MenuItem key={s.id} value={s.id}>
                       {s.number}
-                      {s.branch_code ? ` · ${s.branch_code}` : ""}
                     </MenuItem>
                   ))}
                 </Select>

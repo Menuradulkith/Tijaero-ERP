@@ -31,7 +31,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { formatDateTimeReadable } from "@/utils/formatters";
 
 import {
@@ -50,7 +50,6 @@ import {
   TDataGrid,
   type TDataGridColumn,
   TStatusFilter,
-  TBranchFilter,
   TSidePanel,
   TStatusChip,
   showErrorToast,
@@ -62,7 +61,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { reimbursementsApi } from "@/modules/hr/api";
 import { usePermission } from "@/auth/permissions";
 import type { Reimbursement } from "@/modules/hr/types";
@@ -78,7 +76,6 @@ export default function ReimbursementApprovalsPage() {
   // State
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("pending");
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [selectedReimbursement, setSelectedReimbursement] = useState<Reimbursement | null>(null);
 
   // Side panels / confirmations
@@ -90,36 +87,20 @@ export default function ReimbursementApprovalsPage() {
   const approveDialog = useConfirmDialog();
   const verifyDialog = useConfirmDialog();
 
-  // Ref data
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus("");
-    setFilterBranch(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // ─── Data Fetching ─────────────────────────────────────────────────────────
 
   const { data: reimbursements = [], isLoading, refetch } = useQuery({
-    queryKey: ["reimbursement-approvals", filterStatus, filterBranch],
+    queryKey: ["reimbursement-approvals", filterStatus],
     queryFn: () =>
       reimbursementsApi.getAll({
         status: filterStatus || undefined,
-        branch_code: filterBranch ?? undefined,
         limit: 500,
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -321,10 +302,6 @@ export default function ReimbursementApprovalsPage() {
           <Typography>{d.employee_name || d.employee_id}</Typography>
         </Box>
         <Box>
-          <Typography variant="caption" color="text.secondary">Branch</Typography>
-          <Typography>{d.branch_code}</Typography>
-        </Box>
-        <Box>
           <Typography variant="caption" color="text.secondary">Claim Date</Typography>
           <Typography>{d.claim_date ? format(new Date(d.claim_date), "dd MMM yyyy") : "-"}</Typography>
         </Box>
@@ -430,7 +407,7 @@ export default function ReimbursementApprovalsPage() {
           ]}
           title={detail.reimbursement_no}
           titleIcon={<ReceiptIcon color="primary" />}
-          subtitle={`${detail.employee_name || detail.employee_id} • ${detail.branch_code}`}
+          subtitle={detail.employee_name || detail.employee_id}
           chips={[{ label: statusProps.label, color: statusProps.color }]}
         />
 
@@ -521,9 +498,8 @@ export default function ReimbursementApprovalsPage() {
               Back to Reimbursement Approvals
             </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus)} onClear={handleClearFilters}>
               <TSearchField label="Search by no, employee" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TStatusFilter
                 label="Status"
                 options={REIMBURSEMENT_STATUS_FILTER_OPTIONS}

@@ -76,7 +76,6 @@ interface QueueLine {
 interface QuoteSubGroup {
   quoteId: number;
   quoteNo: string;
-  branchCode: string;
   lines: QueueLine[];
 }
 
@@ -125,31 +124,25 @@ export default function ProcurementQueuePage() {
       return next;
     });
 
-  // Filters: free-text search (quotation, product, supplier), supplier and branch.
+  // Filters: free-text search (quotation, product, supplier) and supplier.
   const [search, setSearch] = useState("");
   const [supplierFilter, setSupplierFilter] = useState<number | null>(null);
-  const [branchFilter, setBranchFilter] = useState<string | null>(null);
 
   const supplierFilterOptions = useMemo(
     () => Array.from(new Set(queue.map((q) => q.supplier_id))),
     [queue],
   );
-  const branchFilterOptions = useMemo(
-    () => Array.from(new Set(queue.map((q) => q.branch_code))).sort(),
-    [queue],
-  );
-  const filtersActive = !!search.trim() || supplierFilter !== null || branchFilter !== null;
+  const filtersActive = !!search.trim() || supplierFilter !== null;
 
   const filteredQueue = useMemo(() => {
     const term = search.trim().toLowerCase();
     return queue.filter((item) => {
       if (supplierFilter !== null && item.supplier_id !== supplierFilter) return false;
-      if (branchFilter !== null && item.branch_code !== branchFilter) return false;
       if (!term) return true;
       const supplierName = (suppliers as Supplier[] | undefined)?.find((s) => s.id === item.supplier_id)?.company_name || "";
       return [item.quote_no, item.product_name, item.material_item_code, item.material_name, supplierName].some((v) => (v || "").toLowerCase().includes(term));
     });
-  }, [queue, search, supplierFilter, branchFilter, suppliers]);
+  }, [queue, search, supplierFilter, suppliers]);
 
   const supplierGroups = useMemo((): SupplierGroup[] => {
     const bySupplier = new Map<number, Map<number, QuoteSubGroup>>();
@@ -161,7 +154,7 @@ export default function ProcurementQueuePage() {
       }
       let subGroup = quoteMap.get(item.quote_id);
       if (!subGroup) {
-        subGroup = { quoteId: item.quote_id, quoteNo: item.quote_no, branchCode: item.branch_code, lines: [] };
+        subGroup = { quoteId: item.quote_id, quoteNo: item.quote_no, lines: [] };
         quoteMap.set(item.quote_id, subGroup);
       }
       subGroup.lines.push({
@@ -229,7 +222,6 @@ export default function ProcurementQueuePage() {
     const settings = getSupplierSettings(supplierId);
     return {
       purchasing_order_no: "",
-      branch_code: group.branchCode,
       purchasing_order_date: settings.orderDate,
       good_received_note_date: computeDefaultDeliveryDate(supplier, settings.orderDate),
       remarks: `PO for Quotation ${group.quoteNo}`,
@@ -432,7 +424,6 @@ export default function ProcurementQueuePage() {
                 onClear={() => {
                   setSearch("");
                   setSupplierFilter(null);
-                  setBranchFilter(null);
                 }}
               >
                 <TSearchField label="Search quotation, product or supplier" value={search} onChange={setSearch} />
@@ -441,12 +432,6 @@ export default function ProcurementQueuePage() {
                   value={supplierFilter}
                   onChange={(v) => setSupplierFilter(v as typeof supplierFilter)}
                   options={supplierFilterOptions.map((id) => ({ value: id, label: getSupplier(id)?.company_name || `#${id}` }))}
-                />
-                <TSearchableSelect
-                  label="Branch"
-                  value={branchFilter}
-                  onChange={(v) => setBranchFilter(v as typeof branchFilter)}
-                  options={branchFilterOptions.map((b) => ({ value: b, label: b }))}
                 />
               </TSearchBar>
             </Box>
@@ -524,9 +509,6 @@ export default function ProcurementQueuePage() {
                                   >
                                     {group.quoteNo}
                                   </Box>
-                                </Typography>
-                                <Typography variant="caption" color="text.secondary">
-                                  <strong>Branch:</strong> {group.branchCode}
                                 </Typography>
                               </Box>
                               <TChip size="small" color="info" variant="outlined" label="Status: Ready to Create" />

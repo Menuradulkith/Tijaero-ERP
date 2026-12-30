@@ -423,7 +423,7 @@ def _traceability(ctx: RunContext, p: dict) -> ReportResult:
         q = q.filter(O.id.in_(ids or [0]))
     orders = [o for o in q.order_by(O.id).all() if ctx.allowed_branches is None or o.branch_code in ctx.allowed_branches]
     if not orders:
-        return ReportResult(notes=["No production order matches (or it belongs to a branch you cannot see)."])
+        return ReportResult(notes=["No production order matches."])
     ids = [o.id for o in orders]
     order_no_of = {o.id: o.order_no for o in orders}
 

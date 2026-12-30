@@ -26,7 +26,6 @@ interface Props {
   open: boolean;
   onClose: () => void;
   count: StockCount;
-  /** Locations of the count's branch. */
   locations: LocationRef[];
   canViewCost: boolean;
   currencySymbol: string;
@@ -131,7 +130,7 @@ export default function AddFoundItemDialog({ open, onClose, count, locations, ca
             onChange={(_, v) => setLocationId(v ? v.id : null)}
             disabled={!!count.location_id}
             renderInput={(params) => <TextField {...params} label="Location" required />}
-            noOptionsText="No locations in this branch"
+            noOptionsText="No locations found"
           />
           {isSerial ? (
             <>

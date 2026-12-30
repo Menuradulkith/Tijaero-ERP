@@ -331,7 +331,7 @@ def test_who_can_approve(db, api, superclient, make_user, make_product):
     assert other.get(_url(p)).json()["status"] == "confirmed"
     assert db.query(Approvals.status).filter(Approvals.id == approval_id).scalar() == "approved"
     assert other.post(f"/api/v1/common/approvals/{approval_id}/approve", json={}).status_code == 400  # decided once
-    for gone in ("confirm", "reject", "submit"):  # no way around the approval
+    for gone in ("confirm", "reject"):  # no way around the approval
         assert superclient.post(f"{_url(p)}/{gone}", json={}).status_code in (404, 405)
 
 

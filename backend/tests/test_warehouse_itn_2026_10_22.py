@@ -107,7 +107,7 @@ class TestLineValidation:
         ):
             with pytest.raises(HTTPException) as exc:
                 call()
-            assert exc.value.status_code == 400 and "pending" in exc.value.detail
+            assert exc.value.status_code == 400 and "before the transfer note is approved" in exc.value.detail
 
     def test_pending_note_lines_can_be_updated_and_deleted(self, db, world):
         note = _note(db, world)

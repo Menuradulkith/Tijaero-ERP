@@ -1,12 +1,12 @@
 /**
  * Warehouse > Stock (kind "items": what products are made from) and
  * Warehouse > Product Stock (kind "products": finished products, which production
- * adds and sales reduce). One server-paged grid on hand by branch / location;
+ * adds and sales reduce). One server-paged grid on hand by location;
  * click a row for its lots & serials and its movement history. Filters live in
  * the URL so other pages can link here pre-filtered.
  */
 import { usePermission } from "@/auth/permissions";
-import { TDataGrid, TDataGridColumn, TSearchBar, TSearchField, TFilterDraft, TSearchableSelect, TBranchFilter } from "@/components/tijaero";
+import { TDataGrid, TDataGridColumn, TSearchBar, TSearchField, TSearchableSelect } from "@/components/tijaero";
 import { useReferenceData } from "@/hooks";
 import { materialCategoriesApi } from "@/modules/materials/api";
 import { useCurrencyStore } from "@/state/currencyStore";
@@ -34,10 +34,7 @@ import {
   type StockKind,
 } from "../stockApi";
 
-const FILTER_KEYS = ["q", "branch_code", "location_id", "category_id", "brand_id", "bucket"] as const;
-
-/** "all" in the URL means the user chose every branch (no default branch). */
-const ALL = "all";
+const FILTER_KEYS = ["q", "location_id", "category_id", "brand_id", "bucket"] as const;
 
 const SORTABLE: Record<string, OnHandSortField> = {
   item_name: "item_name",
@@ -47,11 +44,10 @@ const SORTABLE: Record<string, OnHandSortField> = {
   value: "value",
   ageing_days: "ageing_days",
   nearest_expiry: "nearest_expiry",
-  branch_code: "branch_code",
 };
 
 const rowKey = (r: OnHandRow) =>
-  `${r.material_id != null ? `m${r.material_id}` : `p${r.product_id ?? ""}`}|${r.branch_code}|${r.location_id ?? ""}`;
+  `${r.material_id != null ? `m${r.material_id}` : `p${r.product_id ?? ""}`}|${r.location_id ?? ""}`;
 
 export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
   const isProducts = kind === "products";
@@ -59,14 +55,7 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
   const canViewCost = usePermission("cost_price", "view");
   const { filters, setFilters } = useUrlFilters(FILTER_KEYS);
 
-  const {
-    data: refData,
-    isLoading: isLoadingRef,
-    filteredBranches,
-    filteredLocations,
-    defaultBranchCode,
-  } = useReferenceData(["branches", "categories", "brands", "locations"]);
-  const branches = filteredBranches || [];
+  const { data: refData, isLoading: isLoadingRef } = useReferenceData(["categories", "brands", "locations"]);
   // Items have categories of their own, separate from the product categories
   const { data: itemCategories } = useQuery({
     queryKey: ["material-categories", "stock-filter"],
@@ -76,21 +65,17 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
   });
   const categories: { id: number; name: string }[] = (isProducts ? refData?.categories : itemCategories) || [];
   const brands = refData?.brands || [];
-  const allLocations = filteredLocations || [];
-
-  // No branch in the link: the user's own branch (superusers see all).
-  const branch = filters.branch_code === ALL ? "" : filters.branch_code || defaultBranchCode || "";
+  const locations = refData?.locations || [];
 
   const [paging, setPaging] = useState({ page: 0, pageSize: 25 });
   const [sort, setSort] = useState<{ field: string; sort: "asc" | "desc" } | null>(null);
   useEffect(() => {
     setPaging((m) => (m.page === 0 ? m : { ...m, page: 0 }));
-  }, [filters.q, filters.branch_code, filters.location_id, filters.category_id, filters.brand_id, filters.bucket, sort]);
+  }, [filters.q, filters.location_id, filters.category_id, filters.brand_id, filters.bucket, sort]);
 
   const baseParams: OnHandParams = {
     kind,
     q: filters.q || undefined,
-    branch_code: branch || undefined,
     location_id: numParam(filters.location_id),
     category_id: numParam(filters.category_id),
     brand_id: numParam(filters.brand_id),
@@ -131,7 +116,6 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
       },
       { field: "category_name", header: "Category", width: 130, sortable: false, renderCell: (p: GridRenderCellParams<OnHandRow>) => p.row.category_name || "-" },
       { field: "brand_name", header: "Brand", width: 120, sortable: false, renderCell: (p: GridRenderCellParams<OnHandRow>) => p.row.brand_name || "-" },
-      { field: "branch_code", header: "Branch", width: 100 },
       { field: "location_name", header: "Location", width: 130, sortable: false, renderCell: (p: GridRenderCellParams<OnHandRow>) => p.row.location_name || "-" },
       num("on_hand", "On Hand", 100, true),
       num("reserved", "Reserved"),
@@ -213,7 +197,7 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
           {isProducts ? "Product Stock" : "Stock"}
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          {isProducts ? "Finished products" : "Items used to make products,"} on hand by branch and location{bucketLabel ? ` — ${bucketLabel}` : ""}. Click a row for its lots, serials and movements.
+          {isProducts ? "Finished products" : "Items used to make products,"} on hand by location{bucketLabel ? ` — ${bucketLabel}` : ""}. Click a row for its lots, serials and movements.
         </Typography>
       </Box>
 
@@ -224,29 +208,13 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
             value={filters.q}
             onChange={(v) => setFilters({ q: v.trim() })}
           />
-          <TFilterDraft
-            value={{ branch, location: filters.location_id }}
-            onChange={(v) => setFilters({ branch_code: v.branch || ALL, location_id: v.location })}
-          >
-            {(draft, setDraft) => (
-              <>
-                <TBranchFilter
-                  branches={branches}
-                  value={draft.branch || null}
-                  onChange={(v) => setDraft({ branch: v ?? "", location: "" })}
-                />
-                <TSearchableSelect
-                  label="Location"
-                  value={draft.location}
-                  onChange={(v) => setDraft({ ...draft, location: (v as string | null) ?? "" })}
-                  options={allLocations
-                    .filter((l) => !draft.branch || l.branch_code === draft.branch)
-                    .map((l) => ({ value: String(l.id), label: l.name || "" }))}
-                  noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
-                />
-              </>
-            )}
-          </TFilterDraft>
+          <TSearchableSelect
+            label="Location"
+            value={filters.location_id}
+            onChange={(v) => setFilters({ location_id: (v as string | null) ?? "" })}
+            options={locations.map((l) => ({ value: String(l.id), label: l.name || "" }))}
+            noOptionsText={isLoadingRef ? "Loading..." : "No locations found"}
+          />
           <TSearchableSelect
             label="Category"
             value={filters.category_id}
@@ -280,7 +248,7 @@ export default function StockPage({ kind = "items" }: { kind?: StockKind }) {
           emptyMessage={hasActiveFilters ? "No stock matches your filters" : "No stock on hand"}
           autoHeight={false}
           height="100%"
-          exportFileName={`${isProducts ? "product_stock" : "stock"}_${branch || "all"}${filters.bucket ? `_${filters.bucket}` : ""}`}
+          exportFileName={`${isProducts ? "product_stock" : "stock"}${filters.bucket ? `_${filters.bucket}` : ""}`}
           exportAllRows={exportAll}
           serverPagination={{
             rowCount: data?.total || 0,

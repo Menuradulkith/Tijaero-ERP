@@ -60,7 +60,6 @@ export interface Reimbursement {
   id: number;
   reimbursement_no: string;
   employee_id: string;
-  branch_code: string;
   claim_date: string;
   description?: string;
   reimbursement_type: string;
@@ -80,7 +79,6 @@ export interface Reimbursement {
   remark?: string;
   bill_image_path?: string;
   employee_name?: string;
-  branch_name?: string;
   items: ReimbursementItem[];
   created_at?: string;
   updated_at?: string;
@@ -88,7 +86,6 @@ export interface Reimbursement {
 
 export interface ReimbursementCreate {
   employee_id: string;
-  branch_code: string;
   claim_date: string;
   description?: string;
   reimbursement_type: string;
@@ -334,10 +331,9 @@ export interface EmployeeAssetCreate {
 // Sales Commission Types - Scenario 28A
 // =============================================================================
 
-// Monthly Branch Sales Summary
-export interface MonthlyBranchSalesSummary {
+// Monthly Sales Summary
+export interface MonthlySalesSummary {
   id: number;
-  branch_code: string;
   fiscal_year: number;
   fiscal_month: number;
   month_name: string;
@@ -356,18 +352,16 @@ export interface MonthlyBranchSalesSummary {
   finalized_at?: string;
   created_at?: string;
   updated_at?: string;
-  branch_name?: string;
   finalized_by_name?: string;
 }
 
-export interface MonthlyBranchSalesSummaryWithCommissions extends MonthlyBranchSalesSummary {
+export interface MonthlySalesSummaryWithCommissions extends MonthlySalesSummary {
   commissions: SalesOfficerCommission[];
 }
 
 export interface GenerateSalesSummaryRequest {
   fiscal_year: number;
   fiscal_month: number;
-  branch_code?: string;
 }
 
 export interface FinalizeSummaryRequest {
@@ -379,7 +373,6 @@ export interface SalesOfficerCommission {
   id: number;
   monthly_sales_summary_id: number;
   employee_id: number;
-  branch_code: string;
   fiscal_year: number;
   fiscal_month: number;
   branch_gross_profit: number;
@@ -395,7 +388,6 @@ export interface SalesOfficerCommission {
   created_at?: string;
   updated_at?: string;
   employee_name?: string;
-  branch_name?: string;
   approved_by_name?: string;
   month_name?: string;
 }
@@ -427,7 +419,6 @@ export interface CommissionDashboardStats {
 
 // Filters
 export interface SalesSummaryFilter {
-  branch_code?: string;
   fiscal_year?: number;
   fiscal_month?: number;
   status?: string;
@@ -437,7 +428,6 @@ export interface SalesSummaryFilter {
 
 export interface SalesCommissionFilter {
   employee_id?: number;
-  branch_code?: string;
   fiscal_year?: number;
   fiscal_month?: number;
   status?: string;
@@ -450,7 +440,6 @@ export interface SalesCommissionFilter {
 export interface Attendance {
   id: number;
   employee_id: string;
-  branch_code: string;
   date: string;
   weekday?: string;
   check_in?: string | null;
@@ -463,15 +452,11 @@ export interface Attendance {
   absent_mins: number;
   leave_mins: number;
   employee_name?: string;
-  branch_name?: string;
   status?: string; // present | late | absent | leave
-  employee_branch_code?: string | null;
-  other_branch?: boolean; // recorded at a branch other than the employee's own
 }
 
 export interface AttendanceCreate {
   employee_id: string;
-  branch_code: string;
   date: string;
   weekday?: string;
   check_in?: string | null;
@@ -486,7 +471,6 @@ export interface AttendanceCreate {
 
 export interface AttendanceCheckIn {
   employee_id: string;
-  branch_code: string;
   check_in?: string | null;
   date?: string | null;
 }
@@ -573,7 +557,6 @@ export interface Employee {
   email?: string;
   occupation?: string;
   status?: string;
-  branch_code?: string | null;
 }
 
 // Same as the server's LIVE_STATUSES: only these may get new leave, attendance, assets, loans

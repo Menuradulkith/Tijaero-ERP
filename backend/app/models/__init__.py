@@ -18,11 +18,6 @@ from app.modules.customers.models import (
     CustomerCuponCodes,
     CustomerGiftVoucher,
 )
-from app.modules.customers.commission_models import (
-    CustomerAgentCommission,
-    CustomerAgentCommissionPayment,
-    CustomerAgentCommissionPaymentItem,
-)
 from app.modules.employees.models import (
     Employee,
     EmployeePayroll,
@@ -155,9 +150,6 @@ __all__ = [
     "CustomerCreditsSettleTransaction",
     "CustomerCuponCodes",
     "CustomerGiftVoucher",
-    "CustomerAgentCommission",
-    "CustomerAgentCommissionPayment",
-    "CustomerAgentCommissionPaymentItem",
     "CashbookEntryRecord",
     "Employee",
     "Product",

@@ -28,14 +28,14 @@ class ApprovalType(str, Enum):
     EXPENSE = "expense"
     LEAVE = "leave"
     REIMBURSEMENT = "reimbursement"
-    SALES_QUOTE = "sales_quote"
+    SALES_QUOTE = "sales_quote"  # old rows only: quotations no longer need an approval
     # New approval types for finance integration (Gap A2)
     JOURNAL_ENTRY = "journal_entry"
     BANK_DEPOSIT = "bank_deposit"
     PAYROLL_BATCH = "payroll_batch"
-    COMMISSION_PAYMENT = "commission_payment"
     CUSTOMER_CREDIT_SETTLEMENT = "customer_credit_settlement"
     BOM_STRUCTURE = "bom_structure"  # a product's BOM Structure
+    CUSTOMER = "customer"  # a new customer
 
 
 class ApprovalStatus(str, Enum):
@@ -281,10 +281,9 @@ class ApprovalService:
             "journal_entry": Permissions.PAYMENT_APPROVAL_APPROVE,
             "bank_deposit": Permissions.PAYMENT_APPROVAL_APPROVE,
             "payroll_batch": Permissions.PAYROLL_APPROVAL_APPROVE,
-            "commission_payment": Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE,
-            "commission_approval": Permissions.COMMISSION_APPROVAL_APPROVE,
             "sales_quote": Permissions.QUOTATION_APPROVAL_APPROVE,
             "bom_structure": Permissions.BOM_APPROVAL_APPROVE,
+            "customer": Permissions.CUSTOMER_APPROVAL_APPROVE,
         }
         return mapping.get(approval_type, Permissions.COMMON_UPDATE)
 
@@ -338,6 +337,16 @@ class ApprovalService:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You cannot approve a BOM structure you submitted. Ask another approver.",
+                )
+            return
+        if approval_type == ApprovalType.CUSTOMER.value:
+            from app.modules.customers.models import Customer
+
+            maker = db.query(Customer.submitted_by).filter(Customer.id == reference_id).scalar()
+            if approve and not getattr(user, "is_superuser", False) and maker == user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You cannot approve a customer you submitted. Ask another approver.",
                 )
             return
         if approval_type == ApprovalType.SALES_ORDER.value:
@@ -549,12 +558,6 @@ class ApprovalService:
             PurchasingOrderService(db).approve_order(
                 reference_id, approve=True, remarks=remarks, user_id=user.id
             )
-        elif approval_type == ApprovalType.SALES_QUOTE.value:
-            from app.modules.sales.quotation_service import sales_quote_service
-
-            sales_quote_service.resolve_quote_approval(
-                db, reference_id, approve=True, remarks=remarks, user_id=user.id
-            )
         elif approval_type == ApprovalType.ITEM_TRANSFER.value:
             from app.modules.warehouse.service import ItemTransferNoteService
 
@@ -577,6 +580,10 @@ class ApprovalService:
             from app.modules.products.bom_structure_service import bom_structure_service
 
             bom_structure_service.resolve_approval(db, reference_id, approval.id, True, remarks, user.id)
+        elif approval_type == ApprovalType.CUSTOMER.value:
+            from app.modules.customers.service import customer_service
+
+            customer_service.resolve_approval(db, reference_id, approval.id, True, remarks, user.id)
         else:
             approval.status = ApprovalStatus.APPROVED.value
             approval.status_changed_by = user.id
@@ -600,12 +607,6 @@ class ApprovalService:
 
             PurchasingOrderService(db).approve_order(
                 reference_id, approve=False, remarks=remarks, user_id=user.id
-            )
-        elif approval_type == ApprovalType.SALES_QUOTE.value:
-            from app.modules.sales.quotation_service import sales_quote_service
-
-            sales_quote_service.resolve_quote_approval(
-                db, reference_id, approve=False, remarks=remarks, user_id=user.id
             )
         elif approval_type == ApprovalType.ITEM_TRANSFER.value:
             from app.modules.warehouse.service import ItemTransferNoteService
@@ -646,6 +647,10 @@ class ApprovalService:
             from app.modules.products.bom_structure_service import bom_structure_service
 
             bom_structure_service.resolve_approval(db, reference_id, approval.id, False, remarks, user.id)
+        elif approval_type == ApprovalType.CUSTOMER.value:
+            from app.modules.customers.service import customer_service
+
+            customer_service.resolve_approval(db, reference_id, approval.id, False, remarks, user.id)
         else:
             approval.status = ApprovalStatus.REJECTED.value
             approval.status_changed_by = user.id

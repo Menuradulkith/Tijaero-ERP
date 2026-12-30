@@ -14,7 +14,6 @@ export interface WriteOff {
   invoice_no?: string | null;
   customer_id: number;
   customer_name?: string | null;
-  branch_code?: string | null;
   write_off_date: string;
   amount: number;
   reason: string;

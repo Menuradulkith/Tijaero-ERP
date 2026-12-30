@@ -65,24 +65,16 @@ def test_customer_logs_the_address_that_was_stored(superclient):
             "civil_status": "single", "no_of_kids": "0", "mobile_contact_number": _phone(), "customer_category": "customer",
             "tax_area": "domestic_standard", "accounting_group": "local_trade", "vat_registration_number": "VAT-QA"}
     cid = superclient.post(f"{API}/customers/", json=body).json()["id"]
-    r = superclient.put(f"{API}/customers/{cid}", json={"billing_address_line1": "12 Lake Rd", "billing_city": "Kandy",
-                                                         "payment_address": "something else"})
+    r = superclient.put(f"{API}/customers/{cid}", json={"addresses": [{
+        "address_type": "billing", "address_line1": "12 Lake Rd", "city": "Kandy",
+        "contact": {"title": "Mr", "full_name": "Sam QA", "phone": "+94771234500"}}]})
     assert r.status_code == 200, r.text
     values = _history(superclient, "customer", cid)[0]["changes"]["values"]
-    assert values["payment_address"]["new"] == r.json()["payment_address"] == "12 Lake Rd, Kandy"
+    assert values["billing_address"]["new"] == "12 Lake Rd, Kandy"
+    assert "Sam QA" in values["billing_contact"]["new"]
 
 
 def test_side_changes_are_in_the_parent_history(superclient, make_item, make_product):
-    body = {"customer_type": "business", "company_name": f"QA Co {_u()}", "customer_name": f"QA Co {_u()}",
-            "mobile_contact_number": _phone(), "customer_category": "customer", "tax_area": "domestic_standard",
-            "accounting_group": "local_trade", "vat_registration_number": "VAT-QA-1"}
-    cust = superclient.post(f"{API}/customers/", json=body)
-    assert cust.status_code == 201, cust.text
-    cc = superclient.post(f"{API}/customers/{cust.json()['id']}/contact-persons",
-                          json={"full_name": "Ann QA", "title": "Ms", "phone": _phone()})
-    assert cc.status_code == 201, cc.text
-    assert _history(superclient, "customer", cust.json()["id"])[0]["action"] == "contact_added"
-
     s = _supplier(superclient)
     item = make_item()
     c = superclient.post(f"{API}/purchasing/suppliers/{s['id']}/contact-persons",

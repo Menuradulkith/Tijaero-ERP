@@ -175,7 +175,7 @@ class TestAllocationByItem:
             customer_id=shared["customer"].id, valid_until=date.today() + timedelta(days=30),
             items=[SalesQuoteItemCreate(product_id=shared["b"].id, quantity=2, selling_price=200.0,
                                         minimum_selling_price=100.0, warrenty_month="0")]))
-        quote = svc.resolve_quote_approval(db, quote.id, approve=True, user_id=1)
+        quote = svc.mark_as_sent(db, quote.id, user_id=1)
         check = svc.check_stock_availability(db, quote.id)
         line = check["items"][0]
         assert line["available_quantity"] == 3 and line["is_sufficient"] and line["stock_status"] == "in_stock"

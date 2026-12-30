@@ -1,6 +1,6 @@
 /**
  * Side panels that firm MRP suggestions into real documents:
- * - PurchaseFirmDialog: purchase orders, one per supplier (and branch), sent for PO approval
+ * - PurchaseFirmDialog: purchase orders, one per supplier, as drafts to submit for approval
  * - ProduceFirmDialog: draft production orders
  * Quantities, suppliers, prices and dates can be adjusted before creating.
  */
@@ -48,7 +48,6 @@ export interface PurchaseFirmDialogProps {
   lines: MrpLine[];
   saving: boolean;
   onClose: () => void;
-  /** One call per branch: lines are grouped by the parent */
   onSubmit: (data: {
     expected_date: string | null;
     rows: { line: MrpLine; quantity: number; supplier_id: number; unit_price: number | null }[];
@@ -89,7 +88,7 @@ export function PurchaseFirmDialog({ open, lines, saving, onClose, onSubmit }: P
     return null;
   }, [rows]);
 
-  const supplierCount = new Set(rows.map((r) => `${r.supplier_id}:${r.line.branch_code}`)).size;
+  const supplierCount = new Set(rows.map((r) => r.supplier_id)).size;
 
   const handleSubmit = () => {
     if (saving || error) return;
@@ -116,7 +115,7 @@ export function PurchaseFirmDialog({ open, lines, saving, onClose, onSubmit }: P
       width={PANEL_WIDTH}
     >
       <Typography variant="body2" color="text.secondary">
-        One purchase order is raised per supplier and branch ({supplierCount} in total). They go through the usual purchase order approval.
+        One purchase order is raised per supplier ({supplierCount} in total). They are saved as drafts: submit each one for approval on the Purchase Orders page.
       </Typography>
       <FormSection title="Delivery" columns={3}>
         <TextField size="small" type="date" label="Expected Delivery" InputLabelProps={{ shrink: true }}
@@ -127,7 +126,6 @@ export function PurchaseFirmDialog({ open, lines, saving, onClose, onSubmit }: P
           <TableHead>
             <TableRow sx={modernTableStyles.headerRow}>
               <TableCell>Item</TableCell>
-              <TableCell>Branch</TableCell>
               <TableCell sx={{ width: 110 }}>Quantity</TableCell>
               <TableCell sx={{ width: 240 }}>Supplier</TableCell>
               <TableCell sx={{ width: 130 }}>Unit Price</TableCell>
@@ -140,7 +138,6 @@ export function PurchaseFirmDialog({ open, lines, saving, onClose, onSubmit }: P
                   <Typography variant="body2" fontWeight={600}>{mfgItemName(r.line)}</Typography>
                   <Typography variant="caption" color="text.secondary">{mfgItemCode(r.line)}{r.line.unit_of_measure ? ` · ${r.line.unit_of_measure}` : ""}</Typography>
                 </TableCell>
-                <TableCell>{r.line.branch_code}</TableCell>
                 <TableCell>
                   <TextField size="small" type="number" value={r.quantity} inputProps={{ min: 1 }}
                     onChange={(e) => update(r.key, { quantity: e.target.value })} />
@@ -251,7 +248,6 @@ export function ProduceFirmDialog({ open, lines, saving, onClose, onSubmit }: Pr
           <TableHead>
             <TableRow sx={modernTableStyles.headerRow}>
               <TableCell>Item to make</TableCell>
-              <TableCell>Branch</TableCell>
               <TableCell sx={{ width: 110 }}>Quantity</TableCell>
               <TableCell sx={{ width: 170 }}>Planned Start</TableCell>
               <TableCell sx={{ width: 170 }}>Planned End</TableCell>
@@ -264,7 +260,6 @@ export function ProduceFirmDialog({ open, lines, saving, onClose, onSubmit }: Pr
                   <Typography variant="body2" fontWeight={600}>{mfgItemName(r.line)}</Typography>
                   <Typography variant="caption" color="text.secondary">{mfgItemCode(r.line)}{r.line.unit_of_measure ? ` · ${r.line.unit_of_measure}` : ""}</Typography>
                 </TableCell>
-                <TableCell>{r.line.branch_code}</TableCell>
                 <TableCell>
                   <TextField size="small" type="number" value={r.quantity} inputProps={{ min: 1 }}
                     onChange={(e) => update(r.key, { quantity: e.target.value })} />

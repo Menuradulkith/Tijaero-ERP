@@ -8,7 +8,7 @@
  * month. A bank deposit only moves cash into the bank, so it is shown apart and
  * not counted as money out.
  */
-import React, { useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Box,
@@ -62,11 +62,10 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import { TChip, TCurrency, TPageSkeleton, TBranchFilter, fmtLKR, TSearchBar } from '@/components/tijaero';
+import { TChip, TCurrency, TPageSkeleton, fmtLKR } from '@/components/tijaero';
 import { KpiSparkCard } from '@/components/dashboard';
 import { cashbookApi, bankDepositsApi } from '../api';
 import { CashbookEntry } from '../types';
-import { useReferenceData } from '@/hooks';
 import { useCurrencyStore } from '@/state/currencyStore';
 import { daysAgoISO, displayDate, localDateISO, startOfMonthISO, todayISO } from '@/utils/formatters';
 
@@ -423,11 +422,6 @@ const surfaceCardSx = {
 export default function FinanceDashboard() {
   const navigate = useNavigate();
   const currencySymbol = useCurrencyStore((s) => s.symbol);
-  const [branchCode, setBranchCode] = useState<string | null>(null);
-
-  // Fetch reference data for branches
-  const { filteredBranches } = useReferenceData(['branches']);
-  const branches = filteredBranches || [];
 
   // This month so far (local dates), and the same days of last month.
   const today = new Date();
@@ -438,27 +432,24 @@ export default function FinanceDashboard() {
   const compareLabel = shortRange(last.from, last.to);
 
   const { data: cashbookData, isLoading: cashbookLoading, refetch: refetchCashbook } = useQuery({
-    queryKey: ['finance-dashboard-cashbook', branchCode, monthStart, todayStr],
+    queryKey: ['finance-dashboard-cashbook', monthStart, todayStr],
     queryFn: () => cashbookApi.getReport({
-      branch_code: branchCode || undefined,
       date_from: monthStart,
       date_to: todayStr,
     }),
   });
 
   const { data: lastMonthCashbook, refetch: refetchLast } = useQuery({
-    queryKey: ['finance-dashboard-cashbook-last-month', branchCode, last.from, last.to],
+    queryKey: ['finance-dashboard-cashbook-last-month', last.from, last.to],
     queryFn: () => cashbookApi.getReport({
-      branch_code: branchCode || undefined,
       date_from: last.from,
       date_to: last.to,
     }),
   });
 
   const { data: pendingDeposits, isLoading: depositsLoading, refetch: refetchDeposits } = useQuery({
-    queryKey: ['finance-dashboard-pending-deposits', branchCode],
+    queryKey: ['finance-dashboard-pending-deposits'],
     queryFn: () => bankDepositsApi.getAll({
-      branch_code: branchCode || undefined,
       verified: false,
       limit: 1000,
     }),
@@ -566,22 +557,15 @@ export default function FinanceDashboard() {
             </Typography>
           </Stack>
         </Box>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Box sx={{ width: 260 }}>
-            <TSearchBar>
-              <TBranchFilter branches={branches} value={branchCode} onChange={setBranchCode} />
-            </TSearchBar>
-          </Box>
-          <Tooltip title="Refresh Data">
-            <IconButton
-              onClick={handleRefresh}
-              color="primary"
-              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}
-            >
-              <RefreshIcon />
-            </IconButton>
-          </Tooltip>
-        </Stack>
+        <Tooltip title="Refresh Data">
+          <IconButton
+            onClick={handleRefresh}
+            color="primary"
+            sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}
+          >
+            <RefreshIcon />
+          </IconButton>
+        </Tooltip>
       </Stack>
 
       {/* KPI Cards */}

@@ -159,7 +159,6 @@ export interface EmployeeListItem {
   designation_name: string | null;
   employment_type_id: number | null;
   employment_type_name: string | null;
-  branch_code: string | null;
   date_of_joining: string | null;
   reports_to_id: number | null;
   reports_to_name: string | null;
@@ -190,7 +189,6 @@ export interface EmployeeProfile {
   department_id: number | null;
   designation_id: number | null;
   employment_type_id: number | null;
-  branch_code: string | null;
   reports_to_id: number | null;
   grade: string | null;
   work_location: string | null;
@@ -259,10 +257,9 @@ export interface Headcount {
   by_department: CountRow[];
   by_designation: CountRow[];
   by_employment_type: CountRow[];
-  by_branch: CountRow[];
   by_gender: CountRow[];
 }
-export interface UpcomingRow { employee_pk: number; employee_id: string; name: string | null; date: string; years: number; days_to_go: number; branch_code: string | null }
+export interface UpcomingRow { employee_pk: number; employee_id: string; name: string | null; date: string; years: number; days_to_go: number }
 export interface ExpiryRow { employee_pk: number; employee_id: string; name: string | null; date: string; days_left: number; doc_type?: string; title?: string }
 export interface Expiring { contracts: ExpiryRow[]; probation: ExpiryRow[]; retirements: ExpiryRow[]; documents: ExpiryRow[] }
 export interface LeaveSummary {
@@ -333,7 +330,7 @@ export const leaveAllocationApi = {
 
 export const employeeCoreApi = {
   paged: async (params: {
-    q?: string; department_id?: number; designation_id?: number; employment_type_id?: number; branch_code?: string; status?: string; missing?: EmployeeGap;
+    q?: string; department_id?: number; designation_id?: number; employment_type_id?: number; status?: string; missing?: EmployeeGap;
     sort_by?: string; order?: "asc" | "desc"; page?: number; size?: number;
   }) => (await apiClient.get<Page<EmployeeListItem>>("/employees/paged", { params: clean(params) })).data,
   get: async (id: number) => (await apiClient.get<EmployeeDetail>(`/employees/${id}`)).data,

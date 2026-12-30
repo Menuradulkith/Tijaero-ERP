@@ -33,13 +33,6 @@ export const ROUTES = {
     VIEW: (id: string | number = ':id') => `/groups/${id}`,
   },
   
-  // Branches
-  BRANCHES: {
-    LIST: '/branches',
-    CREATE: '/branches/new',
-    EDIT: (id: string | number = ':id') => `/branches/${id}/edit`,
-    VIEW: (id: string | number = ':id') => `/branches/${id}`,
-  },
   
   // Sales Module
   SALES: {
@@ -152,7 +145,6 @@ export const API_ENDPOINTS = {
   },
   USERS: '/api/v1/users',
   GROUPS: '/api/v1/groups',
-  BRANCHES: '/api/v1/branches',
   PERMISSIONS: '/api/v1/permissions',
   CUSTOMERS: '/api/v1/customers',
   PRODUCTS: '/api/v1/products',

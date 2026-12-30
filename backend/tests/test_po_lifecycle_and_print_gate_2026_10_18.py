@@ -81,7 +81,7 @@ class TestRejectedPoResubmission:
         svc.approve_order(order.id, False, remarks="wrong supplier", user_id=1)
         svc.update_order(order.id, schemas.PurchasingOrderUpdate(remarks="fixed"), updated_by=1)
         svc.approve_order(order.id, True, user_id=1)
-        assert _actions(db, order.id) == ["create", "reject", "update", "resubmit", "approve"]
+        assert _actions(db, order.id) == ["create", "submit", "reject", "update", "resubmit", "approve"]
 
     def test_pending_po_edit_does_not_create_a_new_approval(self, db, po_ctx):
         svc, order, _ = po_ctx

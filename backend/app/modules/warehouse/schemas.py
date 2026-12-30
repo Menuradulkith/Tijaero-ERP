@@ -4,6 +4,7 @@ from typing import Optional, List
 
 from app.common.base_schemas import TijaeroBaseSchema
 from app.common.enums import DocumentStatus
+from app.common.site import MAIN_SITE
 
 # Item Transfer Note Schemas
 class ItemTransferNoteBase(BaseModel):
@@ -12,7 +13,7 @@ class ItemTransferNoteBase(BaseModel):
     created_date: date
     from_location_id: int
     to_location_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
 
 class ItemTransferNoteCreate(ItemTransferNoteBase):
     approval_id: Optional[int] = None
@@ -63,7 +64,7 @@ class ItemTransferNoteItemBase(BaseModel):
     material_id: Optional[int] = None
     barcode: Optional[str] = None
     quantity: int = Field(default=1, ge=1)  # units (lots); 1 for barcode items
-    branch_code: str
+    branch_code: str = MAIN_SITE
     remark: Optional[str] = None
 
 class ItemTransferNoteLineIn(ItemTransferNoteItemBase):

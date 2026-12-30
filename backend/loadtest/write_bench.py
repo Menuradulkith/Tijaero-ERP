@@ -30,9 +30,9 @@ def build():
     db = SessionLocal()
     branch = Branch(branch_name=u("WB"), branch_code=u("WBR").upper()[:15], address="x", active=True); db.add(branch); db.flush()
     cust = Customer(customer_no=CustomerRepository().get_next_customer_no(db), title="Mr", customer_name=u("Cust"),
-        email=f"{u('c')}@example.com", payment_address="a", delivery_address="a", gender="male", civil_status="single",
+        email=f"{u('c')}@example.com", gender="male", civil_status="single",
         no_of_kids="0", mobile_contact_number="0770000000", credit_days=30, max_credit_limit=50000, left_credit_amount=50000,
-        initial_credit_amount=50000, active=True, is_customer_agent=False, date_joined=datetime.utcnow()); db.add(cust)
+        initial_credit_amount=50000, active=True, date_joined=datetime.utcnow()); db.add(cust)
     sup = Supplier(supplier_no=SupplierRepository(db).get_next_supplier_no(), company_name=u("Supp"), billing_address_line1="b",
         mobile_contact_number="0770000000", credit_days=30, max_credit_limit=1000000, active=True, date_joined=datetime.utcnow()); db.add(sup)
     cat = Category(name=u("Cat"), category_code=u("C")[:10], active=True, created_date=datetime.utcnow())

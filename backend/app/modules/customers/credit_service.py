@@ -64,7 +64,7 @@ class CustomerCreditService:
         
         # Check if customer is active
         if not customer.active:
-            errors.append("Customer account is not active")
+            errors.append(f"Customer {customer.not_active_reason()}" if customer.is_draft else "Customer account is not active")
         
         # Check customer name
         if not customer.customer_name or len(customer.customer_name.strip()) < 2:
@@ -78,13 +78,9 @@ class CustomerCreditService:
         if not customer.email or "@" not in customer.email:
             errors.append("Valid email address is required for credit sales")
         
-        # Check address (payment or delivery)
-        has_address = (
-            (customer.payment_address and len(customer.payment_address.strip()) > 5) or
-            (customer.delivery_address and len(customer.delivery_address.strip()) > 5)
-        )
+        has_address = any(len(a.text) > 5 for a in customer.addresses)
         if not has_address:
-            errors.append("Customer must have a valid payment or delivery address for credit sales")
+            errors.append("Customer must have a valid address for credit sales")
         
         # Warnings for missing optional info
         if not customer.id_card_number:

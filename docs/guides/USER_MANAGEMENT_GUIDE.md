@@ -85,7 +85,7 @@ python scripts/init_permissions.py
 
 ```bash
 cd backend
-python scripts/create_user_with_branch.py
+python scripts/create_user.py
 ```
 
 Follow the prompts:
@@ -220,7 +220,7 @@ def create_customer(...):
 
 ```bash
 cd backend
-python scripts/create_user_with_branch.py
+python scripts/create_user.py
 ```
 
 Input:
@@ -238,7 +238,7 @@ Input:
 
 ```bash
 cd backend
-python scripts/create_user_with_branch.py
+python scripts/create_user.py
 ```
 
 Input:
@@ -256,7 +256,7 @@ Input:
 
 ```bash
 cd backend
-python scripts/create_user_with_branch.py
+python scripts/create_user.py
 ```
 
 Input:

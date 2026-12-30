@@ -15,7 +15,7 @@ python scripts/init_permissions.py
 
 ```bash
 cd backend
-python scripts/create_user_with_branch.py
+python scripts/create_user.py
 ```
 
 Follow prompts to create user with:
@@ -97,7 +97,7 @@ DELETE /api/v1/branches/{id}  # Delete
 
 ```
 1. Superadmin creates branch → "Downtown Branch"
-2. Run: python scripts/create_user_with_branch.py
+2. Run: python scripts/create_user.py
 3. Create Branch Manager → john.manager
 4. Branch Manager logs in
 5. Branch Manager creates staff users via API
@@ -106,7 +106,7 @@ DELETE /api/v1/branches/{id}  # Delete
 ### Scenario 2: Add Sales Staff
 
 ```
-1. Run: python scripts/create_user_with_branch.py
+1. Run: python scripts/create_user.py
 2. Select "Sales Staff" role
 3. User can now handle customers and sales
 ```

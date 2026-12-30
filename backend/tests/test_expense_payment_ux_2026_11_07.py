@@ -27,7 +27,7 @@ def test_cash_payment_refused_when_till_is_short(db, superclient, make_branch):
     r = superclient.post(f"{F}/expenses/{eid}/process-payment", json={"payment_method": "cash"})
     assert r.status_code == 400, r.text
     assert r.json()["detail"] == (
-        f"Only Rs. 0.00 cash at {branch.branch_code}. Pay by bank, or deposit cash first."
+        "Only Rs. 0.00 cash on hand. Pay by bank, or deposit cash first."
     )
     # nothing paid
     assert superclient.get(f"{F}/expenses/{eid}").json()["status"] == "approved"

@@ -3,6 +3,7 @@ from typing import Annotated, Literal, Optional, List
 from datetime import date, datetime
 
 from app.core.money import MAX_MONEY as _CORE_MAX_MONEY
+from app.common.site import MAIN_SITE
 
 INT4_MAX = 2_147_483_647
 MAX_MONEY = float(_CORE_MAX_MONEY)  # 999,999,999.99 — the shared cap in app.core.money
@@ -86,15 +87,9 @@ class InvoiceBase(BaseModel):
     # Lenient: shared with the Invoice response so a legacy row never 500s a list.
     # Every constrained input field is re-declared strictly on InvoiceCreate.
     invoice_no: Optional[str] = None  # Auto-generated on server
-    branch_code: str
+    branch_code: str = MAIN_SITE
     customer_id: int
     sale_rep_id: Optional[int] = None  # NULL for orders converted from a quotation without a rep
-    customer_agent_id: Optional[int] = None
-    # Agent commission assigned on the sales order. When provided these take
-    # precedence over the agent's default profile rate so the commission entry
-    # reflects exactly what was assigned on the order.
-    agent_commission_rate: Optional[float] = None
-    agent_commission_amount: Optional[float] = None
     payment_method: str
     cash_amount: float = 0
     card_visa_amount: float = 0
@@ -141,12 +136,9 @@ class VoucherRedemptionItem(BaseModel):
     amount_to_redeem: Annotated[float, BeforeValidator(_json_number), Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)]
 
 class InvoiceCreate(InvoiceBase):
-    branch_code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    branch_code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] = MAIN_SITE
     customer_id: Id
     sale_rep_id: OptId = None  # SAL-24: ignored - the logged-in user is always booked as the rep
-    customer_agent_id: OptId = None
-    agent_commission_rate: OptPercent100 = None
-    agent_commission_amount: OptMoney = None
     payment_method: PaymentMethod
     cash_amount: Money = 0
     card_visa_amount: Money = 0
@@ -199,7 +191,6 @@ class InvoiceUpdate(BaseModel):
 class Invoice(InvoiceBase):
     approval_id: Optional[int] = None  # the approver queue entry (use it to approve/reject centrally)
     id: int
-    customer_agent_id: Optional[int] = None
     customer_advance_payments_id: Optional[int] = None
     created_date: date
     created_date_time: datetime
@@ -287,7 +278,7 @@ class SaleReturnItemBase(BaseModel):
     barcode: str
     return_price: float
     sold_price: float
-    branch_code: str
+    branch_code: str = MAIN_SITE
     invoice_item_id: Optional[int] = None
     product_id: Optional[int] = None
     quantity: int = 1
@@ -296,7 +287,7 @@ class SaleReturnItemBase(BaseModel):
 
 class SaleReturnItemCreate(SaleReturnItemBase):
     barcode: str = Field(..., max_length=200)
-    branch_code: str = Field(..., max_length=200)
+    branch_code: str = Field(MAIN_SITE, max_length=200)
     condition: str = Field(default="good", max_length=50)
     return_price: Money
     sold_price: Money
@@ -317,7 +308,7 @@ class SaleReturnBase(BaseModel):
     # Lenient: shared with the SaleReturn response (a legacy over-long remark must
     # not 500 GET /sales/returns/). Input rules are on SaleReturnCreate/Update.
     sale_return_no: Optional[str] = None  # Auto-generated on server
-    branch_code: str
+    branch_code: str = MAIN_SITE
     invoice_id: int
     good_received_locations_id: int
     payment_method: str  # cash, bank_transfer, credit_note, cheque
@@ -325,7 +316,7 @@ class SaleReturnBase(BaseModel):
     return_reason: Optional[str] = None  # defective, wrong_item, customer_changed_mind, damaged, other
 
 class SaleReturnCreate(SaleReturnBase):
-    branch_code: str = Field(..., max_length=200)
+    branch_code: str = Field(MAIN_SITE, max_length=200)
     invoice_id: Id
     good_received_locations_id: Id
     payment_method: str = Field(..., max_length=30)
@@ -453,7 +444,7 @@ class PendingBankTransfer(BaseModel):
     invoice_no: str
     customer_id: int
     customer_name: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     bank_transfer_amount: float
     bank_transfer_ref: Optional[str] = None
     bank_name: Optional[str] = None

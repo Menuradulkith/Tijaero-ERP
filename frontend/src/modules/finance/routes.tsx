@@ -35,8 +35,6 @@ import BankReconciliationPage from "./pages/BankReconciliationPage";
 import CostCenterProfitPage from "./pages/CostCenterProfitPage";
 import RecurringJournalsPage from "./pages/RecurringJournalsPage";
 import FixedAssetsPage from "./pages/FixedAssetsPage";
-import CommissionPaymentsPage from "./pages/CommissionPaymentsPage";
-import CommissionPaymentApprovalsPage from "./pages/CommissionPaymentApprovalsPage";
 import SupplierPaymentReportPage from "./pages/SupplierPaymentReportPage";
 import CustomerPaymentReportPage from "./pages/CustomerPaymentReportPage";
 import PettyCashPage from "./pages/PettyCashPage";
@@ -73,13 +71,9 @@ export default function FinanceRoutes() {
       <Route path="approvals/payment-approvals" element={<ProtectedRoute resource="payment_approvals" action="view"><PaymentApprovalsPage /></ProtectedRoute>} />
       <Route path="approvals/expense-approvals" element={<ProtectedRoute resource="expense_approvals" action="view"><ExpenseApprovalsPage /></ProtectedRoute>} />
       <Route path="approvals/bank-transfer-verify" element={<ProtectedRoute resource="bank_transfer_verify" action="view"><BankTransferVerifyPage /></ProtectedRoute>} />
-      <Route path="approvals/commission-payment-approvals" element={<ProtectedRoute resource="commission_payment_approvals" action="view"><CommissionPaymentApprovalsPage /></ProtectedRoute>} />
       {/* Legacy routes for backward compatibility */}
       <Route path="bank-transfer-verify" element={<ProtectedRoute resource="bank_transfer_verify" action="view"><BankTransferVerifyPage /></ProtectedRoute>} />
       <Route path="payment-approvals" element={<ProtectedRoute resource="payment_approvals" action="view"><PaymentApprovalsPage /></ProtectedRoute>} />
-      {/* Commission Payments */}
-      <Route path="commission-payments" element={<ProtectedRoute resource="commission_payments" action="view"><CommissionPaymentsPage /></ProtectedRoute>} />
-      <Route path="commission-payment-approvals" element={<ProtectedRoute resource="commission_payment_approvals" action="view"><CommissionPaymentApprovalsPage /></ProtectedRoute>} />
       {/* Petty Cash & Payment Vouchers */}
       <Route path="petty-cash" element={<ProtectedRoute resource="cashbook" action="view"><PettyCashPage /></ProtectedRoute>} />
       <Route path="payment-vouchers" element={<ProtectedRoute resource="payment_vouchers" action="view"><PaymentVouchersPage /></ProtectedRoute>} />

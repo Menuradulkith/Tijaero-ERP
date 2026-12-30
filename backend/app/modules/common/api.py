@@ -62,8 +62,8 @@ def _may_include(user: User, name: str) -> bool:
 @router.get("/reference-data", response_model=schemas.ReferenceDataResponse)
 def get_reference_data(
     include: str = Query(
-        "branches",
-        description="Comma-separated list of data to include: branches,categories,brands,locations,products,countries,currencies,suppliers,customers,employees,sales_stock",
+        "locations",
+        description="Comma-separated list of data to include: categories,brands,locations,products,countries,currencies,suppliers,customers,employees,sales_stock",
     ),
     products_limit: int = Query(
         500, ge=1, le=2000, description="Max products to return"
@@ -78,15 +78,6 @@ def get_reference_data(
     requested = [i.strip().lower() for i in include.split(",")]
     includes = [i for i in requested if _may_include(current_user, i)]
     result = {i: [] for i in requested if i in REFERENCE_DATA_ACCESS and i not in includes}
-
-    if "branches" in includes:
-        from app.modules.branches.service import branch_service
-
-        branches = branch_service.get_all_branches(db, skip=0, limit=100)
-        result["branches"] = [
-            {"id": b.id, "branch_code": b.branch_code, "branch_name": b.branch_name}
-            for b in branches
-        ]
 
     if "categories" in includes:
         from app.modules.products.service import category_service
@@ -108,7 +99,7 @@ def get_reference_data(
         location_service = service.LocationService(db)
         locations = location_service.get_all()
         result["locations"] = [
-            {"id": l.id, "name": l.name, "branch_code": l.branch_code}
+            {"id": l.id, "name": l.name}
             for l in locations
         ]
 
@@ -212,6 +203,12 @@ def get_reference_data(
                 "customer_name": c.customer_name,
                 "customer_type": c.customer_type,
                 "company_name": c.company_name,
+                "active": c.active,
+                "is_draft": c.is_draft,
+                "pending_approval": c.pending_approval,
+                # defaults for a new quotation
+                "credit_days": c.credit_days,
+                "shipment_method": c.shipment_method,
             }
             for c in customers
         ]
@@ -286,7 +283,6 @@ ACTIVITY_LOG_ENTITY_TYPES: Dict[str, tuple] = {
     "cash_flow_statement": (P.CASH_FLOW_VIEW, "CashFlowStatement"),
     "credit_settlement": (P.SUPPLIER_PAYMENT_VIEW, None),
     "credit_payment": (P.CREDIT_PAYMENT_VIEW, "CreditPayments"),
-    "commission_payment": (P.COMMISSION_PAYMENT_VIEW, None),
     "supplier_payment": (P.SUPPLIER_PAYMENT_VIEW, "SupplierPayment"),
     "supplier_advance": (P.SUPPLIER_ADVANCE_VIEW, None),
     "supplier_advance_application": (P.SUPPLIER_ADVANCE_VIEW, None),
@@ -300,7 +296,6 @@ ACTIVITY_LOG_ENTITY_TYPES: Dict[str, tuple] = {
     "customer_advance_payment": (P.CUSTOMER_ADVANCE_VIEW, "CustomerAdvancePayments"),
     "customer_credit_note": (P.CREDIT_NOTE_VIEW, "CustomerCreditNotes"),
     "user": (P.USER_VIEW, None),
-    "branch": (P.BRANCH_VIEW, None),
     "group": (P.GROUP_VIEW, None),
 }
 
@@ -742,14 +737,12 @@ def approve_request(
                 required_perm = Permissions.PAYMENT_APPROVAL_APPROVE
             elif approval_type == "payroll_batch":
                 required_perm = Permissions.PAYROLL_APPROVAL_APPROVE
-            elif approval_type == "commission_payment":
-                required_perm = Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE
-            elif approval_type == "commission_approval":
-                required_perm = Permissions.COMMISSION_APPROVAL_APPROVE
             elif approval_type == "sales_quote":
                 required_perm = Permissions.QUOTATION_APPROVAL_APPROVE
             elif approval_type == "bom_structure":
                 required_perm = Permissions.BOM_APPROVAL_APPROVE
+            elif approval_type == "customer":
+                required_perm = Permissions.CUSTOMER_APPROVAL_APPROVE
 
     # Check permission (allow if user has the specific permission OR the general common:update)
     if not (
@@ -859,14 +852,12 @@ def reject_request(
                 required_perm = Permissions.PAYMENT_APPROVAL_APPROVE
             elif approval_type == "payroll_batch":
                 required_perm = Permissions.PAYROLL_APPROVAL_APPROVE
-            elif approval_type == "commission_payment":
-                required_perm = Permissions.COMMISSION_PAYMENT_APPROVAL_APPROVE
-            elif approval_type == "commission_approval":
-                required_perm = Permissions.COMMISSION_APPROVAL_APPROVE
             elif approval_type == "sales_quote":
                 required_perm = Permissions.QUOTATION_APPROVAL_APPROVE
             elif approval_type == "bom_structure":
                 required_perm = Permissions.BOM_APPROVAL_APPROVE
+            elif approval_type == "customer":
+                required_perm = Permissions.CUSTOMER_APPROVAL_APPROVE
 
     # Check permission (allow if user has the specific permission OR the general common:update)
     if not (

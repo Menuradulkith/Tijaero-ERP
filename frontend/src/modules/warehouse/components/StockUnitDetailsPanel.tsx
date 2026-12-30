@@ -283,10 +283,10 @@ export default function StockUnitDetailsPanel({
                 </Grid>
                 <Grid item xs={6}>
                   <Typography variant="caption" color="text.secondary">
-                    Branch
+                    Location
                   </Typography>
                   <Typography variant="body2" fontWeight={500}>
-                    {stock.branch_code}
+                    {stock.location_name || "N/A"}
                   </Typography>
                 </Grid>
                 <Grid item xs={6}>
@@ -419,14 +419,6 @@ export default function StockUnitDetailsPanel({
                           {evt.extra.location && (
                             <TChip
                               label={`Location: ${evt.extra.location}`}
-                              size="small"
-                              variant="outlined"
-                              sx={{ height: 20, fontSize: "0.65rem" }}
-                            />
-                          )}
-                          {evt.extra.branch && (
-                            <TChip
-                              label={`Branch: ${evt.extra.branch}`}
                               size="small"
                               variant="outlined"
                               sx={{ height: 20, fontSize: "0.65rem" }}

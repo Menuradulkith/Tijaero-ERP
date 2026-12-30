@@ -2,7 +2,7 @@
  * Purchasing Dashboard — modernized.
  *
  * Inspired by SAP Ariba, Odoo Purchase and Zoho Inventory:
- * - Header with branch filter and refresh
+ * - Header with refresh
  * - KPI cards with inline sparklines and trend deltas
  * - Combined PO count + spending chart (last 7 days / 6 months)
  * - PO status donut + Payment-method donut
@@ -12,7 +12,7 @@
  * All data sourced from `/purchasing/statistics`.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -59,8 +59,7 @@ import {
   KpiSparkCard,
   type BreakdownSlice,
 } from "@/components/dashboard";
-import { fmtLKR, TPageSkeleton, TStatusChip, TSearchBar, TBranchFilter } from "@/components/tijaero";
-import { useReferenceData, BranchRef } from "@/hooks";
+import { fmtLKR, TPageSkeleton, TStatusChip } from "@/components/tijaero";
 import { purchasingStatsApi } from "@/modules/purchasing/api";
 import { useCurrencyStore } from "@/state/currencyStore";
 
@@ -68,21 +67,10 @@ export default function PurchasingDashboard() {
   const navigate = useNavigate();
   const theme = useTheme();
   const currencySymbol = useCurrencyStore((s) => s.symbol);
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
-
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = (filteredBranches as BranchRef[]) || [];
-
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) setFilterBranch(defaultBranchCode);
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   const { data: stats, isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey: ["purchasing-statistics", filterBranch],
-    queryFn: () => purchasingStatsApi.getStatistics(filterBranch || undefined),
-    enabled: branchResolved,
+    queryKey: ["purchasing-statistics"],
+    queryFn: () => purchasingStatsApi.getStatistics(),
     placeholderData: (prev) => prev,
   });
 
@@ -139,9 +127,6 @@ export default function PurchasingDashboard() {
 
   if (isLoading || !stats) return <TPageSkeleton variant="dashboard" />;
 
-  const branchName =
-    filterBranch && branches.find((b) => b.branch_code === filterBranch)?.branch_name;
-
   return (
     <Box
       sx={(theme) => ({
@@ -163,16 +148,8 @@ export default function PurchasingDashboard() {
       >
         <Box>
           <Typography variant="h5" fontWeight={700}>Purchasing Dashboard</Typography>
-          {branchName && (
-            <Typography variant="caption" color="text.secondary">{branchName}</Typography>
-          )}
         </Box>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-          <Box sx={{ width: 260 }}>
-            <TSearchBar>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} />
-            </TSearchBar>
-          </Box>
           <Tooltip title="Refresh">
             <IconButton size="small" onClick={() => refetch()} disabled={isFetching}
               sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}>

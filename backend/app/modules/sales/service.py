@@ -18,6 +18,7 @@ from app.common.audit import log_audit, diff_changes
 from app.common.enums import DocumentStatus, PaymentStatus, StockStatus
 from decimal import Decimal, ROUND_HALF_UP
 from app.core.money import money, line_amounts
+from app.common.site import MAIN_SITE, doc_prefix
 
 # M7: an order may not be worth more than this (fits every column that stores a total, e.g. cashbook numeric(15,2))
 MAX_ORDER_TOTAL = Decimal("100000000000.00")
@@ -70,8 +71,8 @@ class SalesService:
     def _get_next_invoice_number(self, db: Session, branch_code: str = None) -> str:
         """Generate next Invoice number: INV-BranchCode-YYXXXXXX with advisory lock"""
         year_yy = str(tz.year())[-2:]
-        branch_code = branch_code or "HQ"
-        prefix = f"INV-{branch_code}-{year_yy}"
+        branch_code = branch_code or MAIN_SITE
+        prefix = f"{doc_prefix('INV', branch_code)}-{year_yy}"
         return next_document_number(db, Invoice.invoice_no, prefix)
     
     def _get_next_sale_return_number(self, db: Session, branch_code: str = None) -> str:
@@ -79,9 +80,9 @@ class SalesService:
         year_yy = str(tz.year())[-2:]
         
         # Extract branch code with default
-        branch_code = branch_code or "HQ"
+        branch_code = branch_code or MAIN_SITE
         
-        prefix = f"SRN-{branch_code}-{year_yy}"
+        prefix = f"{doc_prefix('SRN', branch_code)}-{year_yy}"
         return next_document_number(db, SaleReturn.sale_return_no, prefix)
     
     def get_all_invoices(self, db: Session, skip: int = 0, limit: int = 100, branch_codes: Optional[List[str]] = None):
@@ -160,6 +161,8 @@ class SalesService:
         if status:
             if status == "pending":
                 query = query.filter(Invoice.approval == False, Invoice.approval_status.in_([DocumentStatus.PENDING, None]))
+            elif status == "draft":
+                query = query.filter(Invoice.approval_status == DocumentStatus.DRAFT)
             elif status == "approved":
                 query = query.filter(Invoice.approval == True)
             elif status == "completed":
@@ -609,18 +612,9 @@ class SalesService:
         if not customer.active:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Customer '{customer.customer_name}' is inactive. Please reactivate the customer before creating an invoice."
+                detail=f"Customer '{customer.customer_name}' {customer.not_active_reason()} before creating an invoice."
             )
 
-        # ── Validate customer agent is active (if provided) ──
-        customer_agent_id = getattr(invoice_data, 'customer_agent_id', None)
-        if customer_agent_id:
-            agent = db.query(Customer).filter(Customer.id == customer_agent_id).first()
-            if agent and not agent.active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Customer agent '{agent.customer_name}' is inactive. Please reactivate the agent before creating an invoice."
-                )
 
         # ── Validate all products are active ──
         from app.modules.products.models import Product
@@ -770,6 +764,17 @@ class SalesService:
         elif discount_amount_input > 0 and after_coupon > 0:
             invoice_discount_percent = (discount_amount_input / after_coupon * 100)
         
+        # Sales orders are not made from quotations; only older ones already being processed (`approval`) can
+        # still get one, and not once they expired.
+        if getattr(invoice_data, 'source_quote_id', None):
+            from app.modules.sales.quotation_models import SalesQuote, QuoteStatus
+            source_quote = db.query(SalesQuote).filter(SalesQuote.id == invoice_data.source_quote_id).first()
+            if source_quote and not source_quote.approval:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail=f"A sales order can't be created from quotation {source_quote.quote_no}.")
+            if source_quote and (source_quote.status == QuoteStatus.EXPIRED.value or source_quote.is_due_to_expire(tz.today())):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=source_quote.expired_message())
+
         # Validate all products are available in sales stock before creating invoice
         from app.modules.products.repository import minimum_price_repository
         for item_data in invoice_data.items:
@@ -1070,7 +1075,6 @@ class SalesService:
             'cupon_id', 'cupon_amount',  # We'll set these explicitly below
             'gift_voucher_id', 'gift_voucher_amount',  # We'll handle voucher separately
             'voucher_redemptions',  # Array field - not stored in Invoice table
-            'agent_commission_rate', 'agent_commission_amount',  # Drive the commission entry, not Invoice columns
             'credit_terms', 'override_credit_validation', 'customer_advance_amount'
         })
         
@@ -1171,9 +1175,9 @@ class SalesService:
             change_due = overpaid
 
         if is_credit_payment:
-            # Credit payment - needs approval, unpaid until settled
+            # Credit payment - a draft until it is submitted for approval (submit_invoice), unpaid until settled
             invoice_dict['approval'] = False
-            invoice_dict['approval_status'] = "pending_approval"
+            invoice_dict['approval_status'] = DocumentStatus.DRAFT.value
             # Convention (same as cash orders): grand_total is already NET of
             # voucher / credit note / advance, so paid_amount counts only the
             # tenders received against it => paid + balance_due == grand_total.
@@ -1472,7 +1476,7 @@ class SalesService:
                     # Cash/Card/Cheque orders - mark as sold immediately
                     unit.status = StockStatus.SOLD
                     unit.is_active = False
-                elif invoice_dict['approval_status'] in [DocumentStatus.PENDING_APPROVAL, 'pending_bank_verification']:
+                elif invoice_dict['approval_status'] in [DocumentStatus.DRAFT, DocumentStatus.PENDING_APPROVAL, 'pending_bank_verification']:
                     # Credit orders or bank transfers - reserve stock until approved/verified
                     unit.status = StockStatus.RESERVED
             
@@ -1529,35 +1533,8 @@ class SalesService:
                         )
                         db.add(barcode_link)
         
-        # Create approval record for credit sales orders
         if is_credit_payment:
-            approval_remarks = f"Credit sales order pending approval. Amount: Rs. {grand_total:,.2f}"
-            if credit_validation:
-                warnings = []
-                if credit_validation.get("will_exceed_limit"):
-                    warnings.append(
-                        f"Credit limit exceeded by Rs. {credit_validation.get('excess_amount', 0):,.2f}"
-                    )
-                if credit_validation.get("overdue_count", 0) > 0:
-                    warnings.append(
-                        f"{credit_validation.get('overdue_count')} overdue invoice(s)"
-                    )
-                if warnings:
-                    approval_remarks = f"{approval_remarks} | Warning: " + "; ".join(warnings)
-            if credit_override_note:
-                approval_remarks = f"{approval_remarks} | Warning: {credit_override_note}"
-            approval_record = approval_service.create_approval_request(
-                db=db,
-                approval_type=ApprovalType.SALES_ORDER,
-                reference_id=invoice.id,
-                reference_no=invoice.invoice_no,
-                branch_code=invoice.branch_code,
-                requested_by=user_id,
-                remarks=approval_remarks,
-                approval_group="sales_approvers"
-            )
-            invoice.approval_id = approval_record.id
-            # the pending order already counts as exposure: keep left_credit_amount in step
+            # the unapproved order already counts as exposure: keep left_credit_amount in step
             db.flush()
             customer_credit_service.refresh_customer_left_credit(db, invoice.customer_id)
 
@@ -1736,64 +1713,6 @@ class SalesService:
                 voucher.claimed_invoice_no = invoice_data.invoice_no
         
         # =================================================================
-        # Auto-create commission from the sales order (Scenario 17)
-        #
-        # The agent commission entry is owned by the sales order: the agent is
-        # assigned here, so the commission is generated here too. The rate/amount
-        # assigned on the order win; otherwise we fall back to the agent's default
-        # profile rate. The entry is created whenever an agent is assigned and a
-        # positive commission results, and always starts 'pending' (approval gate).
-        # =================================================================
-        customer_agent_id = getattr(invoice_data, 'customer_agent_id', None)
-        if customer_agent_id:
-            from app.modules.customers.models import Customer as CustomerModel
-            agent = db.query(CustomerModel).filter(
-                CustomerModel.id == customer_agent_id,
-                CustomerModel.is_customer_agent == True
-            ).first()
-
-            if agent:
-                from app.modules.customers.commission_models import CustomerAgentCommission as CommissionModel
-
-                order_rate = getattr(invoice_data, 'agent_commission_rate', None)
-                order_amount = getattr(invoice_data, 'agent_commission_amount', None)
-
-                # Effective rate: order-assigned rate wins, else agent default.
-                effective_rate = None
-                if order_rate is not None:
-                    effective_rate = Decimal(str(order_rate))
-                elif agent.commission_rate:
-                    effective_rate = Decimal(str(agent.commission_rate))
-
-                # Resolve the commission amount + type from the order assignment.
-                if order_amount is not None and Decimal(str(order_amount)) > 0:
-                    commission_type = "AMOUNT"
-                    commission_amount = Decimal(str(order_amount))
-                    commission_rate = effective_rate  # informational, may be None
-                elif effective_rate is not None and effective_rate > 0:
-                    commission_type = "PERCENT"
-                    commission_rate = effective_rate
-                    commission_amount = Decimal(str(grand_total)) * (commission_rate / Decimal("100"))
-                else:
-                    commission_type = None
-                    commission_rate = None
-                    commission_amount = Decimal("0")
-
-                if commission_amount > 0:
-                    commission = CommissionModel(
-                        invoice_id=invoice.id,
-                        customer_agent_id=customer_agent_id,
-                        represented_customer_id=invoice_data.customer_id,
-                        invoice_amount=grand_total,
-                        commission_type=commission_type,
-                        commission_rate=commission_rate,
-                        commission_amount=commission_amount,
-                        status=DocumentStatus.PENDING,
-                    )
-                    db.add(commission)
-
-        
-        # =================================================================
         # Scenario 30: Auto-post to General Ledger for paid invoices
         # Cash/Card/Cheque invoices are auto-approved → post immediately
         # Credit/Bank Transfer invoices → post on approval/verification
@@ -1847,7 +1766,6 @@ class SalesService:
                 if linked_quote and linked_quote.status not in [
                     QStatus.SO_CREATED.value,
                     QStatus.COMPLETED.value,
-                    QStatus.CANCELLED.value,
                 ]:
                     linked_quote.status = QStatus.SO_CREATED.value
             except Exception as e:
@@ -1860,7 +1778,7 @@ class SalesService:
             action="create",
             entity_type="sales_order",
             entity_id=invoice.id,
-            changes={"invoice_no": invoice.invoice_no, "status": str(invoice.status)},
+            changes={"invoice_no": invoice.invoice_no, "status": str(invoice.status), **({"note": credit_override_note} if credit_override_note else {})},
         )
 
         db.commit()
@@ -2062,18 +1980,9 @@ class SalesService:
             if customer and not customer.active:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Customer '{customer.customer_name}' is inactive. Please reactivate the customer before updating the invoice."
+                    detail=f"Customer '{customer.customer_name}' {customer.not_active_reason()} before updating the invoice."
                 )
 
-        # ── Validate customer agent is active (if agent is being changed) ──
-        if 'customer_agent_id' in update_data_raw and update_data_raw['customer_agent_id']:
-            from app.modules.customers.models import Customer as CustomerModel
-            agent = db.query(CustomerModel).filter(CustomerModel.id == update_data_raw['customer_agent_id']).first()
-            if agent and not agent.active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Customer agent '{agent.customer_name}' is inactive. Please reactivate the agent before updating the invoice."
-                )
 
         # ── Validate products are active (if items are being changed) ──
         if invoice_data.items is not None:
@@ -2099,7 +2008,7 @@ class SalesService:
         # Block manual approval via update_invoice - must use Approval Dashboard
         update_data = invoice_data.model_dump(exclude_unset=True, exclude={'items'})
         before_header_values = {field: getattr(invoice, field, None) for field in update_data}
-        if update_data.get('approval_status') == DocumentStatus.COMPLETED and invoice.approval_status == DocumentStatus.PENDING_APPROVAL:
+        if update_data.get('approval_status') not in (None, invoice.approval_status) and invoice.approval_status in (DocumentStatus.DRAFT, DocumentStatus.PENDING_APPROVAL):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Sales orders cannot be manually approved. Please use the Approval Dashboard."
@@ -2124,7 +2033,7 @@ class SalesService:
                 # e.g. a bank transfer awaiting verification: its payment was recorded for the old total
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Items can only be changed while the order is waiting for approval (current status: {invoice.approval_status}).",
+                    detail=f"Items can only be changed before the order is approved (current status: {invoice.approval_status}).",
                 )
             # First, restore stock for existing items (lock rows to prevent concurrent modification)
             existing_items = db.query(InvoiceItems).filter(InvoiceItems.invoice_id == invoice_id).all()
@@ -2170,9 +2079,11 @@ class SalesService:
             is_credit_payment = payment_method == "credit"
             
             if is_credit_payment:
-                # Credit payment - requires approval
+                # Credit payment - requires approval (a draft still has to be submitted)
                 update_data['approval'] = False
-                update_data['approval_status'] = DocumentStatus.PENDING_APPROVAL
+                update_data['approval_status'] = (
+                    DocumentStatus.DRAFT if invoice.approval_status == DocumentStatus.DRAFT else DocumentStatus.PENDING_APPROVAL
+                )
             else:
                 # Cash/Card/Cheque/Bank - auto-approved and completed
                 update_data['approval'] = True
@@ -2319,8 +2230,7 @@ class SalesService:
 
         Called when an invoice is cancelled or deleted so the customer does
         not permanently lose gift-voucher money, coupon allowance or applied
-        advance balance — and so no agent commission stays payable for a sale
-        that never happened. Runs inside the caller's transaction (no commit).
+        advance balance. Runs inside the caller's transaction (no commit).
         """
         from dateutil.relativedelta import relativedelta
         from app.modules.customers.models import (
@@ -2330,7 +2240,6 @@ class SalesService:
             CouponUsage,
             CustomerAdvancePayments,
         )
-        from app.modules.customers.commission_models import CustomerAgentCommission
 
         # ── 1. Gift vouchers: restore balance, re-activate, drop usage rows ──
         voucher_usages = db.query(VoucherUsage).filter(
@@ -2420,30 +2329,6 @@ class SalesService:
                     invoice.invoice_no,
                 )
 
-        # ── 4. Agent commissions: never leave one payable for a dead sale ──
-        commissions = db.query(CustomerAgentCommission).filter(
-            CustomerAgentCommission.invoice_id == invoice.id
-        ).all()
-        for commission in commissions:
-            if commission.status == "paid":
-                if for_delete:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=(
-                            "This invoice has a PAID agent commission and cannot be "
-                            "deleted. Recover the commission first."
-                        ),
-                    )
-                logger.warning(
-                    "Invoice %s cancelled but its agent commission %s is already paid; "
-                    "manual recovery required.",
-                    invoice.invoice_no, commission.id,
-                )
-            elif for_delete:
-                db.delete(commission)
-            else:
-                commission.status = "cancelled"
-
     @staticmethod
     def _lock_approval_first(db: Session, invoice_id: int) -> None:
         """Lock order is always approval row -> invoice row (the approval endpoints
@@ -2528,7 +2413,7 @@ class SalesService:
             )
         
         # Give back everything the order consumed (vouchers, coupon allowance,
-        # advance balance) and drop its pending commissions before deleting.
+        # advance balance) before deleting.
         self._release_invoice_instruments(db, invoice, for_delete=True)
         
         # Restore sales stock for items that were sold (lock rows to prevent concurrent modification)
@@ -2578,6 +2463,49 @@ class SalesService:
 
         db.commit()
         return {"message": "Invoice deleted successfully and stock restored"}
+
+    def submit_invoice(self, db: Session, invoice_id: int, user_id: int) -> Invoice:
+        """Send a draft credit order for approval."""
+        from app.modules.customers.credit_service import customer_credit_service
+        from app.modules.customers.models import Customer
+
+        invoice = db.query(Invoice).filter(Invoice.id == invoice_id).with_for_update().first()
+        if not invoice:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+        self._assert_branch_access(db, user_id, invoice.branch_code)
+        if invoice.approval_status != DocumentStatus.DRAFT:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Only a draft order can be submitted for approval (this order is '{invoice.approval_status}').")
+        customer = db.query(Customer).filter(Customer.id == invoice.customer_id).first()
+        if customer and not customer.active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Customer '{customer.customer_name}' {customer.not_active_reason()} before submitting the order.")
+        remarks = f"Credit sales order pending approval. Amount: Rs. {invoice.grand_total:,.2f}"
+        if customer:  # what the approver should know about the customer's credit, as it is now
+            warnings = []
+            excess = customer_credit_service._calculate_outstanding_credit(db, customer.id) - Decimal(str(customer.max_credit_limit or 0))
+            if excess > 0:
+                warnings.append(f"Credit limit exceeded by Rs. {excess:,.2f}")
+            overdue = len(customer_credit_service._get_overdue_invoices(db, customer.id, customer.credit_days or 0))
+            if overdue:
+                warnings.append(f"{overdue} overdue invoice(s)")
+            if warnings:
+                remarks += " | Warning: " + "; ".join(warnings)
+        invoice.approval_id = approval_service.create_approval_request(
+            db=db,
+            approval_type=ApprovalType.SALES_ORDER,
+            reference_id=invoice.id,
+            reference_no=invoice.invoice_no,
+            branch_code=invoice.branch_code,
+            requested_by=user_id,
+            remarks=remarks,
+            approval_group="sales_approvers",
+        ).id
+        invoice.approval_status = DocumentStatus.PENDING_APPROVAL
+        log_audit(db, user_id=user_id or 0, action="submit", entity_type="sales_order", entity_id=invoice.id,
+                  changes={"status": DocumentStatus.PENDING_APPROVAL.value})
+        db.commit()
+        return repository.sales_repository.get_by_id(db, invoice.id)
 
     def approve_invoice(self, db: Session, invoice_id: int, user_id: int):
         """
@@ -2836,8 +2764,7 @@ class SalesService:
                 )
         
         # Give back everything the order consumed: gift vouchers, coupon
-        # allowance and applied advance balance — and cancel its pending
-        # agent commissions so nothing stays payable for a dead sale.
+        # allowance and applied advance balance.
         self._release_invoice_instruments(db, invoice, user_id=user_id)
         # H10: the order's pending bank deposit dies with it
         self._void_pending_bank_deposits(db, invoice, user_id)
@@ -3238,7 +3165,7 @@ class SalesService:
         
         # Create sale return record
         return_dict = sale_return_data.model_dump(exclude={'items'})
-        branch_code = sale_return_data.branch_code or invoice.branch_code or "HQ"
+        branch_code = sale_return_data.branch_code or invoice.branch_code or MAIN_SITE
         return_dict['sale_return_no'] = self._get_next_sale_return_number(db, branch_code)
         return_dict['added_date'] = tz.today()
         return_dict['cheque_date'] = tz.today()

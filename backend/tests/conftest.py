@@ -231,14 +231,13 @@ def make_customer(db) -> Callable[..., object]:
     """Factory for an active (by default) Customer row."""
     from datetime import datetime
 
-    from app.modules.customers.models import Customer
+    from app.modules.customers.models import Customer, CustomerAddress
     from app.modules.customers.repository import CustomerRepository
 
     def _make_customer(
         *,
         active: bool = True,
         name: Optional[str] = None,
-        is_customer_agent: bool = False,
         credit_days: int = 30,
         max_credit_limit: int = 1_000_000,
         left_credit_amount: Optional[int] = None,
@@ -248,8 +247,10 @@ def make_customer(db) -> Callable[..., object]:
             customer_no=CustomerRepository().get_next_customer_no(db),
             title="Mr",
             customer_name=name or _unique("Customer"),
-            payment_address="Pay Address",
-            delivery_address="Delivery Address",
+            addresses=[
+                CustomerAddress(address_type="billing", address_line1="Pay Address"),
+                CustomerAddress(address_type="shipping", address_line1="Delivery Address"),
+            ],
             gender="male",
             civil_status="single",
             no_of_kids="0",
@@ -259,7 +260,6 @@ def make_customer(db) -> Callable[..., object]:
             left_credit_amount=left_credit_amount,
             initial_credit_amount=initial_credit_amount,
             active=active,
-            is_customer_agent=is_customer_agent,
             date_joined=datetime.utcnow(),
         )
         db.add(customer)
@@ -565,6 +565,68 @@ def _no_independent_sessions(request, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _submitted_when_created(request, monkeypatch):
+    """Documents are saved as drafts and submitted for approval by a second step. Most tests are about what
+    happens after that, so for them creating one also submits it. Tests of the draft step itself opt out
+    with ``pytestmark = pytest.mark.draft_flow``."""
+    if request.node.get_closest_marker("draft_flow"):
+        return
+    from app.modules.attendance.service import LeaveService
+    from app.modules.hr.service import ReimbursementService
+    from app.modules.products.bom_structure_service import BomStructureService
+    from app.modules.purchasing.service import PurchasingOrderService, PurchasingReturnService
+    from app.modules.sales.service import SalesService
+    from app.modules.warehouse.service import ItemTransferNoteService
+
+    def after(cls, name, submit):
+        original = getattr(cls, name)
+
+        def wrapper(self, *args, **kwargs):
+            return submit(self, original(self, *args, **kwargs), args, kwargs)
+
+        monkeypatch.setattr(cls, name, wrapper)
+
+    def user_id(args, kwargs, name):
+        return kwargs.get(name) or next((a for a in args[1:] if isinstance(a, int)), 0) or 0
+
+    def orders(self, result, args, kwargs):
+        for order in result[1]:
+            self.submit_order(order.id, user_id(args, kwargs, "created_by"))
+        return result
+
+    def transfer(self, note, args, kwargs):  # lines may be added later, so not submit_transfer_note()
+        self._request_approval(note, user_id(args, kwargs, "user_id"))
+        self.db.commit()
+        self.db.refresh(note)
+        return note
+
+    def leave(self, saved, args, kwargs):
+        from app.modules.attendance.models import Leaves
+
+        row = self.db.get(Leaves, saved.id)
+        self._request_approval(row, user_id(args, kwargs, "user_id"))
+        self.db.commit()
+        return self.get(saved.id)
+
+    def bom(self, saved, args, kwargs):
+        if saved["status"] != "draft":
+            return saved
+        from app.common.concurrency import version_token
+
+        return self.submit(args[0], args[1], version_token(saved["updated_at"]), args[3])
+
+    after(PurchasingOrderService, "create_order", lambda self, o, a, k: self.submit_order(o.id, user_id(a, k, "created_by")))
+    after(PurchasingOrderService, "create_order_batch", orders)
+    after(PurchasingReturnService, "create_return", lambda self, r, a, k: self.submit_return(r.id, user_id(a, k, "user_id")) if r.status == "draft" else r)
+    after(ItemTransferNoteService, "create_transfer_note", transfer)
+    after(LeaveService, "create", leave)
+    after(ReimbursementService, "create_reimbursement", lambda self, r, a, k: self.submit_reimbursement(r.id, a[1]))
+    after(BomStructureService, "save", bom)
+    after(SalesService, "create_invoice", lambda self, inv, a, k: self.submit_invoice(a[0], inv.id, a[2] if len(a) > 2 else k["user_id"]) if inv.approval_status == "draft" else inv)
+
+
+
 def product_master_ids(client) -> dict:
     """Product type + HS code + family a product create needs since the 2026-11-20 product master fields."""
     import random
@@ -627,6 +689,19 @@ def make_purchasable_item(db):
     def _make(supplier, cost=100, **kw):
         return purchasable_item(db, supplier, cost, **kw)
     return _make
+
+
+def allow_orders(quote_id: int) -> None:
+    """Make a quotation one that orders can be made from. New quotations never are (``approval`` stays
+    False); the ones approved before 2026-12-30 still have it, and their purchase, sales and production
+    orders keep working. Uses the shared test session, like item_id_for."""
+    import app.db.session as _session
+    from app.modules.sales.quotation_models import SalesQuote
+
+    db = _session.SessionLocal()
+    db = getattr(db, "_real", db)
+    db.get(SalesQuote, quote_id).approval = True
+    db.flush()
 
 
 def item_id_for(product, supplier, cost=100, **kw) -> int:

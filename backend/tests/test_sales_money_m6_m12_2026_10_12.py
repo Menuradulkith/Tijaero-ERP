@@ -85,13 +85,13 @@ class TestSuperuserCreditOverride:
         o1 = self._credit(superclient, superuser, shop, 600.0)
         db.refresh(c)
         assert c.left_credit_amount == 400  # the pending order already counts (it used to stay at 1000)
-        assert "CREDIT LIMIT OVERRIDDEN" not in _approval_remark(db, o1)
+        assert "Credit limit exceeded" not in _approval_remark(db, o1)
 
         o2 = self._credit(superclient, superuser, shop, 600.0)
         db.refresh(c)
         assert c.left_credit_amount == 0  # clamped; the real exposure (1,200) lives in outstanding
         remark = _approval_remark(db, o2)
-        assert "CREDIT LIMIT OVERRIDDEN" in remark and "exceeds limit by Rs. 200.00" in remark
+        assert "Credit limit exceeded by Rs. 200.00" in remark
         from app.modules.customers.credit_service import customer_credit_service as cs
         assert cs._calculate_outstanding_credit(db, c.id) == D("1200.00")
         st = cs.get_customer_credit_status(db, c.id)

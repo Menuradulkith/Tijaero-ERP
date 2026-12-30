@@ -187,7 +187,6 @@ export default function VatReturnPage() {
       ),
     },
     { field: "journal_entry_no", header: "Journal Entry", minWidth: 150, flex: 1 },
-    { field: "branch_code", header: "Branch", width: 110, renderCell: (p) => p.row.branch_code || "—" },
     amountCol("base_amount", "Value before VAT"),
     amountCol("tax_amount", "VAT"),
     {

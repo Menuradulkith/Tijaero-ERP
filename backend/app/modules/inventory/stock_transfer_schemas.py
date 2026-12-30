@@ -2,6 +2,7 @@
 from typing import Optional, List
 from datetime import datetime
 from pydantic import BaseModel, Field
+from app.common.site import MAIN_SITE
 
 
 class StockTransferRequest(BaseModel):
@@ -20,7 +21,7 @@ class StockTransferResponse(BaseModel):
     destination_table: str
     destination_id: Optional[int]
     product_id: int
-    branch_code: str
+    branch_code: str = MAIN_SITE
     reason: Optional[str]
     status: str
     initiated_at: datetime
@@ -56,7 +57,7 @@ class StockTransferHistory(BaseModel):
     destination_barcode: Optional[str]
     product_name: str
     product_barcode: str
-    branch_code: str
+    branch_code: str = MAIN_SITE
     reason: Optional[str]
     status: str
     initiated_by_name: Optional[str]

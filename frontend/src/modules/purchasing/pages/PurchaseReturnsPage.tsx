@@ -55,7 +55,6 @@ import {
   handleApiError,
   MasterDetailLayout,
   RETURN_STATUS_FILTER_OPTIONS,
-  TBranchFilter,
   TConfirmDialog,
   TDataGrid,
   type TDataGridColumn,
@@ -69,6 +68,8 @@ import {
   showErrorToast,
   showSuccessToast,
   useCrudMutation,
+  TSubmitForApprovalButton,
+  getStatusProps,
   useMasterDetailState,
   useTConfirmDialog,
   TActivityHistoryPanel,
@@ -78,13 +79,11 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-import { useReferenceData } from "@/hooks";
 import { usePermission } from "@/auth/permissions";
 import { goodReceivedItemsApi, goodReceivedNotesApi, purchaseOrdersApi, purchaseReturnsApi, suppliersApi } from "@/modules/purchasing/api";
 import LineItemLink from "@/modules/purchasing/components/LineItemLink";
 import { lineItemCode, lineItemLabel, lineItemName, lineItemUom } from "@/modules/purchasing/utils/itemDisplay";
 import { EntityPeekButton } from "@/components/tijaero/peek";
-// OPTIMIZED: Removed branchApi import - using aggregated endpoint
 import {
   GoodReceivedNote,
   PURCHASE_RETURN_REASONS,
@@ -97,11 +96,10 @@ import {
 } from "@/modules/purchasing/types";
 
 /** Preview next sequential number using same format as backend */
-const getNextNumber = (prefix: string, existing: { no: string }[], branchCode?: string): string => {
+const getNextNumber = (prefix: string, existing: { no: string }[]): string => {
   const year = new Date().getFullYear();
   const yy = String(year).slice(-2);
-  const actualBranch = branchCode || "HQ";
-  const fullPrefix = `${prefix}-${actualBranch}-${yy}`;
+  const fullPrefix = `${prefix}-${yy}`;
   let maxSeq = 0;
   for (const item of existing) {
     if (item.no?.startsWith(fullPrefix)) {
@@ -119,7 +117,6 @@ const FORM_STEPS = ["Return Information", "Return Items"];
 
 const INITIAL_FORM_DATA: PurchasingReturnCreate = {
   purchasing_return_no: "",
-  branch_code: "HQ",
   remark: "",
   reason: "",
   goodreceivednote_id: 0,
@@ -129,7 +126,6 @@ const INITIAL_FORM_DATA: PurchasingReturnCreate = {
 interface ReturnLineItem extends PurchasingReturnItemCreate {
   _id: string;
   lot_label?: string;  // display only: "Batch B1" for batch/none lot lines
-  branch_code?: string;
   added_date?: string;
   // Display only: the item returned (old returns: the product).
   product_name?: string;
@@ -141,7 +137,6 @@ interface ReturnLineItem extends PurchasingReturnItemCreate {
 
 const resetFormFromReturn = (ret: PurchasingReturn | PurchasingReturnWithItems): PurchasingReturnCreate => ({
   purchasing_return_no: ret.purchasing_return_no,
-  branch_code: ret.branch_code,
   remark: ret.remark || "",
   reason: ret.reason || "",
   goodreceivednote_id: ret.goodreceivednote_id,
@@ -157,11 +152,6 @@ const resetFormFromReturn = (ret: PurchasingReturn | PurchasingReturnWithItems):
   require_approval: true,
 });
 
-// A browse-table row, with the branch's display name looked up and attached
-// directly so the table's own column-header sort orders by the displayed
-// branch rather than the raw branch_code.
-type PurchaseReturnRow = PurchasingReturn & { branch_display: string };
-
 interface ValidatedItem {
   barcode: string;
   sales_stock_id: number;
@@ -171,7 +161,6 @@ interface ValidatedItem {
   grn_id: number;
   grn_no: string;
   supplier_name: string;
-  branch_code: string;
   warranty_month?: string;
 }
 
@@ -203,7 +192,6 @@ export default function PurchaseReturnsPage() {
   };
 
   // Filter states (applied - drives the actual list filtering)
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
   const [filterSupplier, setFilterSupplier] = useState<number | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -249,33 +237,17 @@ export default function PurchaseReturnsPage() {
   // Activity History section title, rather than shown inline.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  // OPTIMIZED: Use aggregated endpoint for branches (placed before handlers that need defaultBranchCode)
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
-    setFilterBranch(null);
     setFilterStatus(null);
     setFilterSupplier(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   const handleNewReturn = useCallback(() => {
     handleNewReturnBase();
     setFormData(prev => ({
       ...prev,
       purchasing_return_no: "",
-      branch_code: defaultBranchCode || prev.branch_code,
     }));
     setLineItems([]);
     setFormStep(0);
@@ -283,7 +255,7 @@ export default function PurchaseReturnsPage() {
     setValidationError(null);
     setValidatedItems([]);
     setTouched({}); // Reset validation state
-  }, [handleNewReturnBase, setFormData, defaultBranchCode]);
+  }, [handleNewReturnBase, setFormData]);
 
   const handleStartEdit = useCallback(() => {
     handleStartEditBase();
@@ -374,7 +346,6 @@ export default function PurchaseReturnsPage() {
           barcode: item.barcode ?? undefined,
           quantity: item.quantity ?? 1,
           sales_stock_id: item.sales_stock_id,
-          branch_code: item.branch_code,
           added_date: item.added_date,
           product_name: item.product_name,
           warranty_month: item.warranty_month,
@@ -391,12 +362,11 @@ export default function PurchaseReturnsPage() {
   const { data: returns, isLoading } = useQuery({
     queryKey: ["purchaseReturns"],
     queryFn: () => purchaseReturnsApi.getAll(),
-    enabled: branchResolved,
   });
 
   const nextReturnNumber = useMemo(() => 
-    getNextNumber('PRN', (returns || []).map((r: any) => ({ no: r.purchasing_return_no })), formData.branch_code), 
-  [returns, formData.branch_code]);
+    getNextNumber('PRN', (returns || []).map((r: any) => ({ no: r.purchasing_return_no }))), 
+  [returns]);
 
   const { data: grns } = useQuery({
     queryKey: ["goodReceivedNotes"],
@@ -461,11 +431,6 @@ export default function PurchaseReturnsPage() {
         String(ret.id).includes(searchQuery)
     );
 
-    // Apply branch filter
-    if (filterBranch) {
-      filtered = filtered.filter(ret => ret.branch_code === filterBranch);
-    }
-
     // Apply status filter
     if (filterStatus) {
       filtered = filtered.filter(ret => ret.status === filterStatus);
@@ -488,7 +453,7 @@ export default function PurchaseReturnsPage() {
     });
 
     return filtered;
-  }, [returns, searchQuery, filterBranch, filterStatus, filterSupplier, suppliers]);
+  }, [returns, searchQuery, filterStatus, filterSupplier, suppliers]);
 
   const createMutation = useCrudMutation({
     mutationFn: purchaseReturnsApi.create,
@@ -498,7 +463,7 @@ export default function PurchaseReturnsPage() {
       ["general-ledger"],      // Finance: GL account balances change
       ["trial-balance"],       // Finance: trial balance totals change
     ],
-    successMessage: "Purchase return created successfully",
+    successMessage: "Purchase return saved as a draft. Submit it for approval when it is ready.",
     errorMessage: "Failed to create purchase return",
     onSuccess: (newReturn) => {
       setIsCreating(false);
@@ -571,7 +536,6 @@ export default function PurchaseReturnsPage() {
         grn_id: formData.goodreceivednote_id,
         sales_stock_id: lotStockId,
         quantity: quantity + alreadyAdded,
-        branch_code: formData.branch_code,
       });
       if (!response.valid) {
         setLotError(response.message);
@@ -639,7 +603,6 @@ export default function PurchaseReturnsPage() {
       const response = await purchaseReturnsApi.validateBarcode({
         barcode: barcode.trim(),
         grn_id: formData.goodreceivednote_id,
-        branch_code: formData.branch_code,
       });
 
       if (response.valid && response.sales_stock_id) {
@@ -680,7 +643,6 @@ export default function PurchaseReturnsPage() {
           grn_id: formData.goodreceivednote_id,
           grn_no: getGRNNumberById(formData.goodreceivednote_id),
           supplier_name: "",
-          branch_code: formData.branch_code,
           warranty_month: response.warranty_month,
         };
         setValidatedItems(prev => [...prev, validatedItem]);
@@ -716,7 +678,7 @@ export default function PurchaseReturnsPage() {
       // the box is disabled while validating, so focus is dropped: hand it back for the next scan
       setTimeout(() => barcodeInputRef.current?.focus(), 0);
     }
-  }, [formData.goodreceivednote_id, formData.branch_code, grns, lineItems, getGRNNumberById, confirmDialog]);
+  }, [formData.goodreceivednote_id, grns, lineItems, getGRNNumberById, confirmDialog]);
 
   const handleBarcodeKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
@@ -834,11 +796,6 @@ export default function PurchaseReturnsPage() {
     return lineItems.reduce((sum, item) => sum + (Number(item.return_price) || 0) * (item.quantity ?? 1), 0);
   };
 
-  const getBranchDisplay = (branchCode: string) => {
-    const branch = branches.find((b) => b.branch_code === branchCode);
-    return branch ? `${branch.branch_code} - ${branch.branch_name}` : branchCode;
-  };
-
   // Validation error messages
   const getFieldError = (fieldName: string): string | undefined => {
     if (!touched[fieldName] && !isCreating) return undefined;
@@ -849,9 +806,6 @@ export default function PurchaseReturnsPage() {
         break;
       case 'goodreceivednote_id':
         if (!formData.goodreceivednote_id || formData.goodreceivednote_id === 0) return 'GRN selection is required';
-        break;
-      case 'branch_code':
-        if (!formData.branch_code) return 'Branch is required';
         break;
       case 'lineItems':
         if (lineItems.length === 0) return 'At least one item is required';
@@ -894,23 +848,14 @@ export default function PurchaseReturnsPage() {
   // created) instead of the browse table.
   const isReturnDetailMode = !!selectedReturn || isCreating;
 
-  const returnRows: PurchaseReturnRow[] = useMemo(
-    () =>
-      filteredReturns.map((ret) => ({
-        ...ret,
-        branch_display: getBranchDisplay(ret.branch_code),
-      })),
-    [filteredReturns, branches] // eslint-disable-line react-hooks/exhaustive-deps
-  );
-
-  const returnColumns: TDataGridColumn<PurchaseReturnRow>[] = useMemo(
+  const returnColumns: TDataGridColumn<PurchasingReturn>[] = useMemo(
     () => [
       {
         field: "purchasing_return_no",
         header: "Return No",
         flex: 1,
         minWidth: 160,
-        renderCell: (params: GridRenderCellParams<PurchaseReturnRow>) => (
+        renderCell: (params: GridRenderCellParams<PurchasingReturn>) => (
           <Typography variant="body2" fontWeight={600}>
             {params.row.purchasing_return_no || `RET-${params.row.id}`}
           </Typography>
@@ -920,7 +865,7 @@ export default function PurchaseReturnsPage() {
         field: "grn_no",
         header: "GRN No",
         width: 150,
-        renderCell: (params: GridRenderCellParams<PurchaseReturnRow>) =>
+        renderCell: (params: GridRenderCellParams<PurchasingReturn>) =>
           params.row.grn_no || getGRNNumber(params.row),
       },
       {
@@ -928,23 +873,18 @@ export default function PurchaseReturnsPage() {
         header: "Supplier",
         flex: 1,
         minWidth: 170,
-        renderCell: (params: GridRenderCellParams<PurchaseReturnRow>) =>
+        renderCell: (params: GridRenderCellParams<PurchasingReturn>) =>
           params.row.supplier_name || getSupplierName(params.row),
       },
-      {
-        field: "branch_display",
-        header: "Branch",
-        width: 170,
-      },
-      { field: "reason", header: "Reason", width: 150, valueGetter: (_v: unknown, row: PurchaseReturnRow) => row.reason || "-" },
+      { field: "reason", header: "Reason", width: 150, valueGetter: (_v: unknown, row: PurchasingReturn) => row.reason || "-" },
       { field: "total_quantity", header: "Units", width: 90, type: "number" },
       { field: "total_amount", header: `Amount (${currencySymbol})`, width: 130, type: "currency" },
-      { field: "created_by_name", header: "Requested By", width: 150, valueGetter: (_v: unknown, row: PurchaseReturnRow) => row.created_by_name || "-" },
+      { field: "created_by_name", header: "Requested By", width: 150, valueGetter: (_v: unknown, row: PurchasingReturn) => row.created_by_name || "-" },
       {
         field: "added_date",
         header: "Date",
         width: 130,
-        renderCell: (params: GridRenderCellParams<PurchaseReturnRow>) =>
+        renderCell: (params: GridRenderCellParams<PurchasingReturn>) =>
           params.row.added_date ? new Date(params.row.added_date).toLocaleDateString() : "-",
       },
       {
@@ -953,7 +893,7 @@ export default function PurchaseReturnsPage() {
         width: 130,
         align: "center",
         headerAlign: "center",
-        renderCell: (params: GridRenderCellParams<PurchaseReturnRow>) => (
+        renderCell: (params: GridRenderCellParams<PurchasingReturn>) => (
           <TStatusChip status={params.row.status || "pending"} statusMap="purchaseReturn" size="small" />
         ),
       },
@@ -964,7 +904,7 @@ export default function PurchaseReturnsPage() {
         sortable: false,
         align: "center",
         headerAlign: "center",
-        renderCell: (params: GridRenderCellParams<PurchaseReturnRow>) => (
+        renderCell: (params: GridRenderCellParams<PurchasingReturn>) => (
           <Tooltip title="Open">
             <IconButton
               size="small"
@@ -988,8 +928,8 @@ export default function PurchaseReturnsPage() {
   const returnTablePanel = (
     <Box sx={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex" }}>
-        <TDataGrid<PurchaseReturnRow>
-          rows={returnRows}
+        <TDataGrid<PurchasingReturn>
+          rows={filteredReturns}
           columns={returnColumns}
           loading={isLoading}
           onRowClick={(row) => handleSelectReturnWithItems(row)}
@@ -1018,6 +958,7 @@ export default function PurchaseReturnsPage() {
         isCreating={isCreating}
         createTitle="New Purchase Return"
         noSelectionTitle="Select a Return"
+        chips={selectedReturn && !isCreating ? [getStatusProps(selectedReturn.status || "pending", "purchaseReturn")] : []}
       />
 
       <ActionToolbar
@@ -1061,6 +1002,14 @@ export default function PurchaseReturnsPage() {
             </Button>
           ) : selectedReturn && !isCreating && !isEditing ? (
             <>
+              {selectedReturn.status === "draft" && canCreateReturn && (
+                <TSubmitForApprovalButton
+                  name={`Purchase return ${selectedReturn.purchasing_return_no}`}
+                  submit={() => purchaseReturnsApi.submit(selectedReturn.id)}
+                  invalidateQueryKeys={[["purchaseReturns"], ["goodReceivedNotes"], ["purchaseOrders"]]}
+                  onSubmitted={(saved) => setSelectedReturn({ ...selectedReturn, status: saved.status, approval_id: saved.approval_id })}
+                />
+              )}
               {canPrintDocument(selectedReturn.status, ["cancelled", "rejected"]) && (<Tooltip title={!canPrintDocument(selectedReturn.status, ["cancelled", "rejected"]) ? `Cannot email: return is ${(selectedReturn.status || "").replace(/_/g, " ")}` : "Send via Email"}>
                 <span>
                   <Button size="small" variant="outlined" color="primary" startIcon={<EmailIcon />}
@@ -1143,13 +1092,6 @@ export default function PurchaseReturnsPage() {
                     )}
                   />
                   <TextField
-                    label="Branch"
-                    size="small"
-                    value={getBranchDisplay(formData.branch_code)}
-                    disabled
-                    helperText="Auto-filled from GRN"
-                  />
-                  <TextField
                     label="Supplier Name"
                     size="small"
                     value={getSupplierName({ goodreceivednote_id: formData.goodreceivednote_id } as PurchasingReturn)}
@@ -1199,7 +1141,7 @@ export default function PurchaseReturnsPage() {
                                 onClick={
                                   isCreating
                                     ? () => {
-                                        setFormData({ ...formData, goodreceivednote_id: g.id, branch_code: g.branch_code });
+                                        setFormData({ ...formData, goodreceivednote_id: g.id });
                                         handleBlur('goodreceivednote_id');
                                       }
                                     : undefined
@@ -1583,7 +1525,7 @@ export default function PurchaseReturnsPage() {
             Back to Purchase Returns
           </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterBranch || filterStatus || filterSupplier)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterSupplier)} onClear={handleClearFilters}>
               <TSearchField label="Search returns" value={searchQuery} onChange={setSearchQuery} />
               <TStatusFilter
                 label="Status"
@@ -1591,7 +1533,6 @@ export default function PurchaseReturnsPage() {
                 value={filterStatus}
                 onChange={setFilterStatus}
               />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TFilterDraft
                 value={suppliers.find((s) => s.id === filterSupplier) || null}
                 onChange={(newValue) => setFilterSupplier(newValue?.id || null)}

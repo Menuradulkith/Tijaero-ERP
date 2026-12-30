@@ -1,6 +1,5 @@
 import apiClient from "@/api/client";
 import { useReferenceData } from "@/hooks";
-import { useBranchFilter } from "@/hooks/useBranchFilter";
 import { Add as AddIcon, Delete as DeleteIcon } from "@mui/icons-material";
 import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
 import {
@@ -29,7 +28,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 import { salesApi } from "../api";
-// OPTIMIZED: Removed customersApi, productsApi, branchApi imports - using aggregated endpoint
+// OPTIMIZED: Removed customersApi, productsApi imports - using aggregated endpoint
 import { handleApiError, showErrorToast, showSuccessToast, TRemarkField } from "@/components/tijaero";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { Invoice, InvoiceCreate } from "../types";
@@ -49,20 +48,15 @@ export default function SalesOrderDialog({
   const currencySymbol = useCurrencyStore((s) => s.symbol);
   const isView = !!invoice;
 
-  // OPTIMIZED: Single API call for customers, products, branches (was 3 calls)
-  const { data: refData, filteredBranches } = useReferenceData(["customers", "products", "branches", "sales_stock"]);
+  // OPTIMIZED: Single API call for customers and products
+  const { data: refData } = useReferenceData(["customers", "products", "sales_stock"]);
   const customers = refData?.customers || [];
   const products = refData?.products || [];
   const salesStock = refData?.sales_stock || [];
-  const branches = filteredBranches || [];
-
-  // Get user's default branch
-  const { getDefaultBranchCode } = useBranchFilter();
 
   const { control, handleSubmit, watch, setValue } = useForm<InvoiceCreate>({
     defaultValues: {
       invoice_no: "",
-      branch_code: getDefaultBranchCode || "MAIN",
       customer_id: 0,
       sale_rep_id: 1,
       payment_method: "cash",
@@ -204,7 +198,7 @@ export default function SalesOrderDialog({
         </DialogTitle>
         <DialogContent>
           <Grid container spacing={2} sx={{ mt: 1 }}>
-            <Grid item xs={12} sm={6}>
+            <Grid item xs={12} sm={4}>
               <Controller
                 name="invoice_no"
                 control={control}
@@ -222,34 +216,7 @@ export default function SalesOrderDialog({
                 )}
               />
             </Grid>
-            <Grid item xs={12} sm={6}>
-              <Controller
-                name="branch_code"
-                control={control}
-                rules={{ required: "Branch is required" }}
-                render={({ field, fieldState }) => (
-                  <Autocomplete
-                    options={branches}
-                    getOptionLabel={(option) => `${option.branch_code} - ${option.branch_name}`}
-                    value={branches.find((b) => b.branch_code === field.value) || null}
-                    onChange={(_, newValue) => field.onChange(newValue?.branch_code || "")}
-                    disabled={isView}
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        label="Branch"
-                        fullWidth
-                        required
-                        disabled={isView}
-                        error={!!fieldState.error}
-                        helperText={fieldState.error?.message}
-                      />
-                    )}
-                  />
-                )}
-              />
-            </Grid>
-            <Grid item xs={12} sm={6}>
+            <Grid item xs={12} sm={4}>
               <Controller
                 name="customer_id"
                 control={control}
@@ -278,7 +245,7 @@ export default function SalesOrderDialog({
                 )}
               />
             </Grid>
-            <Grid item xs={12} sm={6}>
+            <Grid item xs={12} sm={4}>
               <Controller
                 name="payment_method"
                 control={control}

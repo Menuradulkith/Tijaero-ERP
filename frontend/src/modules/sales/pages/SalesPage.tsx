@@ -1,6 +1,7 @@
 import apiClient from "@/api/client";
 import { usePermission } from "@/auth/permissions";
 import {
+  TEditButton,
   TChip,
     ActionToolbar,
     canPrintDocument,
@@ -15,7 +16,6 @@ import {
     showErrorToast,
     showSuccessToast,
     showWarningToast,
-    TBranchFilter,
     TConfirmDialog,
     TDataGrid,
     type TDataGridColumn,
@@ -26,6 +26,7 @@ import {
     TStatusFilter,
     TSteps,
     useCrudMutation,
+  TSubmitForApprovalButton,
     useMasterDetailState,
     useTConfirmDialog,
     TActivityHistoryPanel,
@@ -46,7 +47,6 @@ import {
     Add as AddIcon,
     Cancel as CancelIcon,
     Delete as DeleteIcon,
-    Edit as EditIcon,
     Email as EmailIcon,
     MenuBook as MenuBookIcon,
     AttachMoney as MoneyIcon,
@@ -93,18 +93,16 @@ import { format } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { paymentCardsApi, salesApi } from "../api";
-import { commissionsApi, commissionPaymentsApi } from "../commission-api";
 import { quotationApi } from "../quotation-api";
 import { useCurrencyStore } from "@/state/currencyStore";
 import InvoiceDetailsDialog from "../components/InvoiceDetailsDialog";
 import { Invoice, InvoiceCreate, PaymentCard } from "../types";
 import { todayISO } from "@/utils/formatters";
 
-const getNextNumber = (prefix: string, existing: { no: string }[], branchCode?: string): string => {
+const getNextNumber = (prefix: string, existing: { no: string }[]): string => {
   const year = new Date().getFullYear();
   const yy = String(year).slice(-2);
-  const actualBranch = branchCode || "MAIN";
-  const fullPrefix = `${prefix}-${actualBranch}-${yy}`;
+  const fullPrefix = `${prefix}-${yy}`;
   let maxSeq = 0;
   for (const item of existing) {
     if (item.no?.startsWith(fullPrefix)) {
@@ -148,12 +146,15 @@ export const getPaymentMethodsDisplay = (invoice: any) => {
 
 // Status filter options
 const INVOICE_STATUS_OPTIONS = [
+  { value: "draft", label: "Draft" },
   { value: "pending_approval", label: "Pending Approval" },
   { value: "pending_bank_verification", label: "Awaiting Bank Verification" },
   { value: "approved", label: "Approved" },
   { value: "completed", label: "Completed" },
   { value: "cancelled", label: "Cancelled" },
 ];
+
+const isOrderEditable = (order: Invoice) => ["draft", "pending_approval"].includes(order.approval_status || "");
 
 // Form steps for stepper workflow
 const FORM_STEPS = ["Order Information", "Line Items & Payment"];
@@ -191,7 +192,6 @@ interface ItemFormData {
   warrenty_month: string;
   barcode?: string; // Track which items were added via barcode
   product_name?: string; // Store product name for display
-  branch_code?: string; // Store branch code
   added_date?: string; // Store when item was added
   discount_percent?: number; // Individual item discount percentage
   discount_amount?: number; // Calculated discount amount
@@ -202,9 +202,7 @@ interface ItemFormData {
 // Initial form data
 const emptyInvoiceForm: Partial<InvoiceCreate> = {
   invoice_no: "",
-  branch_code: "MAIN",
   customer_id: 0,
-  customer_agent_id: undefined,
   sale_rep_id: 1,
   payment_method: "cash",
   cash_amount: 0,
@@ -253,7 +251,6 @@ export default function SalesPage() {
   // Manual product picker state
   const [manualBrandId, setManualBrandId] = useState<number | null>(null);
   const [manualProductId, setManualProductId] = useState<number | null>(null);
-  const [manualBranchCode, setManualBranchCode] = useState<string | null>(null);
   const [manualStockItems, setManualStockItems] = useState<SalesStock[]>([]);
   const [isLoadingManualStock, setIsLoadingManualStock] = useState(false);
   // Batch/none lots are sold by quantity: per-lot "qty to add" inputs, keyed by stock id.
@@ -331,10 +328,6 @@ export default function SalesPage() {
   // Effective tax rate — 0 when no tax mode selected
   const effectiveTaxRate = taxMode !== "none" ? taxRate : 0;
 
-  // Agent commission manual override state
-  const [manualCommissionRate, setManualCommissionRate] = useState<number | null>(null);
-  const [manualCommissionAmount, setManualCommissionAmount] = useState<number | null>(null);
-
   // Split payments state
   const [splitPayments, setSplitPayments] = useState<SplitPaymentRow[]>([makeSplitRow("cash", 0)]);
 
@@ -377,7 +370,6 @@ export default function SalesPage() {
 
   // Filter state - all filters apply live as the user types/selects, no
   // separate "Search" step needed.
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
 
   // Permissions
@@ -408,43 +400,29 @@ export default function SalesPage() {
   // Tracking section title, rather than shown inline.
   const [activityHistoryOpen, setActivityHistoryOpen] = useState(false);
 
-  // OPTIMIZED: Single API call for products, brands and branches (was 2 calls)
-  const { data: refData, filteredBranches, defaultBranchCode } = useReferenceData(["products", "brands", "branches"]);
+  // OPTIMIZED: Single API call for products and brands
+  const { data: refData } = useReferenceData(["products", "brands"]);
   const products = refData?.products || [];
   const brands = (refData?.brands || []) as Brand[];
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleClearFilters = useCallback(() => {
     state.setSearchQuery("");
-    setFilterBranch(null);
     setFilterStatus(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // branchResolved: true once we've either confirmed no default branch exists, or the filter has been set
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // Queries
   const { data: invoices, isLoading } = useQuery({
     queryKey: ["sales"],
     queryFn: () => salesApi.getAll(),
-    enabled: branchResolved,
   });
 
   const nextInvoiceNumber = useMemo(
     () =>
       getNextNumber(
         "INV",
-        (invoices || []).map((inv: any) => ({ no: inv.invoice_no })),
-        state.formData.branch_code
+        (invoices || []).map((inv: any) => ({ no: inv.invoice_no }))
       ),
-    [invoices, state.formData.branch_code],
+    [invoices],
   );
 
   // Fetch customers separately (has complex operations like credit check)
@@ -504,7 +482,7 @@ export default function SalesPage() {
     fetchCreditBalance();
   }, [selectedCustomerId]);
 
-  // Fetch recent sales for selected customer (last 5 from any branch)
+  // Fetch recent sales for selected customer (last 5)
   const { data: recentCustomerSales, isLoading: loadingRecentSales } = useQuery(
     {
       queryKey: ["customer-recent-sales", selectedCustomerId],
@@ -523,17 +501,6 @@ export default function SalesPage() {
     queryFn: () => salesApi.getById(state.selectedItem!.id),
     enabled: !!state.selectedItem && !state.isCreating,
   });
-
-  // Load agent commission for this invoice if applicable
-  const { data: invoiceCommissions } = useQuery({
-    queryKey: ["invoice-commissions", fullInvoice?.invoice_no],
-    queryFn: () => commissionsApi.getAll({ search: fullInvoice?.invoice_no }),
-    enabled: !!fullInvoice?.invoice_no && !!fullInvoice?.customer_agent_id,
-  });
-
-  const invoiceCommission = invoiceCommissions?.items?.find(
-    (c: any) => c.invoice_id === fullInvoice?.id
-  );
 
   // Calculate total for an invoice
   const calculateTotal = (invoice: Invoice) => {
@@ -649,17 +616,9 @@ export default function SalesPage() {
 
       return (
         invoice.invoice_no.toLowerCase().includes(searchLower) ||
-        invoice.branch_code.toLowerCase().includes(searchLower) ||
         customerName.includes(searchLower)
       );
     });
-
-    // Apply branch filter
-    if (filterBranch) {
-      filtered = filtered.filter(
-        (invoice) => invoice.branch_code === filterBranch,
-      );
-    }
 
     // Apply status filter
     if (filterStatus) {
@@ -684,17 +643,14 @@ export default function SalesPage() {
   }, [
     invoices,
     state.searchQuery,
-    filterBranch,
     filterStatus,
   ]);
 
-  // The table sorts by whichever column the user clicks; Customer/Branch
-  // display looked-up names rather than raw ids/codes, and Total is a
-  // derived value, so each needs its own field for the grid to sort on
-  // correctly.
+  // The table sorts by whichever column the user clicks; Customer
+  // displays a looked-up name rather than the raw id, and Total is a derived
+  // value, so each needs its own field for the grid to sort on correctly.
   type InvoiceRow = Invoice & {
     customer_name: string;
-    branch_name: string;
     total_amount: number;
   };
 
@@ -705,12 +661,9 @@ export default function SalesPage() {
         customer_name:
           customerDisplayName(customers?.find((c) => c.id === invoice.customer_id)) ||
           "Unknown Customer",
-        branch_name:
-          branches.find((b) => b.branch_code === invoice.branch_code)?.branch_name ||
-          invoice.branch_code,
         total_amount: invoice.grand_total ?? calculateTotal(invoice),
       })),
-    [filteredInvoices, customers, branches] // eslint-disable-line react-hooks/exhaustive-deps
+    [filteredInvoices, customers] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // Pending invoice for selection after discard confirm
@@ -739,7 +692,6 @@ export default function SalesPage() {
     () => [
       { field: "invoice_no", header: "Order No", flex: 1, minWidth: 160 },
       { field: "customer_name", header: "Customer", flex: 1, minWidth: 180 },
-      { field: "branch_name", header: "Branch", width: 140 },
       {
         field: "created_date",
         header: "Date",
@@ -838,8 +790,6 @@ export default function SalesPage() {
     quoteId?: number;
     quoteNo?: string;
     customerId?: number;
-    customer_agent_id?: number;
-    branchCode?: string;
     remarks?: string;
     taxMode?: "none" | "inclusive" | "exclusive";
     taxRate?: number;
@@ -883,9 +833,7 @@ export default function SalesPage() {
       setTaxRate(navState.taxRate ?? companySettings?.default_tax_rate ?? 0);
       state.setFormData({
         invoice_no: "",
-        branch_code: navState.branchCode || defaultBranchCode || "MAIN",
         customer_id: navState.customerId || 0,
-        customer_agent_id: navState.customer_agent_id || undefined,
         sale_rep_id: 1,
         payment_method: "cash",
         cash_amount: 0,
@@ -939,8 +887,6 @@ export default function SalesPage() {
     },
   });
 
-  // Store payment method for navigation after create
-  const [pendingPaymentMethod, setPendingPaymentMethod] = useState<string>("");
 
   const createMutation = useCrudMutation({
     mutationFn: salesApi.create,
@@ -953,21 +899,13 @@ export default function SalesPage() {
     },
     errorMessage: "Failed to create sales order",
     onSuccess: async (createdInvoice) => {
-      const paymentMethod = pendingPaymentMethod.toLowerCase();
-      const isCreditPayment = paymentMethod === "credit";
-
       const awaiting = (createdInvoice as Invoice | undefined)?.approval_status;
-      if (isCreditPayment || awaiting === "pending_approval") {
-        showSuccessToast("Sales order created. Credit payment requires approval.");
+      if (awaiting === "draft") {
+        showSuccessToast("Sales order saved as a draft. Submit it for approval when it is ready.");
       } else if (awaiting === "pending_bank_verification") {
         showSuccessToast("Sales order created. It will be completed once the bank transfer is verified.");
       } else {
         showSuccessToast("Sales order created and payment completed successfully.");
-      }
-
-      // Commission created with 'pending' status - must go through approval workflow
-      if (createdInvoice?.id && state.formData.customer_agent_id) {
-        showSuccessToast("Agent commission created and pending approval.", { duration: 3000 });
       }
 
       window.dispatchEvent(new CustomEvent("sales-order-updated"));
@@ -979,7 +917,6 @@ export default function SalesPage() {
       setDiscountValue(0);
       setTaxRate(companySettings?.default_tax_rate ?? 0);
       state.setSelectedItem(createdInvoice as Invoice);
-      setPendingPaymentMethod("");
 
       // If this SO was created from a quotation, mark those quote items as so_created
       const pendingQuote = pendingQuoteRef.current;
@@ -991,9 +928,6 @@ export default function SalesPage() {
           console.warn("Could not update quotation item statuses after SO creation:", err);
         }
       }
-    },
-    onError: () => {
-      setPendingPaymentMethod("");
     },
   });
 
@@ -1009,18 +943,7 @@ export default function SalesPage() {
     },
     errorMessage: "Failed to update sales order",
     onSuccess: (updatedInvoice) => {
-      const paymentMethod = pendingPaymentMethod.toLowerCase();
-      const isCreditPayment = paymentMethod === "credit";
-
-      if (isCreditPayment) {
-        // Credit payment - needs approval after edit
-        showSuccessToast(
-          "Sales order updated. Credit payment requires approval.",
-        );
-      } else {
-        // Cash/Card - completed status
-        showSuccessToast("Sales order updated successfully.");
-      }
+      showSuccessToast("Sales order updated successfully.");
 
       // Notify customer payments page to refresh
       window.dispatchEvent(new CustomEvent("sales-order-updated"));
@@ -1031,10 +954,6 @@ export default function SalesPage() {
       setFormStep(0);
       state.setFormData(emptyInvoiceForm);
       state.setSelectedItem(updatedInvoice as Invoice);
-      setPendingPaymentMethod("");
-    },
-    onError: () => {
-      setPendingPaymentMethod("");
     },
   });
 
@@ -1076,9 +995,6 @@ export default function SalesPage() {
     setDiscountType("percent");
     setDiscountValue(0);
     setTaxRate(companySettings?.default_tax_rate ?? 0);
-    // Reset commission override state
-    setManualCommissionRate(null);
-    setManualCommissionAmount(null);
     // Reset split payments
     setSplitPayments([makeSplitRow("cash", 0)]);
     setPaymentDetails({
@@ -1094,9 +1010,7 @@ export default function SalesPage() {
     });
     state.setFormData({
       invoice_no: "",
-      branch_code: defaultBranchCode || "",
       customer_id: 0,
-      customer_agent_id: undefined,
       sale_rep_id: 1,
       payment_method: "cash",
       cash_amount: 0,
@@ -1116,8 +1030,8 @@ export default function SalesPage() {
   const handleEdit = () => {
     if (!state.selectedItem || !fullInvoice) return;
 
-    // Only an order that is still waiting for approval can be changed
-    if (state.selectedItem.approval_status !== "pending_approval") {
+    // Only an order that is not approved yet can be changed
+    if (!isOrderEditable(state.selectedItem)) {
       return;
     }
 
@@ -1148,9 +1062,7 @@ export default function SalesPage() {
     // Set form data from selected invoice
     state.setFormData({
       invoice_no: state.selectedItem.invoice_no,
-      branch_code: state.selectedItem.branch_code,
       customer_id: state.selectedItem.customer_id,
-      customer_agent_id: state.selectedItem.customer_agent_id || undefined,
       sale_rep_id: state.selectedItem.sale_rep_id,
       payment_method: state.selectedItem.payment_method,
       cash_amount: state.selectedItem.cash_amount,
@@ -1176,7 +1088,6 @@ export default function SalesPage() {
       selling_price: Number(item.selling_price) || 0,
       minimum_selling_price: Number(item.minimum_selling_price) || 0,
       warrenty_month: item.warrenty_month,
-      branch_code: state.selectedItem!.branch_code,
       added_date: new Date().toISOString(),
     }));
     setLineItems(existingItems);
@@ -1496,9 +1407,6 @@ export default function SalesPage() {
       discount_percent: discountType === "percent" ? discountValue : 0,
       discount_amount:
         discountType === "amount" ? discountValue : invoiceDiscount, // Store calculated amount
-      // Pass agent commission rate and amount overrides
-      agent_commission_rate: manualCommissionRate !== null ? manualCommissionRate : undefined,
-      agent_commission_amount: manualCommissionAmount !== null ? manualCommissionAmount : undefined,
       // Credit note redemption
       credit_note_amount: appliedCreditNote,
       // Credit validation override flag
@@ -1528,7 +1436,6 @@ export default function SalesPage() {
     };
 
     // Store payment method for post-creation/update navigation
-    setPendingPaymentMethod(paymentMethod);
 
     if (state.isEditing && state.selectedItem) {
       // Update existing invoice
@@ -1586,7 +1493,6 @@ export default function SalesPage() {
         selling_price: 0,
         minimum_selling_price: 0,
         warrenty_month: "0",
-        branch_code: state.formData.branch_code || "",
         added_date: new Date().toISOString(),
       },
     ]);
@@ -1596,17 +1502,9 @@ export default function SalesPage() {
     setLineItems(lineItems.filter((_, i) => i !== index));
   };
 
-  // Manual picker: sync default branch to order's branch when it changes or when navigating steps
+  // Manual picker: load available stock when product changes
   useEffect(() => {
-    if (state.formData.branch_code) {
-      setManualBranchCode(state.formData.branch_code);
-    }
-  }, [state.formData.branch_code, formStep]);
-
-  // Manual picker: load available stock when product or branch changes
-  useEffect(() => {
-    const branch = manualBranchCode || state.formData.branch_code;
-    if (!manualProductId || !branch) {
+    if (!manualProductId) {
       setManualStockItems([]);
       return;
     }
@@ -1614,7 +1512,6 @@ export default function SalesPage() {
     setIsLoadingManualStock(true);
     salesStockApi
       .getAll({
-        branch_code: branch,
         product_id: manualProductId,
         status: "available",
       })
@@ -1630,7 +1527,7 @@ export default function SalesPage() {
     return () => {
       cancelled = true;
     };
-  }, [manualProductId, manualBranchCode, state.formData.branch_code]);
+  }, [manualProductId]);
 
   // Manual picker: reset product list when brand changes
   useEffect(() => {
@@ -1694,7 +1591,6 @@ export default function SalesPage() {
         warrenty_month: stockItem.warranty_month ?? "0",
         barcode: stockItem.barcode ?? undefined,
         product_name: stockItem.product_name ?? productObj?.name ?? "",
-        branch_code: stockItem.branch_code,
         price_tier_id: (stockItem as any).price_tier_id,
       };
       setLineItems((prev) => [...prev, newItem]);
@@ -1734,7 +1630,6 @@ export default function SalesPage() {
     : state.formData.invoice_no;
   const isStep1Valid =
     effectiveInvoiceNo &&
-    state.formData.branch_code &&
     state.formData.customer_id &&
     state.formData.customer_id > 0;
 
@@ -1783,15 +1678,6 @@ export default function SalesPage() {
           return;
         }
 
-        // Check if item belongs to the selected branch
-        const selectedBranch = state.formData.branch_code;
-        if (stockItem.branch_code !== selectedBranch) {
-          setBarcodeError(
-            `This item belongs to branch ${stockItem.branch_code}, but you selected ${selectedBranch}`,
-          );
-          return;
-        }
-
         // Get prices from product relationship or top-level fields
         const sellingPrice =
           Number(stockItem.selling_price || stockItem.product?.selling_price || 0) || 0;
@@ -1826,7 +1712,6 @@ export default function SalesPage() {
                       ...item,
                       barcode: barcode.trim(),
                       product_name: productName || item.product_name,
-                      branch_code: stockItem.branch_code,
                       price_tier_id: stockItem.price_tier_id,
                     }
                   : item,
@@ -1863,8 +1748,6 @@ export default function SalesPage() {
           warrenty_month: warrantyMonths?.toString() || "0",
           barcode: barcode.trim(),
           product_name: productName,
-          branch_code:
-            stockItem.branch_code || state.formData.branch_code || "",
           price_tier_id: stockItem.price_tier_id,
         };
         setLineItems((prev) => [...prev, newItem]);
@@ -1881,7 +1764,7 @@ export default function SalesPage() {
         setIsValidatingBarcode(false);
       }
     },
-    [lineItems, products, state.formData.branch_code, state.formData],
+    [lineItems, products, state.formData],
   );
 
   // Auto-focus barcode field when entering Step 2
@@ -1896,15 +1779,6 @@ export default function SalesPage() {
     state.selectedItem && !state.isCreating && !state.isEditing ? (
       <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
         {/* Standard Actions */}
-        <Button
-          size="small"
-          variant="outlined"
-          startIcon={<EditIcon />}
-          onClick={handleEdit}
-          disabled={state.selectedItem.approval_status !== "pending_approval"}
-        >
-          Edit
-        </Button>
         {canPrintDocument(state.selectedItem.approval_status, ["cancelled"]) && (<Tooltip title={!canPrintDocument(state.selectedItem.approval_status, ["cancelled"]) ? `Cannot email: invoice is ${(state.selectedItem.approval_status || "").replace(/_/g, " ")}` : "Send via Email"}>
           <span>
             <Button size="small" variant="outlined" color="primary" startIcon={<EmailIcon />}
@@ -1927,6 +1801,15 @@ export default function SalesPage() {
             setPrintDialogOpen(true);
           }}
         />
+        <TEditButton onClick={handleEdit} disabled={!isOrderEditable(state.selectedItem)} />
+        {state.selectedItem.approval_status === "draft" && (canCreate || canUpdate) && (
+          <TSubmitForApprovalButton
+            name={`Sales order ${state.selectedItem.invoice_no}`}
+            submit={() => salesApi.submit(state.selectedItem!.id)}
+            invalidateQueryKeys={[["sales"], ["sales-approved"]]}
+            onSubmitted={(saved) => state.setSelectedItem(saved as Invoice)}
+          />
+        )}
       </Box>
     ) : undefined;
 
@@ -1940,17 +1823,11 @@ export default function SalesPage() {
     return (
       <>
         {/* Order Information */}
-        <FormSection title="Order Information" columns={2}>
+        <FormSection title="Order Information" columns={1}>
           <TextField
             label="Invoice Number"
             size="small"
             value={state.selectedItem?.invoice_no}
-            disabled
-          />
-          <TextField
-            label="Branch"
-            size="small"
-            value={state.selectedItem?.branch_code}
             disabled
           />
         </FormSection>
@@ -2386,54 +2263,6 @@ export default function SalesPage() {
           </FormSection>
         )}
 
-        {/* Agent Commission Section */}
-        {fullInvoice?.customer_agent_id && (
-          <FormSection title="Agent Commission" columns={1}>
-            <Paper variant="outlined" sx={{ p: 2.5, borderColor: "primary.main", borderWidth: 1, borderRadius: 2 }}>
-              {(() => {
-                const agent = customers?.find((c) => c.id === fullInvoice.customer_agent_id);
-                return (
-                  <Grid container spacing={2}>
-                    <Grid item xs={12} sm={4}>
-                      <Typography variant="body2" color="text.secondary">Agent Name</Typography>
-                      <Typography variant="body1" fontWeight={500}>{agent?.customer_name || `Agent #${fullInvoice.customer_agent_id}`}</Typography>
-                    </Grid>
-                    <Grid item xs={6} sm={2}>
-                      <Typography variant="body2" color="text.secondary">Commission Rate</Typography>
-                      <Typography variant="body1" fontWeight={500}>
-                        {invoiceCommission ? `${Number(invoiceCommission.commission_rate).toFixed(1)}%` : `${Number(agent?.commission_rate || 0).toFixed(1)}%`}
-                      </Typography>
-                    </Grid>
-                    <Grid item xs={6} sm={2}>
-                      <Typography variant="body2" color="text.secondary">Status</Typography>
-                      <Box sx={{ mt: 0.5 }}>
-                        <TChip
-                          size="small"
-                          label={invoiceCommission?.status ? invoiceCommission.status.toUpperCase() : "PENDING"}
-                          color={
-                            invoiceCommission?.status === "paid"
-                              ? "success"
-                              : invoiceCommission?.status === "approved"
-                              ? "info"
-                              : invoiceCommission?.status === "cancelled"
-                              ? "error"
-                              : "warning"
-                          }
-                        />
-                      </Box>
-                    </Grid>
-                    <Grid item xs={12} sm={4} sx={{ textAlign: { sm: "right" } }}>
-                      <Typography variant="body2" color="text.secondary">Commission Amount</Typography>
-                      <Typography variant="h6" fontWeight="bold" color="primary.main">
-                        {currencySymbol} {fmtLKR(invoiceCommission ? Number(invoiceCommission.commission_amount) : (fullInvoice.grand_total * ((agent?.commission_rate || 0) / 100)))}
-                      </Typography>
-                    </Grid>
-                  </Grid>
-                );
-              })()}
-            </Paper>
-          </FormSection>
-        )}
 
         {/* Remarks */}
         {state.selectedItem?.remarks && (
@@ -2493,27 +2322,6 @@ export default function SalesPage() {
             />
             <Autocomplete
               size="small"
-              options={branches}
-              getOptionLabel={(option) =>
-                `${option.branch_code} - ${option.branch_name}`
-              }
-              value={
-                branches.find(
-                  (b) => b.branch_code === state.formData.branch_code,
-                ) || null
-              }
-              onChange={(_, newValue) =>
-                state.setFormData({
-                  ...state.formData,
-                  branch_code: newValue?.branch_code || "",
-                })
-              }
-              renderInput={(params) => (
-                <TextField {...params} label="Branch" required />
-              )}
-            />
-            <Autocomplete
-              size="small"
               options={customers || []}
               getOptionLabel={(option) => customerDisplayName(option) || ""}
               getOptionKey={(option) => option.id}
@@ -2531,60 +2339,6 @@ export default function SalesPage() {
                 <TextField {...params} label="Customer" required />
               )}
             />
-            <Autocomplete
-              size="small"
-              options={(customers || []).filter(
-                (c) => c.is_customer_agent && c.active,
-              )}
-              getOptionLabel={(option) =>
-                `${option.customer_name}${option.commission_rate ? ` (${option.commission_rate}%)` : ""}`
-              }
-              getOptionKey={(option) => option.id}
-              value={
-                customers?.find(
-                  (c) => c.id === state.formData.customer_agent_id,
-                ) || null
-              }
-              onChange={(_, newValue) => {
-                state.setFormData({
-                  ...state.formData,
-                  customer_agent_id: newValue?.id || undefined,
-                });
-                // Assign the commission from the order: pre-fill with the
-                // agent's default rate (editable below), clear when removed.
-                setManualCommissionRate(
-                  newValue?.commission_rate != null
-                    ? Number(newValue.commission_rate)
-                    : null,
-                );
-                setManualCommissionAmount(null);
-              }}
-              renderInput={(params) => (
-                <TextField {...params} label="Customer Agent (Optional)" />
-              )}
-            />
-            {state.formData.customer_agent_id && (
-              <TextField
-                size="small"
-                type="number"
-                label="Commission Rate"
-                value={manualCommissionRate ?? ""}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setManualCommissionRate(v === "" ? null : Math.max(0, Math.min(100, parseFloat(v) || 0)));
-                  setManualCommissionAmount(null);
-                }}
-                inputProps={{ min: 0, max: 100, step: 0.1 }}
-                InputProps={{
-                  endAdornment: <InputAdornment position="end">%</InputAdornment>,
-                }}
-                helperText={
-                  manualCommissionRate != null && manualCommissionRate > 0
-                    ? `Commission: ${currencySymbol} ${fmtLKR(calcOrderTotals().grandTotal * (manualCommissionRate / 100))} — created as pending for approval`
-                    : "Assign the agent commission rate for this order"
-                }
-              />
-            )}
           </FormSection>
 
           {/* Customer Credit Information Panel */}
@@ -2692,7 +2446,7 @@ export default function SalesPage() {
               }}
             >
               <Typography variant="subtitle2" sx={{ mb: 1.5, fontWeight: 600 }}>
-                Recent Sales History (Last 5 from All Branches)
+                Recent Sales History (Last 5)
               </Typography>
               {loadingRecentSales ? (
                 <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
@@ -2703,7 +2457,6 @@ export default function SalesPage() {
                   <TableHead>
                     <TableRow>
                       <TableCell>Invoice #</TableCell>
-                      <TableCell>Branch</TableCell>
                       <TableCell>Date</TableCell>
                       <TableCell>Payment</TableCell>
                       <TableCell>Products</TableCell>
@@ -2732,13 +2485,6 @@ export default function SalesPage() {
                           >
                             {sale.invoice_no}
                           </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <TChip
-                            label={sale.branch_code}
-                            size="small"
-                            variant="outlined"
-                          />
                         </TableCell>
                         <TableCell>
                           {format(new Date(sale.created_date), "dd/MM/yyyy")}
@@ -2960,7 +2706,7 @@ export default function SalesPage() {
                   Browse & Select Items
                 </Typography>
 
-                {/* Brand + Product + Branch dropdowns in one row */}
+                {/* Brand + Product dropdowns in one row */}
                 <Box sx={{ display: "flex", gap: 1, mb: 1.5 }}>
                   <Autocomplete
                     size="small"
@@ -3003,22 +2749,6 @@ export default function SalesPage() {
                     )}
                     noOptionsText="No products"
                   />
-                  <Autocomplete
-                    size="small"
-                    sx={{ flex: 1 }}
-                    options={branches}
-                    getOptionLabel={(b: any) => `${b.branch_code} — ${b.branch_name}`}
-                    value={branches.find((b: any) => b.branch_code === (manualBranchCode || state.formData.branch_code)) || null}
-                    onChange={(_, v) => setManualBranchCode(v?.branch_code ?? null)}
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        label="Branch"
-                        placeholder="Select branch..."
-                      />
-                    )}
-                    noOptionsText="No branches"
-                  />
                 </Box>
 
                 {/* Available stock list for selected product */}
@@ -3047,8 +2777,7 @@ export default function SalesPage() {
                   ) : manualStockItems.length === 0 ? (
                     <Box sx={{ p: 2, textAlign: "center" }}>
                       <Typography variant="body2" color="text.secondary">
-                        No available stock for this product in{" "}
-                        {state.formData.branch_code || "selected branch"}
+                        No available stock for this product
                       </Typography>
                     </Box>
                   ) : (
@@ -3071,7 +2800,7 @@ export default function SalesPage() {
                               fontSize: "0.75rem",
                             }}
                           >
-                            Branch
+                            Location
                           </TableCell>
                           <TableCell sx={{ py: 0.5, width: 64 }} />
                         </TableRow>
@@ -3105,7 +2834,7 @@ export default function SalesPage() {
                                   `${s.batch_no ? `Batch ${s.batch_no}` : "Lot"} \u00d7 ${s.quantity}`}
                               </TableCell>
                               <TableCell sx={{ py: 0.5, fontSize: "0.75rem", color: "text.secondary" }}>
-                                {s.branch_code}
+                                {s.location_name || "-"}
                               </TableCell>
                               <TableCell sx={{ py: 0.5 }}>
                                 {isLotRow && (
@@ -3205,7 +2934,6 @@ export default function SalesPage() {
                   <TableRow sx={modernTableStyles.headerRow}>
                     <TableCell sx={{ width: 110 }}>Barcode</TableCell>
                     <TableCell sx={{ width: "auto" }}>Product</TableCell>
-                    <TableCell sx={{ width: 100 }}>Branch Code</TableCell>
                     <TableCell align="right" sx={{ width: 80 }}>
                       Warranty
                     </TableCell>
@@ -3226,7 +2954,7 @@ export default function SalesPage() {
                 <TableBody>
                   {lineItems.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} sx={modernTableStyles.emptyCell}>
+                      <TableCell colSpan={7} sx={modernTableStyles.emptyCell}>
                         Scan barcodes above to add items
                       </TableCell>
                     </TableRow>
@@ -3285,13 +3013,6 @@ export default function SalesPage() {
                           <Typography variant="body2">
                             {item.product_name || `Product #${item.product_id}`}
                           </Typography>
-                        </TableCell>
-
-                        {/* Branch Code Column */}
-                        <TableCell>
-                          {item.branch_code ||
-                            state.formData.branch_code ||
-                            "-"}
                         </TableCell>
 
                         {/* Warranty Column */}
@@ -3474,7 +3195,7 @@ export default function SalesPage() {
                   )}
                   {/* Gross Total Row */}
                   <TableRow sx={{ bgcolor: "action.hover" }}>
-                    <TableCell colSpan={7} align="right">
+                    <TableCell colSpan={6} align="right">
                       <Typography fontWeight="bold">Gross Total:</Typography>
                     </TableCell>
                     <TableCell align="right">
@@ -3486,7 +3207,7 @@ export default function SalesPage() {
                   {/* Item Discounts Row - Only if any item has discount */}
                   {calculateTotalItemDiscounts() > 0 && (
                     <TableRow sx={{ bgcolor: "error.lighter" }}>
-                      <TableCell colSpan={7} align="right">
+                      <TableCell colSpan={6} align="right">
                         <Box
                           sx={{
                             display: "flex",
@@ -3510,7 +3231,7 @@ export default function SalesPage() {
                   )}
                   {/* Subtotal Row (after item discounts) */}
                   <TableRow sx={{ bgcolor: "grey.100" }}>
-                    <TableCell colSpan={7} align="right">
+                    <TableCell colSpan={6} align="right">
                       <Typography fontWeight="bold">Subtotal:</Typography>
                     </TableCell>
                     <TableCell align="right">
@@ -3522,7 +3243,7 @@ export default function SalesPage() {
                   {/* Invoice Discount Row - applied on subtotal */}
                   {discountValue > 0 && (
                     <TableRow sx={{ bgcolor: "warning.lighter" }}>
-                      <TableCell colSpan={7} align="right">
+                      <TableCell colSpan={6} align="right">
                         <Box
                           sx={{
                             display: "flex",
@@ -3551,7 +3272,7 @@ export default function SalesPage() {
                   {/* Tax Row - shown whenever tax is applied (back-calculated inclusive) */}
                   {effectiveTaxRate > 0 && (
                     <TableRow sx={{ bgcolor: "info.lighter" }}>
-                      <TableCell colSpan={7} align="right">
+                      <TableCell colSpan={6} align="right">
                         <Box
                           sx={{
                             display: "flex",
@@ -3576,7 +3297,7 @@ export default function SalesPage() {
                   {/* Credit Note Payment Row - Only if applied */}
                   {creditNoteAmount > 0 && (
                     <TableRow sx={{ bgcolor: "success.lighter" }}>
-                      <TableCell colSpan={7} align="right">
+                      <TableCell colSpan={6} align="right">
                         <Box
                           sx={{
                             display: "flex",
@@ -3603,7 +3324,7 @@ export default function SalesPage() {
                   {selectedPaymentCard &&
                     calcOrderTotals().serviceCharge > 0 && (
                       <TableRow sx={{ bgcolor: "grey.100" }}>
-                        <TableCell colSpan={7} align="right">
+                        <TableCell colSpan={6} align="right">
                           <Typography
                             fontWeight="medium"
                             color="text.secondary"
@@ -3625,7 +3346,7 @@ export default function SalesPage() {
                     )}
                   {/* Grand Total Row */}
                   <TableRow sx={{ bgcolor: "primary.lighter" }}>
-                    <TableCell colSpan={7} align="right">
+                    <TableCell colSpan={6} align="right">
                       <Typography fontWeight="bold" color="primary.main">
                         Grand Total{taxMode === "inclusive" && effectiveTaxRate > 0 ? " (incl. taxes)" : ""}:
                       </Typography>
@@ -4373,83 +4094,6 @@ export default function SalesPage() {
             </Box>
           </Paper>
 
-          {/* Agent Commission Section */}
-          {state.formData.customer_agent_id && (() => {
-            const agent = (customers || []).find((c: any) => c.id === state.formData.customer_agent_id);
-            const baseRate = agent?.commission_rate ?? 0;
-            const totals = calcOrderTotals();
-            // Effective rate: manual override > agent rate > 0
-            const effectiveRate = manualCommissionRate !== null ? manualCommissionRate : baseRate;
-            const calculatedAmt = totals.grandTotal * (effectiveRate / 100);
-            // Effective amount: manual amount override > calculated
-            const effectiveAmt = manualCommissionAmount !== null ? manualCommissionAmount : calculatedAmt;
-            return (
-              <Paper variant="outlined" sx={{ p: 2, mb: 2, borderColor: "primary.main", borderWidth: 2 }}>
-                {/* Header row */}
-                <Box sx={{ mb: 1.5 }}>
-                  <Typography variant="subtitle2" fontWeight="bold" color="primary">
-                    Agent Commission — {agent?.customer_name ?? `Agent #${state.formData.customer_agent_id}`}
-                  </Typography>
-                  {baseRate > 0 && manualCommissionRate === null && manualCommissionAmount === null && (
-                    <Typography variant="caption" color="text.secondary">
-                      Default: {baseRate}% × {currencySymbol} {fmtLKR(totals.grandTotal)} = {currencySymbol} {fmtLKR(calculatedAmt)}
-                    </Typography>
-                  )}
-                </Box>
-
-                {/* Manual override row */}
-                <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap", mb: 1 }}>
-                  <TextField
-                    size="small"
-                    label="Rate % (override)"
-                    type="number"
-                    value={manualCommissionRate ?? ""}
-                    placeholder={baseRate > 0 ? `Default: ${baseRate}%` : "Enter rate"}
-                    onChange={(e) => {
-                      const v = e.target.value === "" ? null : parseFloat(e.target.value);
-                      setManualCommissionRate(v);
-                      // If rate changes, clear manual amount so it recalculates
-                      setManualCommissionAmount(null);
-                    }}
-                    inputProps={{ min: 0, max: 100, step: 0.01 }}
-                    sx={{ width: 160 }}
-                    InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
-                  />
-                  <TextField
-                    size="small"
-                    label={`Commission Amount (${currencySymbol})`}
-                    type="number"
-                    value={manualCommissionAmount !== null ? manualCommissionAmount : effectiveAmt.toFixed(2)}
-                    onChange={(e) => {
-                      setManualCommissionAmount(parseFloat(e.target.value) || 0);
-                    }}
-                    inputProps={{ min: 0, step: 0.01 }}
-                    sx={{ width: 200 }}
-                    InputProps={{ startAdornment: <InputAdornment position="start">{currencySymbol}</InputAdornment> }}
-                  />
-                  {(manualCommissionRate !== null || manualCommissionAmount !== null) && (
-                    <Button
-                      size="small" variant="text" color="secondary"
-                      onClick={() => { setManualCommissionRate(null); setManualCommissionAmount(null); }}
-                    >
-                      Reset to default
-                    </Button>
-                  )}
-                  <TChip
-                    label={`Commission: ${currencySymbol} ${fmtLKR(effectiveAmt)}`}
-                    color="primary"
-                    size="small"
-                    variant="outlined"
-                  />
-                </Box>
-
-                <Alert severity="info" sx={{ mt: 1 }}>
-                  Commission will be created as <strong>pending</strong> and requires approval before payment.
-                </Alert>
-              </Paper>
-            );
-          })()}
-
           {/* Step 3 Navigation */}
         </>
       )}
@@ -4592,10 +4236,9 @@ export default function SalesPage() {
             Back to Sales
           </Button>
           ) : (
-            <TSearchBar canClear={!!(state.searchQuery || filterStatus || filterBranch)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(state.searchQuery || filterStatus)} onClear={handleClearFilters}>
               <TSearchField label="Search by invoice no, customer name" value={state.searchQuery} onChange={(v) => state.setSearchQuery(v)} />
               <TStatusFilter label="Status" options={INVOICE_STATUS_OPTIONS} value={filterStatus} onChange={setFilterStatus} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
             </TSearchBar>
           )
         }

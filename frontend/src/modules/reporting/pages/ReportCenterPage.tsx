@@ -41,7 +41,6 @@ import { handleApiError } from "@/utils/errorHandling";
 import {
   reportCenterApi,
   type ExportFormat,
-  type Option,
   type ParamValues,
   type RecentRun,
   type ReportCatalog,
@@ -96,7 +95,6 @@ export default function ReportCenterPage() {
 
   const [catalog, setCatalog] = useState<ReportCatalog | null>(null);
   const [recent, setRecent] = useState<RecentRun[]>([]);
-  const [branches, setBranches] = useState<Option[]>([]);
   const [favourites, setFavourites] = useState<string[]>(readFavourites);
   const [search, setSearch] = useState("");
 
@@ -125,7 +123,6 @@ export default function ReportCenterPage() {
   useEffect(() => {
     loadCatalog();
     reportCenterApi.recent().then(setRecent).catch(() => {});
-    reportCenterApi.branches().then(setBranches).catch(() => {});
   }, [loadCatalog]);
 
   // ── Running ──────────────────────────────────────────────────────────────
@@ -383,7 +380,7 @@ export default function ReportCenterPage() {
               </Stack>
 
               {report.params.length > 0 && (
-                <ReportParamsForm params={report.params} values={params} onChange={setParams} branches={branches} />
+                <ReportParamsForm params={report.params} values={params} onChange={setParams} />
               )}
 
               <Stack direction="row" spacing={1} sx={{ mt: 2 }} flexWrap="wrap" useFlexGap>

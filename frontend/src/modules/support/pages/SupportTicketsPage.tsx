@@ -4,11 +4,11 @@ import { Box, Paper } from "@mui/material";
 import { DataGrid, GridColDef } from "@mui/x-data-grid";
 import {
   Add as AddIcon,
-  Edit as EditIcon,
   Delete as DeleteIcon,
 } from "@mui/icons-material";
 import { useForm } from "react-hook-form";
 import {
+  TEditButton,
   TPageHeader,
   TButton,
   TExportButton,
@@ -23,7 +23,6 @@ import {
 import { formatDateTime, todayISO } from "@/utils/formatters";
 import { supportTicketsApi } from "@/modules/support/api";
 import { CustomerSupportCreate } from "@/modules/support/types";
-import { useBranchFilter } from "@/hooks/useBranchFilter";
 import { useReferenceData } from "@/hooks/useReferenceData";
 import { usePermission } from "@/auth/permissions";
 import { handleApiError } from "@/utils/errorHandling";
@@ -35,7 +34,6 @@ export default function SupportTicketsPage() {
   const [openDialog, setOpenDialog] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const { dialogProps, confirm } = useTConfirmDialog();
-  const { getDefaultBranchCode } = useBranchFilter();
   const canCreate = usePermission("support_tickets", "create");
   const canUpdate = usePermission("support_tickets", "update");
   const canDelete = usePermission("support_tickets", "delete");
@@ -45,11 +43,7 @@ export default function SupportTicketsPage() {
     queryFn: () => supportTicketsApi.getAll({ limit: 1000 }),
   });
 
-  const { data: refData, filteredBranches } = useReferenceData(["branches", "customers", "employees"]);
-  const branchOptions = filteredBranches.map((b) => ({
-    value: b.branch_code,
-    label: `${b.branch_code} - ${b.branch_name}`,
-  }));
+  const { data: refData } = useReferenceData(["customers", "employees"]);
   const userOptions = useMemo(
     () =>
       (refData?.employees || [])
@@ -71,7 +65,6 @@ export default function SupportTicketsPage() {
       date: todayISO(),
       job_description: "",
       contact_person: "",
-      branch_code: "",
       assigned_user_id: NO_USER,
       customer_id: null,
       invoice_id: null,
@@ -134,7 +127,6 @@ export default function SupportTicketsPage() {
     { field: "job_number", headerName: "Job #", width: 130 },
     { field: "job_type", headerName: "Type", width: 120 },
     { field: "contact_person", headerName: "Contact", width: 150 },
-    { field: "branch_code", headerName: "Branch", width: 100 },
     {
       field: "assigned_user_id",
       headerName: "Assigned To",
@@ -168,18 +160,13 @@ export default function SupportTicketsPage() {
       display: "flex",
       renderCell: (params) => (
         <Box sx={{ display: "flex", gap: 0.5 }}>
-          {canUpdate && <TIconButton
-            size="small"
-            color="primary"
-            tooltip="Edit"
+          {canUpdate && <TEditButton
             onClick={() => {
               setEditingId(params.row.id);
               reset(params.row);
               setOpenDialog(true);
             }}
-          >
-            <EditIcon />
-          </TIconButton>}
+          />}
           {canDelete && <TIconButton
             size="small"
             color="danger"
@@ -213,7 +200,6 @@ export default function SupportTicketsPage() {
       job_type: "",
       date: todayISO(),
       contact_person: "",
-      branch_code: getDefaultBranchCode || "",
       assigned_user_id: NO_USER,
       customer_id: null,
       invoice_id: null,
@@ -234,7 +220,6 @@ export default function SupportTicketsPage() {
                 "Job #",
                 "Type",
                 "Contact",
-                "Branch",
                 "Assigned To",
                 "Date",
                 "Description",
@@ -245,7 +230,6 @@ export default function SupportTicketsPage() {
                   t.job_number || "",
                   t.job_type || "",
                   t.contact_person || "",
-                  t.branch_code || "",
                   t.assigned_user_id ?? "",
                   t.date || "",
                   t.job_description || "",
@@ -296,15 +280,6 @@ export default function SupportTicketsPage() {
             label="Contact Person"
             required
             rules={{ required: "Contact person is required" }}
-          />
-          <TFormField
-            name="branch_code"
-            control={control}
-            label="Branch"
-            fieldType="select"
-            options={branchOptions}
-            required
-            rules={{ required: "Branch is required" }}
           />
           {userOptions.length > 0 ? (
             <TFormField

@@ -197,7 +197,7 @@ class TestBatchDailyLimit:
         groups = [_po_body(world["branch"], world["supplier"], world["product"]), _po_body(world["other"], world["supplier"], world["product"])]
         r = superclient.post(f"{P}/orders/batch", json={"groups": groups})
         assert r.status_code == 400, r.text
-        assert world["other"].branch_code in r.json()["detail"]
+        assert "remain today" in r.json()["detail"]
         # nothing was created for the branch that had room
         assert not superclient.get(f"{P}/orders", params={"branch_code": world["branch"].branch_code}).json()
 

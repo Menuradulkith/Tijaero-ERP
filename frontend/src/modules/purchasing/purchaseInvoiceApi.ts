@@ -50,7 +50,6 @@ export interface PurchaseInvoice {
   supplier_invoice_no: string;
   supplier_invoice_date: string;
   supplier_id: number;
-  branch_code: string;
   received_date: string;
   due_date: string;
   subtotal: number;
@@ -77,7 +76,6 @@ export interface PurchaseInvoiceListItem {
   supplier_invoice_no: string;
   supplier_invoice_date: string;
   supplier_id: number;
-  branch_code: string;
   received_date: string;
   due_date: string;
   payment_type: string; // "credit" or "non_credit"
@@ -101,7 +99,6 @@ export interface PurchaseInvoiceCreate {
   supplier_invoice_no: string;
   supplier_invoice_date: string;
   supplier_id: number;
-  branch_code: string;
   received_date: string;
   due_date: string;
   payment_type?: string; // "credit" or "non_credit"
@@ -154,7 +151,6 @@ export interface GRNInvoiceableItem {
   total_received_amount: number;
   already_invoiced_amount: number;
   remaining_amount: number;
-  branch_code: string;
   products: GRNInvoiceableProductDetail[];
 }
 
@@ -170,7 +166,6 @@ export interface OutstandingGRNItem {
   total_received_qty: number;
   total_received_amount: number;
   remaining_amount: number;
-  branch_code: string;
   days_since_grn: number;
 }
 
@@ -186,7 +181,6 @@ export interface PaymentWithAllocationsCreate {
   payment_amount: number;
   reference_number?: string;
   bank_name?: string;
-  branch_code: string;
   remarks?: string;
   allocations: PaymentAllocationItem[];
 }
@@ -205,7 +199,6 @@ export const purchaseInvoicesApi = {
   // List invoices with filters
   getAll: async (params?: {
     supplier_id?: number;
-    branch_code?: string;
     status?: string;
     payment_status?: string;
     payment_type?: string;
@@ -258,11 +251,9 @@ export const purchaseInvoicesApi = {
   },
 
   // Get GRNs that can be invoiced for a supplier
-  getInvoiceableGRNs: async (supplierId: number, branchCode?: string) => {
-    const params = branchCode ? { branch_code: branchCode } : {};
+  getInvoiceableGRNs: async (supplierId: number) => {
     const response = await apiClient.get<GRNInvoiceableItem[]>(
-      `/purchasing/invoices/supplier/${supplierId}/invoiceable-grns`,
-      { params }
+      `/purchasing/invoices/supplier/${supplierId}/invoiceable-grns`
     );
     return response.data;
   },
@@ -278,7 +269,6 @@ export const purchaseInvoicesApi = {
   // Get all outstanding invoices across all suppliers (for report page)
   getOutstandingInvoices: async (params?: {
     supplier_id?: number;
-    branch_code?: string;
     payment_type?: string;
   }) => {
     const response = await apiClient.get<PurchaseInvoiceListItem[]>(
@@ -300,7 +290,6 @@ export const purchaseInvoicesApi = {
   // Get all outstanding (uninvoiced) GRNs across all suppliers
   getOutstandingGRNs: async (params?: {
     supplier_id?: number;
-    branch_code?: string;
   }) => {
     const response = await apiClient.get<OutstandingGRNItem[]>(
       "/purchasing/invoices/outstanding-grns",

@@ -18,7 +18,6 @@ import {
   MasterDetailLayout,
   showErrorToast,
   showSuccessToast,
-  TBranchFilter,
   TCurrency,
   TDataGrid,
   type TDataGridColumn,
@@ -30,7 +29,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 import { handleApiError } from "@/utils/errorHandling";
-import { useReferenceData } from "@/hooks";
 import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -95,13 +93,11 @@ export default function PettyCashPage() {
   // (see backend/app/modules/finance/api.py) — there is no separate
   // petty_cash permission, so the UI must check the same resource.
   const canCreate = usePermission("cashbook", "create");
-  const { filteredBranches } = useReferenceData();
 
   // UI State
   const [selectedFundId, setSelectedFundId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [branchFilter, setBranchFilter] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -112,7 +108,6 @@ export default function PettyCashPage() {
 
   // Form states
   const emptyFund = (): Partial<PettyCashFundCreate> => ({
-    branch_code: filteredBranches[0]?.branch_code || "MAIN",
     opening_balance: 0,
     opened_date: todayISO(),
   });
@@ -188,11 +183,10 @@ export default function PettyCashPage() {
     const q = searchTerm.toLowerCase();
     return (fundsData.items as PettyCashFund[]).filter(
       (fund) =>
-        (!branchFilter || fund.branch_code === branchFilter) &&
         (!statusFilter || fund.status === statusFilter) &&
-        (fund.petty_cash_no.toLowerCase().includes(q) || fund.branch_code.toLowerCase().includes(q)),
+        fund.petty_cash_no.toLowerCase().includes(q),
     );
-  }, [fundsData?.items, searchTerm, branchFilter, statusFilter]);
+  }, [fundsData?.items, searchTerm, statusFilter]);
 
   // Header falls back to the list row while the detail query loads.
   const fund: PettyCashFund | undefined =
@@ -337,11 +331,10 @@ export default function PettyCashPage() {
     onClose: back,
     onNew: canCreate ? () => { setFormData(emptyFund()); setCreating(true); } : undefined,
   });
-  const createValid = !!formData.branch_code && !!formData.opening_balance && formData.opening_balance > 0;
+  const createValid = !!formData.opening_balance && formData.opening_balance > 0;
 
   const columns: TDataGridColumn<PettyCashFund>[] = [
     { field: "petty_cash_no", header: "Fund No", minWidth: 150, flex: 1 },
-    { field: "branch_code", header: "Branch", width: 120 },
     { field: "opened_date", header: "Opened", width: 120, type: "date" },
     { field: "opening_balance", header: "Opening Balance", width: 150, type: "currency", align: "right", headerAlign: "right" },
     { field: "current_balance", header: "Current Balance", width: 150, type: "currency", align: "right", headerAlign: "right" },
@@ -410,21 +403,7 @@ export default function PettyCashPage() {
 
   const createForm = (
     <>
-      <FormSection title="Fund" columns={3}>
-        <TextField
-          label="Branch"
-          select
-          size="small"
-          required
-          value={formData.branch_code || ""}
-          onChange={(e) => setFormData({ ...formData, branch_code: e.target.value })}
-        >
-          {filteredBranches.map((branch) => (
-            <MenuItem key={branch.branch_code} value={branch.branch_code}>
-              {branch.branch_name}
-            </MenuItem>
-          ))}
-        </TextField>
+      <FormSection title="Fund" columns={2}>
         <TextField
           label="Opening Balance"
           type="number"
@@ -458,9 +437,8 @@ export default function PettyCashPage() {
   const viewDetail = fund && (
     <>
       {isLoadingDetail && <LinearProgress sx={{ mb: 1 }} />}
-      <FormSection title="Fund Information" columns={3}>
+      <FormSection title="Fund Information" columns={fund.status === "closed" ? 3 : 2}>
         <TextField label="Fund No" size="small" value={fund.petty_cash_no} disabled />
-        <TextField label="Branch" size="small" value={fund.branch_code ?? ""} disabled />
         <TextField label="Opened Date" size="small" value={displayDate(fund.opened_date)} disabled />
         <TextField label="Opening Balance" size="small" value={fmt(fund.opening_balance)} disabled />
         <TextField label="Current Balance" size="small" value={fmt(fund.current_balance)} disabled />
@@ -603,16 +581,14 @@ export default function PettyCashPage() {
                   Petty Cash
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  Small cash kept at a branch for daily expenses
+                  Small cash kept for daily expenses
                 </Typography>
               </Box>
-              <TSearchBar canClear={!!(searchTerm || branchFilter || statusFilter)} onClear={() => {
+              <TSearchBar canClear={!!(searchTerm || statusFilter)} onClear={() => {
                 setSearchTerm("");
-                setBranchFilter(null);
                 setStatusFilter(null);
               }}>
                 <TSearchField label="Search funds" value={searchTerm} onChange={setSearchTerm} />
-                <TBranchFilter label="Branch" branches={filteredBranches} value={branchFilter} onChange={setBranchFilter} />
                 <TSearchableSelect
                   label="Status"
                   value={statusFilter}

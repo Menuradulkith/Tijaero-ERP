@@ -4,8 +4,9 @@ from typing import List, Optional, Tuple
 from app.core import timezone as tz
 from app.core.money import line_amounts, money
 
-from app.modules.common.approval_service import approval_service, ApprovalType, ApprovalStatus
+from app.modules.common.approval_service import ApprovalStatus
 from app.modules.sales.models import Invoice, InvoiceItems
+from app.modules.sales.quotation_costs import quote_unit_costs
 from app.modules.sales.quotation_models import (DiscountType, QuoteStatus,
                                                 SalesQuote,
                                                 SalesQuoteItem)
@@ -24,6 +25,7 @@ from app.modules.sales.quotation_schemas import (ConvertToInvoiceRequest,
 from fastapi import HTTPException, status
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
+from app.common.site import MAIN_SITE, doc_prefix
 
 
 class SalesQuoteService:
@@ -49,16 +51,8 @@ class SalesQuoteService:
     def get_quote_by_id(self, db: Session, quote_id: int) -> Optional[SalesQuote]:
         """Get quote by ID"""
         quote = self.repository.get_by_id_with_items(db, quote_id)
-        if quote and quote.status not in (
-            QuoteStatus.EXPIRED.value, QuoteStatus.COMPLETED.value,
-            QuoteStatus.CANCELLED.value, QuoteStatus.REJECTED.value,
-            QuoteStatus.SO_CREATED.value, QuoteStatus.REVISED.value,
-            QuoteStatus.PARTIALLY_PROCESSED.value,
-        ) and quote.valid_until < tz.today():
-            quote.status = QuoteStatus.EXPIRED.value
-            db.commit()
-            db.refresh(quote)
         if quote:
+            self._expire_if_due(db, quote)
             self._attach_related_purchase_orders(db, quote)
             self._attach_user_names(db, [quote])
         return quote
@@ -140,8 +134,8 @@ class SalesQuoteService:
     ) -> Tuple[List[SalesQuote], int, int]:
         """Get filtered quotes with pagination"""
         # Lazily flip any quote past its valid_until date to "expired" before
-        # listing — cheaper than a scheduled job and keeps the status accurate
-        # for anyone browsing the list, without needing a cron/worker process.
+        # listing, so the list is right even between two runs of the hourly job
+        # (notifications/scheduler.py).
         self.mark_expired_quotes(db)
         skip = (page - 1) * per_page
         quotes, total = self.repository.get_filtered(db, filters, skip, per_page)
@@ -169,20 +163,13 @@ class SalesQuoteService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Customer with id {quote_data.customer_id} not found"
             )
-        if not customer.active:
+        # A draft customer may get a quotation; the order made from it needs an active customer.
+        if not customer.active and not customer.is_draft:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Customer '{customer.customer_name}' is inactive. Please reactivate the customer before creating a quotation."
+                detail=f"Customer '{customer.customer_name}' {customer.not_active_reason()} before creating a quotation."
             )
 
-        # ── Validate customer agent is active (if provided) ──
-        if quote_data.customer_agent_id:
-            agent = db.query(Customer).filter(Customer.id == quote_data.customer_agent_id).first()
-            if agent and not agent.active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Customer agent '{agent.customer_name}' is inactive. Please reactivate the agent before creating a quotation."
-                )
 
         from app.modules.products.active import ensure_products_active
         ensure_products_active(db, (i.product_id for i in quote_data.items), "adding it to a quotation")
@@ -205,13 +192,14 @@ class SalesQuoteService:
             branch_code=quote_data.branch_code,
             customer_id=quote_data.customer_id,
             sale_rep_id=quote_data.sale_rep_id if quote_data.sale_rep_id else None,
-            customer_agent_id=quote_data.customer_agent_id,
             created_date=now.date(),
             created_date_time=now,
             valid_until=quote_data.valid_until,
             expected_delivery_date=quote_data.expected_delivery_date,
-            status=QuoteStatus.PENDING_APPROVAL.value,
-            approval=False,
+            payment_term_days=quote_data.payment_term_days,
+            shipment_method=quote_data.shipment_method.value if quote_data.shipment_method else None,
+            status=QuoteStatus.CREATED.value,
+            approval=False,  # only older quotations have it: purchase / sales orders are not made from quotations
             is_estimate=is_estimate,
             remarks=quote_data.remarks,
             customer_notes=quote_data.customer_notes,
@@ -226,8 +214,9 @@ class SalesQuoteService:
         )
         
         # Add items
+        costs = quote_unit_costs(db, (i.product_id for i in quote_data.items))
         for item_data in quote_data.items:
-            item = self._create_quote_item(item_data, now)
+            item = self._create_quote_item(item_data, now, costs.get(item_data.product_id))
             quote.items.append(item)
         
         # Calculate totals
@@ -248,20 +237,6 @@ class SalesQuoteService:
         )
         db.commit()
 
-        # Every new quote starts pending approval — create the approval
-        # request the same way PurchasingOrderService.create_order does for POs.
-        approval_record = approval_service.create_approval_request(
-            db=db,
-            approval_type=ApprovalType.SALES_QUOTE,
-            reference_id=created.id,
-            reference_no=created.quote_no,
-            branch_code=created.branch_code,
-            requested_by=created_by or 0,
-            remarks="Sales quotation pending approval.",
-            approval_group="sales_quote_approvers",
-        )
-        created.approval_id = approval_record.id
-        db.commit()
         db.refresh(created)
 
         return created
@@ -285,50 +260,34 @@ class SalesQuoteService:
                 detail=f"Quote with ID {quote_id} not found"
             )
         
-        # Check if quote can be edited (not converted, cancelled or superseded)
-        if quote.status in [QuoteStatus.COMPLETED.value, QuoteStatus.CANCELLED.value, QuoteStatus.REVISED.value, QuoteStatus.SO_CREATED.value]:
+        self._expire_if_due(db, quote)
+        if quote.status != QuoteStatus.CREATED.value or quote.submitted_date:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot edit quote in '{quote.status}' status"
-            )
-        if quote.approval or quote.status == QuoteStatus.APPROVED.value:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="An approved quotation can't be edited; create a revision instead.",
+                detail=f"Only a quotation that was not sent yet can be edited (this one is '{quote.status}'). Clone it to make a new one.",
             )
         from app.common.concurrency import ensure_not_stale
         ensure_not_stale(quote.updated_at, None, f"Quotation {quote.quote_no}", quote_data.expected_version)
-
-        was_approved = quote.status == QuoteStatus.APPROVED.value
 
         # ── Validate customer is active (if customer is being changed) ──
         update_dict = quote_data.model_dump(exclude_unset=True, exclude={'items', 'expected_version'})
         today_ = tz.today()
         if 'valid_until' in update_dict and update_dict['valid_until'] != quote.valid_until and update_dict['valid_until'] < today_:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Valid-until date cannot be moved into the past")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Expiry date cannot be moved into the past")
         if update_dict.get('expected_delivery_date') and update_dict['expected_delivery_date'] != quote.expected_delivery_date and update_dict['expected_delivery_date'] < today_:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Expected delivery date cannot be moved into the past")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Requested delivery date cannot be moved into the past")
         if 'branch_code' in update_dict and update_dict['branch_code'] != quote.branch_code:
             from app.common.branch_validation import validate_branch_is_active
             validate_branch_is_active(db, update_dict['branch_code'])
         if 'customer_id' in update_dict:
             from app.modules.customers.models import Customer
             customer = db.query(Customer).filter(Customer.id == update_dict['customer_id']).first()
-            if customer and not customer.active:
+            if customer and not customer.active and not customer.is_draft:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Customer '{customer.customer_name}' is inactive. Please reactivate the customer before updating the quotation."
+                    detail=f"Customer '{customer.customer_name}' {customer.not_active_reason()} before updating the quotation."
                 )
 
-        # ── Validate customer agent is active (if agent is being changed) ──
-        if 'customer_agent_id' in update_dict and update_dict['customer_agent_id']:
-            from app.modules.customers.models import Customer as CustomerModel
-            agent = db.query(CustomerModel).filter(CustomerModel.id == update_dict['customer_agent_id']).first()
-            if agent and not agent.active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Customer agent '{agent.customer_name}' is inactive. Please reactivate the agent before updating the quotation."
-                )
 
         if quote_data.items is not None:
             from app.modules.products.active import ensure_products_active
@@ -346,8 +305,11 @@ class SalesQuoteService:
         before_values = {key: getattr(quote, key, None) for key in update_data}
         changed_fields = set(update_data.keys())
         for key, value in update_data.items():
-            if value is not None:
-                if key == 'discount_type':
+            if value is None:
+                if key in ('expected_delivery_date', 'payment_term_days', 'shipment_method'):  # these can be cleared
+                    setattr(quote, key, None)
+            else:
+                if key in ('discount_type', 'shipment_method'):
                     setattr(quote, key, value.value)
                 elif key == 'discount_value':
                     setattr(quote, 'discount_percentage', value)
@@ -370,6 +332,10 @@ class SalesQuoteService:
             if item_changes:
                 changed_fields.add("items")
 
+            # A product already quoted keeps the cost it was priced on; a new one gets today's
+            costs = {i.product_id: i.unit_cost for i in quote.items if i.unit_cost is not None}
+            costs.update(quote_unit_costs(db, (i.product_id for i in quote_data.items if i.product_id not in costs)))
+
             # Delete existing items
             self.repository.delete_items_by_quote_id(db, quote_id)
 
@@ -377,7 +343,7 @@ class SalesQuoteService:
             now = tz.now()
             quote.items = []
             for item_data in quote_data.items:
-                item = self._create_quote_item(item_data, now)
+                item = self._create_quote_item(item_data, now, costs.get(item_data.product_id))
                 quote.items.append(item)
 
         if (quote.tax_mode or "none") == "none":
@@ -389,14 +355,6 @@ class SalesQuoteService:
         quote.updated_by = user_id
 
         updated = self.repository.update(db, quote)
-
-        # SAL-15: an edit while the quotation waits for approval is flagged on the approval, so the approver
-        # knows the document changed after it was submitted (the approver always sees the current version).
-        if changed_fields and updated.status == QuoteStatus.PENDING_APPROVAL.value and updated.approval_id:
-            from app.modules.common.models import Approvals
-            _pending = db.query(Approvals).filter(Approvals.id == updated.approval_id).first()
-            if _pending is not None and _pending.status == ApprovalStatus.PENDING:
-                _pending.remark = f"Edited after submission on {tz.now().strftime('%Y-%m-%d %H:%M')}: review the current version."
 
         if changed_fields:
             from app.common.audit import log_audit, diff_changes
@@ -424,39 +382,6 @@ class SalesQuoteService:
             )
             db.commit()
 
-        # Editing an approved quote invalidates that approval — reset it to
-        # pending_approval and require re-approval, mirroring
-        # PurchasingOrderService.update_order's re-approval-on-edit behavior.
-        if was_approved and changed_fields:
-            from app.modules.common.models import Approvals
-
-            updated.status = QuoteStatus.PENDING_APPROVAL.value
-            # The frontend gates Send/Create PO/Create SO on this flag, not on
-            # status alone — it must be cleared too or those stay unlocked.
-            updated.approval = False
-            if updated.approval_id:
-                approval_record = db.query(Approvals).filter(
-                    Approvals.id == updated.approval_id
-                ).with_for_update().first()
-                if approval_record:
-                    approval_record.status = ApprovalStatus.PENDING
-                    approval_record.status_changed_by = None
-                    approval_record.remark = "Re-approval required: quotation was edited after approval."
-            else:
-                approval_record = approval_service.create_approval_request(
-                    db=db,
-                    approval_type=ApprovalType.SALES_QUOTE,
-                    reference_id=updated.id,
-                    reference_no=updated.quote_no,
-                    branch_code=updated.branch_code,
-                    requested_by=user_id or 0,
-                    remarks="Re-approval required: quotation was edited after approval.",
-                    approval_group="sales_quote_approvers",
-                )
-                updated.approval_id = approval_record.id
-            db.commit()
-            db.refresh(updated)
-
         return updated
 
 
@@ -479,19 +404,20 @@ class SalesQuoteService:
 
         new_status = status_update.status.value
 
-        # Only a few statuses can be set by hand. approved / rejected / pending_approval are decided by the
-        # approval workflow, and completed / revised / so_created / partially_processed by the document
-        # actions (convert, revise, create-SO) — letting a user set them here bypassed the approval.
-        manual = {QuoteStatus.ACCEPTED.value, QuoteStatus.CANCELLED.value, QuoteStatus.EXPIRED.value}
+        # Only a few statuses can be set by hand; the others follow from the document actions
+        # (send, confirm, reject).
+        manual = {QuoteStatus.ACCEPTED.value, QuoteStatus.EXPIRED.value}
         if new_status not in manual:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Status '{new_status}' cannot be set manually. Use the approval workflow or the document action.",
+                detail=f"Status '{new_status}' cannot be set manually. Use the document action.",
             )
+        if new_status == QuoteStatus.ACCEPTED.value:
+            self._refuse_if_expired(db, quote)
         if new_status == QuoteStatus.ACCEPTED.value and (not quote.approval or quote.status not in (QuoteStatus.APPROVED.value, QuoteStatus.SENT.value)):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A quotation can only be accepted after it has been approved.",
+                detail="A quotation can only be accepted after it was sent to the customer.",
             )
 
         # Validate status transition
@@ -533,114 +459,6 @@ class SalesQuoteService:
 
         return updated
 
-    def submit_for_approval(self, db: Session, quote_id: int, user_id: Optional[int] = None) -> SalesQuote:
-        """Resubmit a quote for approval (e.g. after editing a rejected quote),
-        creating a fresh approval request the same way create_quote does for a
-        brand-new one."""
-        quote = db.query(SalesQuote).filter(SalesQuote.id == quote_id).with_for_update().first()
-        if not quote:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Quote with ID {quote_id} not found"
-            )
-
-        if not self._is_valid_status_transition(quote.status, QuoteStatus.PENDING_APPROVAL.value):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot submit quote in '{quote.status}' status for approval"
-            )
-
-        from app.modules.products.active import ensure_products_active
-        ensure_products_active(
-            db, (i.product_id for i in quote.items if i.item_status != "cancelled"), "submitting the quotation"
-        )
-
-        quote.status = QuoteStatus.PENDING_APPROVAL.value
-
-        approval_record = approval_service.create_approval_request(
-            db=db,
-            approval_type=ApprovalType.SALES_QUOTE,
-            reference_id=quote.id,
-            reference_no=quote.quote_no,
-            branch_code=quote.branch_code,
-            requested_by=user_id or 0,
-            remarks="Sales quotation resubmitted for approval.",
-            approval_group="sales_quote_approvers",
-        )
-        quote.approval_id = approval_record.id
-
-        from app.common.audit import log_audit
-        log_audit(
-            db,
-            user_id=user_id or 0,
-            action="status_change",
-            entity_type="quotation",
-            entity_id=quote.id,
-            changes={"status": quote.status},
-        )
-        db.commit()
-        db.refresh(quote)
-        return quote
-
-    def resolve_quote_approval(
-        self, db: Session, quote_id: int, approve: bool, remarks: Optional[str] = None, user_id: int = 0
-    ) -> SalesQuote:
-        """
-        Approve or reject a pending sales quotation. Mirrors
-        PurchasingOrderService.approve_order: locks the quote and its linked
-        Approvals row and updates both together. Called only via the generic
-        approval dispatch (approval_service._dispatch_approve/_dispatch_reject),
-        never directly from a quotation-specific endpoint.
-        """
-        from app.modules.common.models import Approvals
-
-        quote = db.query(SalesQuote).filter(SalesQuote.id == quote_id).with_for_update().first()
-        if not quote:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Quote with ID {quote_id} not found"
-            )
-
-        if quote.status != QuoteStatus.PENDING_APPROVAL.value:
-            action_word = "approve" if approve else "reject"
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot {action_word}. Quote is not pending approval. Current status: {quote.status}"
-            )
-
-        if quote.approval_id:
-            approval_record = db.query(Approvals).filter(
-                Approvals.id == quote.approval_id
-            ).with_for_update().first()
-            if approval_record and approval_record.status == ApprovalStatus.PENDING:
-                approval_record.status = ApprovalStatus.APPROVED if approve else ApprovalStatus.REJECTED
-                approval_record.status_changed_by = user_id
-                approval_record.remark = remarks or f"{'Approved' if approve else 'Rejected'} by user {user_id}"
-
-        now = tz.now()
-        if approve:
-            quote.status = QuoteStatus.APPROVED.value
-            quote.approval = True
-            quote.approved_date = now
-        else:
-            quote.status = QuoteStatus.REJECTED.value
-            quote.rejection_date = now
-            if remarks:
-                quote.rejection_reason = remarks
-
-        from app.common.audit import log_audit
-        log_audit(
-            db,
-            user_id=user_id,
-            action="approve" if approve else "reject",
-            entity_type="quotation",
-            entity_id=quote.id,
-            changes={"status": quote.status, "remarks": remarks},
-        )
-        db.commit()
-        db.refresh(quote)
-        return quote
-
     def submit_to_customer(self, db: Session, quote_id: int) -> SalesQuote:
         """Submit quote to customer - updates status and sets submitted_date"""
         # Lock the quote row to prevent concurrent status changes
@@ -651,12 +469,11 @@ class SalesQuoteService:
                 detail=f"Quote with ID {quote_id} not found"
             )
         
-        # Only an internally approved quotation can go to the customer
-        valid_from = [QuoteStatus.APPROVED.value]
-        if quote.status not in valid_from or not quote.approval:
+        self._refuse_if_expired(db, quote)
+        if quote.status not in (QuoteStatus.CREATED.value, QuoteStatus.SENT.value, QuoteStatus.APPROVED.value):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot submit quote in '{quote.status}' status. It must be approved first."
+                detail=f"Cannot submit quote in '{quote.status}' status."
             )
         
         now = tz.now()
@@ -694,6 +511,7 @@ class SalesQuoteService:
                 detail=f"Quote with ID {quote_id} not found"
             )
         
+        self._refuse_if_expired(db, quote)
         valid_from = [
             QuoteStatus.SUBMITTED.value, QuoteStatus.UNDER_REVIEW.value,
             QuoteStatus.SENT.value,
@@ -728,17 +546,11 @@ class SalesQuoteService:
         if not (reason or "").strip():
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A rejection reason is required")
         reason = reason.strip()
-        if quote.status == QuoteStatus.PENDING_APPROVAL.value:
+        self._expire_if_due(db, quote)
+        if quote.status != QuoteStatus.SENT.value:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This quotation is waiting for approval; approve or reject it from Quotation Approvals.",
-            )
-        # Allow rejection from most non-final statuses
-        non_rejectable = [QuoteStatus.COMPLETED.value, QuoteStatus.CANCELLED.value, QuoteStatus.REVISED.value, QuoteStatus.REJECTED.value]
-        if quote.status in non_rejectable:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot reject quote in '{quote.status}' status"
+                detail=f"Only a quotation that was sent to the customer and not answered yet can be rejected (this one is '{quote.status}').",
             )
         
         now = tz.now()
@@ -787,42 +599,45 @@ class SalesQuoteService:
 
         return updated
 
-    def mark_as_sent(self, db: Session, quote_id: int) -> SalesQuote:
-        """Record that a quote was sent to the customer. This is deliberately
-        NOT a `status` transition — "sent" isn't tracked as a header status
-        at all, only as `submitted_date` (repurposed from the old
-        submit_to_customer flow), so marking a quote sent never disturbs its
-        real status (e.g. it stays "approved" for create_po/create_so and
-        for the Quotation Approvals dashboard). Only allowed once the quote
-        has cleared internal approval (quote.approval == True)."""
+    def mark_as_sent(self, db: Session, quote_id: int, user_id: Optional[int] = None) -> SalesQuote:
+        """Created -> sent. From here on the quotation is locked; the customer confirms or rejects it."""
         quote = db.query(SalesQuote).filter(SalesQuote.id == quote_id).with_for_update().first()
         if not quote:
             raise HTTPException(status_code=404, detail=f"Quote {quote_id} not found")
-        if not quote.approval or quote.status in (QuoteStatus.REJECTED.value, QuoteStatus.CANCELLED.value, QuoteStatus.REVISED.value):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Cannot mark as sent: quotation must be approved first (current status: '{quote.status}')"
-            )
+        self._refuse_if_expired(db, quote)
+        if quote.submitted_date:
+            raise HTTPException(status_code=400, detail="This quotation was already sent to the customer")
+        if quote.status != QuoteStatus.CREATED.value:
+            raise HTTPException(status_code=400, detail=f"Cannot send a quotation that is '{quote.status}'")
+        from app.modules.products.active import ensure_products_active
+        ensure_products_active(
+            db, (i.product_id for i in quote.items if i.item_status != "cancelled"), "sending the quotation"
+        )
         quote.submitted_date = tz.now()
-        return self.repository.update(db, quote)
-
-    def confirm_quote(self, db: Session, quote_id: int, user_id: Optional[int] = None) -> SalesQuote:
-        """The customer accepted the quote that was sent to them. Like mark_as_sent this is not a
-        header-status change: it stamps confirmed_date, which opens up PO/SO creation."""
-        quote = db.query(SalesQuote).filter(SalesQuote.id == quote_id).with_for_update().first()
-        if not quote:
-            raise HTTPException(status_code=404, detail=f"Quote {quote_id} not found")
-        if quote.status in (QuoteStatus.REJECTED.value, QuoteStatus.CANCELLED.value,
-                            QuoteStatus.REVISED.value, QuoteStatus.COMPLETED.value):
-            raise HTTPException(status_code=400, detail=f"Cannot confirm a quotation that is '{quote.status}'")
-        if not quote.approval or not quote.submitted_date:
-            raise HTTPException(status_code=400, detail="Only an approved quotation that was sent to the customer can be confirmed")
-        if quote.confirmed_date:
-            raise HTTPException(status_code=400, detail="This quotation is already confirmed")
-        quote.confirmed_date = tz.now()
+        quote.status = QuoteStatus.SENT.value
         updated = self.repository.update(db, quote)
         from app.common.audit import log_audit
-        log_audit(db, user_id=user_id or 0, action="confirm", entity_type="quotation", entity_id=updated.id, changes={})
+        log_audit(db, user_id=user_id or 0, action="status_change", entity_type="quotation", entity_id=updated.id,
+                  changes={"status": updated.status})
+        db.commit()
+        return updated
+
+    def confirm_quote(self, db: Session, quote_id: int, user_id: Optional[int] = None) -> SalesQuote:
+        """Sent -> confirmed: the customer accepted the quotation."""
+        quote = db.query(SalesQuote).filter(SalesQuote.id == quote_id).with_for_update().first()
+        if not quote:
+            raise HTTPException(status_code=404, detail=f"Quote {quote_id} not found")
+        self._refuse_if_expired(db, quote)
+        if quote.status == QuoteStatus.CONFIRMED.value:
+            raise HTTPException(status_code=400, detail="This quotation is already confirmed")
+        if quote.status != QuoteStatus.SENT.value:
+            raise HTTPException(status_code=400, detail=f"Only a quotation that was sent to the customer can be confirmed (this one is '{quote.status}')")
+        quote.confirmed_date = tz.now()
+        quote.status = QuoteStatus.CONFIRMED.value
+        updated = self.repository.update(db, quote)
+        from app.common.audit import log_audit
+        log_audit(db, user_id=user_id or 0, action="confirm", entity_type="quotation", entity_id=updated.id,
+                  changes={"status": updated.status})
         db.commit()
         return updated
 
@@ -833,49 +648,6 @@ class SalesQuoteService:
             SalesQuoteStatusUpdate(status=QuoteStatusEnum.ACCEPTED)
         )
     
-    def cancel_quote(self, db: Session, quote_id: int, reason: Optional[str] = None) -> SalesQuote:
-        """Cancel a quote — allowed from any non-terminal status."""
-        quote = db.query(SalesQuote).filter(SalesQuote.id == quote_id).with_for_update().first()
-        if not quote:
-            raise HTTPException(status_code=404, detail=f"Quote {quote_id} not found")
-        if quote.status == QuoteStatus.CANCELLED.value:
-            raise HTTPException(status_code=400, detail="Quote is already cancelled")
-        if quote.status == QuoteStatus.COMPLETED.value:
-            raise HTTPException(status_code=400, detail="Cannot cancel a completed quotation")
-        db.refresh(quote, attribute_names=["items"])
-        self._cancel_pending_approval(db, quote, None, f"Quotation cancelled: {reason or ''}".strip())
-        quote.status = QuoteStatus.CANCELLED.value
-        if reason:
-            quote.remarks = reason
-        # Cancel all items that haven't been converted to an SO yet
-        for item in quote.items:
-            if item.item_status not in ("so_created", "completed", "cancelled"):
-                item.item_status = "cancelled"
-        # Queued-but-not-ordered lines of this quote must not linger in the procurement queue.
-        from app.modules.purchasing.models import ProcurementQueueItem
-
-        item_ids = [i.id for i in quote.items]
-        if item_ids:
-            db.query(ProcurementQueueItem).filter(
-                ProcurementQueueItem.quote_item_id.in_(item_ids)
-            ).delete(synchronize_session=False)
-        updated = self.repository.update(db, quote)
-        # Business rule: a cancelled quotation must release any stock that
-        # was reserved for it during procurement — it becomes available for
-        # other customers again. Best-effort: the cancellation itself is
-        # already committed above, so a failure here shouldn't surface as a
-        # 500 — it just needs manual follow-up via the release_reservation
-        # endpoint.
-        try:
-            from app.modules.inventory.ledger import set_stock_reference
-            set_stock_reference(db, "quotation", quote.id, quote.quote_no)
-            self._release_reservations_for_items(db, [i.id for i in quote.items])
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(
-                f"Failed to release stock reservations for cancelled quote {quote.id}: {e}"
-            )
-        return updated
 
     def _release_reservations_for_items(
         self, db: Session, item_ids: List[int], user_id: Optional[int] = None
@@ -941,8 +713,6 @@ class SalesQuoteService:
           - ANY item progressed beyond 'pending' (procurement/po_created/mo_created/itn_created/so_created) → PARTIALLY_PROCESSED
           - Otherwise leave unchanged (DRAFT / SENT)
         """
-        if quote.status == QuoteStatus.CANCELLED.value:
-            return
         items = quote.items
         if not items:
             return
@@ -962,8 +732,8 @@ class SalesQuoteService:
             quote.status = QuoteStatus.PARTIALLY_PROCESSED.value
         elif quote.status in (QuoteStatus.PARTIALLY_PROCESSED.value, QuoteStatus.COMPLETED.value) and progressed == 0:
             # everything that had been ordered was cancelled / rejected (a cancelled sales order reopens a
-            # completed quotation too): back to the approved state
-            quote.status = QuoteStatus.APPROVED.value if quote.approval else quote.status
+            # completed quotation too): back to the sent state
+            quote.status = QuoteStatus.SENT.value if quote.approval else quote.status
         # else: no work started yet — leave header as DRAFT / SENT
 
     def _rep_user_id(self, db: Session, quote: SalesQuote) -> Optional[int]:
@@ -1026,10 +796,22 @@ class SalesQuoteService:
                 status_code=409,
                 detail=(
                     f"Only {units_in(allocated_units)} unit(s) of item {item_ref} are actually in "
-                    f"stock at {quote.branch_code} right now ({quantity} requested)."
+                    f"stock right now ({quantity} requested)."
                 ),
             )
         return allocated_units
+
+    @staticmethod
+    def _require_active_customer(db: Session, quote: SalesQuote, action: str) -> None:
+        """An order needs an active customer, even when the quotation was made for a draft."""
+        from app.modules.customers.models import Customer
+
+        customer = db.query(Customer).filter(Customer.id == quote.customer_id).first()
+        if customer and not customer.active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Customer '{customer.customer_name}' {customer.not_active_reason()} before {action}.",
+            )
 
     def create_partial_so(
         self,
@@ -1051,11 +833,10 @@ class SalesQuoteService:
 
         db.refresh(quote, attribute_names=["items"])
 
+        self._refuse_if_expired(db, quote)
         # Quote must be in an active (non-terminal) state
         terminal = {
-            QuoteStatus.CANCELLED.value,
             QuoteStatus.REJECTED.value,
-            QuoteStatus.REVISED.value,
             QuoteStatus.COMPLETED.value,
         }
         if quote.status in terminal:
@@ -1064,15 +845,15 @@ class SalesQuoteService:
                 detail=f"Cannot create SO — quotation is in terminal status: {quote.status}"
             )
 
-        # A Sales Order can only be created once the quotation has been
-        # approved. `approval` (not `status`) is the gate: once some items
-        # are converted the header status moves on to partially_processed,
-        # but `approval` stays True from the original sign-off.
+        # A Sales Order can only be created once the quotation was sent to the
+        # customer. `approval` (not `status`) is the gate: once some items are
+        # converted the header status moves on to partially_processed.
         if not quote.approval:
             raise HTTPException(
                 status_code=400,
-                detail="Cannot create SO — this quotation has not been approved yet."
+                detail="Cannot create SO — this quotation has not been sent to the customer yet."
             )
+        self._require_active_customer(db, quote, "creating a sales order")
 
         from app.modules.inventory.models import SalesStock
         from app.common.enums import StockStatus
@@ -1113,11 +894,11 @@ class SalesQuoteService:
         # Generate invoice number with branch code: INV-BranchCode-YYYY-XXXXX
         now = tz.now()
         year = now.year
-        branch_code = quote.branch_code or "HQ"
-        prefix = f"INV-{branch_code}-{year}"
+        branch_code = quote.branch_code or MAIN_SITE
+        prefix = f"{doc_prefix('INV', branch_code)}-{year}"
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:prefix))"), {"prefix": prefix})
         last_invoice = db.query(Invoice).filter(
-            Invoice.invoice_no.like(f"INV-{branch_code}-{year}-%")
+            Invoice.invoice_no.like(f"{doc_prefix('INV', branch_code)}-{year}-%")
         ).order_by(Invoice.id.desc()).first()
         if last_invoice:
             try:
@@ -1126,7 +907,7 @@ class SalesQuoteService:
                 next_seq = 1
         else:
             next_seq = 1
-        invoice_no = f"INV-{branch_code}-{year}-{next_seq:05d}"
+        invoice_no = f"{doc_prefix('INV', branch_code)}-{year}-{next_seq:05d}"
 
         # Create the invoice
         invoice = Invoice(
@@ -1134,7 +915,6 @@ class SalesQuoteService:
             branch_code=quote.branch_code,
             customer_id=quote.customer_id,
             sale_rep_id=self._rep_user_id(db, quote),
-            customer_agent_id=quote.customer_agent_id,
             payment_method=request.payment_method or "cash",
             cash_amount=0,
             card_visa_amount=0,
@@ -1153,7 +933,8 @@ class SalesQuoteService:
             created_date_time=now,
             special=quote.special,
             status=True,
-            approval=True,
+            approval=False,
+            approval_status="draft",  # submitted for approval from the Sales Orders page
             cupon_amount=0,
             source_quote_id=quote.id,
             source_quote_type=quote.quote_type,
@@ -1321,14 +1102,13 @@ class SalesQuoteService:
             raise HTTPException(status_code=404, detail=f"Quote {quote_id} not found")
         db.refresh(quote, attribute_names=["items"])
         if not quote.approval or quote.status in (
-            QuoteStatus.DRAFT.value, QuoteStatus.PENDING_APPROVAL.value,
+            QuoteStatus.CREATED.value, QuoteStatus.PENDING_APPROVAL.value,
             QuoteStatus.REJECTED.value, QuoteStatus.EXPIRED.value,
-            QuoteStatus.CANCELLED.value, QuoteStatus.REVISED.value,
             QuoteStatus.COMPLETED.value,
         ):
             raise HTTPException(
                 status_code=400,
-                detail=f"Only an approved quotation can be marked as SO created. Current status: '{quote.status}'",
+                detail=f"Only a quotation that was sent to the customer can be marked as SO created. Current status: '{quote.status}'",
             )
         product_set = set(product_ids)
         if not any(i.product_id in product_set for i in quote.items):
@@ -1362,23 +1142,19 @@ class SalesQuoteService:
             )
         db.refresh(quote, attribute_names=["items"])
         
-        # Only an approved quotation can become a sales order: the internal
-        # approval flag must be set and the status must be an approved /
-        # accepted (or already partly processed) one.
+        # Only a quotation that was sent to the customer can become a sales order.
         not_convertible = {
             QuoteStatus.COMPLETED.value,
-            QuoteStatus.CANCELLED.value,
-            QuoteStatus.REVISED.value,
             QuoteStatus.REJECTED.value,
             QuoteStatus.EXPIRED.value,
-            QuoteStatus.DRAFT.value,
+            QuoteStatus.CREATED.value,
             QuoteStatus.PENDING_APPROVAL.value,
             QuoteStatus.SO_CREATED.value,
         }
         if not quote.approval or quote.status in not_convertible:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Only an approved quotation can be converted to a sales order. Current status: '{quote.status}'"
+                detail=f"Only a quotation that was sent to the customer can be converted to a sales order. Current status: '{quote.status}'"
             )
         
         # For quotations with estimates, verify all prices are exact
@@ -1406,23 +1182,7 @@ class SalesQuoteService:
         from app.common.branch_validation import validate_branch_is_active
         validate_branch_is_active(db, quote.branch_code)
 
-        # ── Validate customer is still active at conversion time ──
-        from app.modules.customers.models import Customer
-        customer = db.query(Customer).filter(Customer.id == quote.customer_id).first()
-        if customer and not customer.active:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Customer '{customer.customer_name}' is inactive. Please reactivate the customer before converting the quotation to an invoice."
-            )
-
-        # ── Validate customer agent is still active (if present) ──
-        if quote.customer_agent_id:
-            agent = db.query(Customer).filter(Customer.id == quote.customer_agent_id).first()
-            if agent and not agent.active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Customer agent '{agent.customer_name}' is inactive. Please reactivate the agent before converting the quotation to an invoice."
-                )
+        self._require_active_customer(db, quote, "converting the quotation to an invoice")
 
         # SAL-04: the order is created through SalesService.create_invoice, so a converted quotation gets exactly
         # the same payment (tender must cover the total), credit (limit, hours, eligibility, approval queue),
@@ -1457,7 +1217,6 @@ class SalesQuoteService:
             branch_code=quote.branch_code,
             customer_id=quote.customer_id,
             sale_rep_id=converted_by or 1,  # create_invoice books the acting user as the rep
-            customer_agent_id=quote.customer_agent_id,
             payment_method=conversion_data.payment_method,
             cash_amount=conversion_data.cash_amount,
             card_visa_amount=conversion_data.card_visa_amount,
@@ -1536,92 +1295,7 @@ class SalesQuoteService:
         db.refresh(invoice)
         return invoice
     
-    # ==================== Revision Management ====================
-    
-    def create_revision(
-        self,
-        db: Session,
-        quote_id: int,
-        reason: Optional[str] = None
-    ) -> SalesQuote:
-        """Create a new revision of a quotation"""
-        # Lock the original quote row to prevent concurrent revision requests
-        original_quote = db.query(SalesQuote).filter(
-            SalesQuote.id == quote_id
-        ).with_for_update().first()
 
-        if not original_quote:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Quote with ID {quote_id} not found"
-            )
-        if original_quote.status in (QuoteStatus.REVISED.value, QuoteStatus.CANCELLED.value, QuoteStatus.COMPLETED.value, QuoteStatus.SO_CREATED.value):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot revise a quotation in '{original_quote.status}' status",
-            )
-        db.refresh(original_quote, attribute_names=["items"])
-        self._cancel_pending_approval(db, original_quote, None, "Superseded by a revision")
-
-        # Get next revision number
-        parent_id = original_quote.parent_quote_id or original_quote.id
-        next_revision = self.repository.get_next_revision_number(db, parent_id)
-        
-        # Generate new quote number with revision
-        import re as _re
-        base_quote_no = _re.sub(r"-R\d+$", "", original_quote.quote_no)  # Remove existing revision suffix only
-        new_quote_no = f"{base_quote_no}-R{next_revision}"
-        
-        now = tz.now()
-        
-        # Create new quote as revision
-        new_quote = SalesQuote(
-            quote_no=new_quote_no,
-            quote_type=original_quote.quote_type,
-            branch_code=original_quote.branch_code,
-            customer_id=original_quote.customer_id,
-            sale_rep_id=original_quote.sale_rep_id,
-            customer_agent_id=original_quote.customer_agent_id,
-            created_date=now.date(),
-            created_date_time=now,
-            valid_until=original_quote.valid_until,
-            expected_delivery_date=original_quote.expected_delivery_date,
-            status=QuoteStatus.DRAFT.value,
-            approval=False,
-            is_estimate=original_quote.is_estimate,
-            remarks=reason or f"Revision of {original_quote.quote_no}",
-            customer_notes=original_quote.customer_notes,
-            special=original_quote.special,
-            total_amount=float(original_quote.total_amount),
-            parent_quote_id=parent_id,
-            revision_number=next_revision
-        )
-        
-        # Copy items
-        for orig_item in original_quote.items:
-            new_item = SalesQuoteItem(
-                product_id=orig_item.product_id,
-                quantity=orig_item.quantity,
-                selling_price=orig_item.selling_price,
-                minimum_selling_price=orig_item.minimum_selling_price,
-                warrenty_month=orig_item.warrenty_month,
-                created_date=now,
-                is_price_estimate=orig_item.is_price_estimate,
-                description=orig_item.description,
-                remark=orig_item.remark,
-                price_tier_id=orig_item.price_tier_id
-            )
-            new_quote.items.append(new_item)
-        
-        # Mark original as revised
-        original_quote.status = QuoteStatus.REVISED.value
-        
-        db.add(new_quote)
-        db.commit()
-        db.refresh(new_quote)
-        
-        return new_quote
-    
     # ==================== Helper Methods ====================
     
     def _cancel_pending_approval(self, db: Session, quote: SalesQuote, user_id: Optional[int], remark: str) -> None:
@@ -1649,13 +1323,15 @@ class SalesQuoteService:
                 detail="A fixed discount cannot be larger than the quotation total",
             )
 
-    def _create_quote_item(self, item_data: SalesQuoteItemCreate, created_date: datetime) -> SalesQuoteItem:
+    def _create_quote_item(self, item_data: SalesQuoteItemCreate, created_date: datetime,
+                           unit_cost: Optional[Decimal] = None) -> SalesQuoteItem:
         """Create a quote item from schema"""
         item = SalesQuoteItem(
             product_id=item_data.product_id,
             quantity=item_data.quantity,
             selling_price=item_data.selling_price,
             minimum_selling_price=item_data.minimum_selling_price,
+            unit_cost=unit_cost,
             warrenty_month=item_data.warrenty_month,
             created_date=created_date,
             is_price_estimate=item_data.is_price_estimate or False,
@@ -1731,59 +1407,13 @@ class SalesQuoteService:
             quote.total_amount = float(total * (1 + tax_rate / 100))
 
     def _is_valid_status_transition(self, current: str, new: str) -> bool:
-        """
-        Primary 5-status model:
-          DRAFT → SENT → PARTIALLY_PROCESSED → COMPLETED
-                       ↘ CANCELLED (from DRAFT / SENT / PARTIALLY_PROCESSED)
-
-        Legacy statuses (PENDING_APPROVAL, SUBMITTED, UNDER_REVIEW, APPROVED,
-        ACCEPTED) are still supported for backwards-compat endpoints
-        like approve_quote, submit_for_approval, mark_as_accepted.  They can
-        transition forward freely but never backwards.
-        """
-        FINAL = {QuoteStatus.COMPLETED.value, QuoteStatus.CANCELLED.value,
-                 QuoteStatus.REVISED.value}
-
-        # Cannot leave a final state
-        if current in FINAL:
+        """Created -> sent -> confirmed / rejected; created or sent -> expired. Older statuses (approved,
+        partially processed...) can move forward but not back to created."""
+        if current in (QuoteStatus.COMPLETED.value, QuoteStatus.REJECTED.value, QuoteStatus.CONFIRMED.value,
+                       QuoteStatus.EXPIRED.value):
             return False
+        return new != QuoteStatus.CREATED.value
 
-        # Core 5-status transitions
-        valid_transitions = {
-            QuoteStatus.DRAFT.value: [
-                QuoteStatus.SENT.value,
-                QuoteStatus.PENDING_APPROVAL.value,
-                QuoteStatus.SUBMITTED.value,
-                QuoteStatus.APPROVED.value,
-                QuoteStatus.ACCEPTED.value,
-                QuoteStatus.PARTIALLY_PROCESSED.value,
-                QuoteStatus.COMPLETED.value,
-                QuoteStatus.CANCELLED.value,
-            ],
-            QuoteStatus.SENT.value: [
-                QuoteStatus.PENDING_APPROVAL.value,
-                QuoteStatus.SUBMITTED.value,
-                QuoteStatus.APPROVED.value,
-                QuoteStatus.ACCEPTED.value,
-                QuoteStatus.PARTIALLY_PROCESSED.value,
-                QuoteStatus.COMPLETED.value,
-                QuoteStatus.CANCELLED.value,
-            ],
-            QuoteStatus.PARTIALLY_PROCESSED.value: [
-                QuoteStatus.COMPLETED.value,
-                QuoteStatus.CANCELLED.value,
-            ],
-        }
-
-        allowed = valid_transitions.get(current)
-        if allowed is not None:
-            return new in allowed
-
-        # Legacy statuses: allow any forward move except going back to draft
-        if new == QuoteStatus.DRAFT.value:
-            return False
-        return True
-    
     # ==================== Stock Availability ====================
     
     def check_stock_availability(self, db: Session, quote_id: int, update_items: bool = True) -> dict:
@@ -1974,18 +1604,33 @@ class SalesQuoteService:
     # ==================== Expiry Management ====================
     
     def mark_expired_quotes(self, db: Session) -> int:
-        """Mark all expired quotes as expired"""
+        """Mark every quotation past its expiry date as expired"""
         expired_quotes = self.repository.get_expired_quotes(db)
-        count = 0
-        
         for quote in expired_quotes:
-            quote.status = QuoteStatus.EXPIRED.value
-            count += 1
-        
-        if count > 0:
+            self._mark_expired(db, quote)
+        if expired_quotes:
             db.commit()
-        
-        return count
+        return len(expired_quotes)
+
+    def _mark_expired(self, db: Session, quote: SalesQuote) -> None:
+        from app.common.audit import log_audit
+
+        quote.status = QuoteStatus.EXPIRED.value
+        self._cancel_pending_approval(db, quote, None, "Quotation expired")
+        log_audit(db, user_id=0, action="status_change", entity_type="quotation", entity_id=quote.id,
+                  changes={"status": quote.status})
+
+    def _expire_if_due(self, db: Session, quote: SalesQuote) -> None:
+        if quote.is_due_to_expire(tz.today()):
+            self._mark_expired(db, quote)
+            db.commit()
+            db.refresh(quote)
+
+    def _refuse_if_expired(self, db: Session, quote: SalesQuote) -> None:
+        """An expired quotation can't be sent, confirmed or ordered from."""
+        self._expire_if_due(db, quote)
+        if quote.status == QuoteStatus.EXPIRED.value:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=quote.expired_message())
     
     def get_expiring_soon(self, db: Session, days: int = 7) -> List[SalesQuote]:
         """Get quotes expiring within given days"""

@@ -1,6 +1,6 @@
 /**
  * Central warehouse stock API (base /inventory/warehouse-stock).
- * Dashboard KPIs, items on hand by branch / location, and the stock movement ledger.
+ * Dashboard KPIs, items on hand by location, and the stock movement ledger.
  */
 import apiClient from "@/api/client";
 
@@ -32,10 +32,9 @@ export type OnHandSortField =
   | "available"
   | "value"
   | "ageing_days"
-  | "nearest_expiry"
-  | "branch_code";
+  | "nearest_expiry";
 
-/** One row per Item Catalog item + branch + location (item_code / name / category / brand are the item's). */
+/** One row per Item Catalog item + location (item_code / name / category / brand are the item's). */
 export interface OnHandRow {
   /** A product linked to the item (may be null). */
   product_id: number | null;
@@ -47,7 +46,6 @@ export interface OnHandRow {
   brand_name: string | null;
   unit_of_measure: string | null;
   tracking_type: string | null;
-  branch_code: string;
   location_id: number | null;
   location_name: string | null;
   on_hand: number;
@@ -71,7 +69,6 @@ export interface OnHandParams {
   page?: number;
   size?: number;
   q?: string;
-  branch_code?: string;
   location_id?: number;
   category_id?: number;
   brand_id?: number;
@@ -94,7 +91,6 @@ export interface StockMovement {
   on_hand_change: number;
   from_status: string | null;
   to_status: string | null;
-  branch_code: string | null;
   from_location_name: string | null;
   to_location_name: string | null;
   batch_no: string | null;
@@ -113,7 +109,6 @@ export interface MovementParams {
   product_id?: number;
   material_id?: number;
   stock_id?: number;
-  branch_code?: string;
   location_id?: number;
   movement_type?: string;
   reference_type?: string;

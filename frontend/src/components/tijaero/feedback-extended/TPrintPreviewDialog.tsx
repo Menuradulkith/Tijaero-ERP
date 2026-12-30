@@ -28,7 +28,6 @@ import CancelIcon from "@mui/icons-material/Cancel";
 interface PrintTemplateOption {
     id: number;
     name: string;
-    branch_code: string | null;
     show_header: boolean;
     show_discount: boolean;
     show_signatures: boolean;

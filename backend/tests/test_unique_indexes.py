@@ -109,25 +109,6 @@ class TestBranchIndexes:
 # the database index stops it. That must surface as a clean 400, never a 500.
 # ---------------------------------------------------------------------------------------------
 class TestUpdateRaceLosers:
-    def test_branch_rename_onto_taken_name(self, superclient, make_branch, monkeypatch):
-        from app.modules.branches.repository import BranchRepository
-
-        a, b = make_branch(), make_branch()
-        monkeypatch.setattr(BranchRepository, "get_by_name", lambda self, db, name: None)
-        r = superclient.put(f"/api/v1/branches/{b.id}", json={"branch_name": f" {a.branch_name.upper()} "})
-        assert r.status_code == 400, r.text
-        assert "already exists" in r.json()["detail"]
-
-    def test_branch_email_onto_taken_email(self, superclient, make_branch, monkeypatch):
-        from app.modules.branches.repository import BranchRepository
-
-        a = make_branch()
-        a.email = f"taken.{_u()}@example.com"
-        b = make_branch()
-        monkeypatch.setattr(BranchRepository, "get_by_email", lambda self, db, email: None)
-        r = superclient.put(f"/api/v1/branches/{b.id}", json={"email": a.email.upper()})
-        assert r.status_code == 400, r.text
-
     def test_user_rename_onto_taken_username(self, superclient, make_user, monkeypatch):
         from app.auth.service import AuthService
 

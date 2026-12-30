@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from sqlalchemy.orm import Session
 from app.db.session import SessionLocal
 from app.auth.models import User, Group, Permission
-from app.modules.customers.models import Customer
+from app.modules.customers.models import Customer, CustomerAddress
 from app.modules.products.models import Category, ItemsBrand, Product, MinimumPrice
 from app.modules.sales.models import Invoice, InvoiceItems, SaleReturn, SaleReturnItems
 from app.modules.employees.models import Employee, EmployeePayroll, EmployeeSalaryProfile, EmployeePromotions, EmployeesAssets
@@ -353,8 +353,7 @@ def seed_data():
                 name_in_cheque_card="John Smith",
                 occupation="Software Engineer",
                 company_name="Tech Corp",
-                payment_address="123 Main St, New York, NY 10001",
-                delivery_address="123 Main St, New York, NY 10001",
+                addresses=[CustomerAddress(address_type="billing", address_line1="123 Main St", city="New York", address_line2="NY 10001")],
                 date_joined=datetime.now() - timedelta(days=180),
                 birthdate=date(1985, 5, 15),
                 id_card_number="123456789",
@@ -362,14 +361,13 @@ def seed_data():
                 civil_status="Married",
                 no_of_kids="2",
                 email="john.smith@techcorp.com",
-                home_contact_number="2125551234",
+                extra_contact_numbers=["2125551234"],
                 mobile_contact_number="9175551234",
                 credit_days=30,
                 max_credit_limit=10000,
                 left_credit_amount=10000,
                 active=True,
-                initial_credit_amount=10000,
-                is_customer_agent=False
+                initial_credit_amount=10000
             ),
             Customer(
                 title="Ms",
@@ -377,8 +375,7 @@ def seed_data():
                 name_in_cheque_card="Sarah Johnson",
                 occupation="Business Owner",
                 company_name="Johnson Enterprises",
-                payment_address="456 Oak Ave, Los Angeles, CA 90001",
-                delivery_address="456 Oak Ave, Los Angeles, CA 90001",
+                addresses=[CustomerAddress(address_type="billing", address_line1="456 Oak Ave", city="Los Angeles", address_line2="CA 90001")],
                 date_joined=datetime.now() - timedelta(days=120),
                 birthdate=date(1990, 8, 22),
                 id_card_number="987654321",
@@ -386,14 +383,13 @@ def seed_data():
                 civil_status="Single",
                 no_of_kids="0",
                 email="sarah.johnson@johnsonent.com",
-                home_contact_number="3105551234",
+                extra_contact_numbers=["3105551234"],
                 mobile_contact_number="3105555678",
                 credit_days=45,
                 max_credit_limit=15000,
                 left_credit_amount=15000,
                 active=True,
-                initial_credit_amount=15000,
-                is_customer_agent=False
+                initial_credit_amount=15000
             ),
             Customer(
                 title="Mr",
@@ -401,8 +397,7 @@ def seed_data():
                 name_in_cheque_card="Michael Brown",
                 occupation="Manager",
                 company_name="Brown & Associates",
-                payment_address="789 Pine Rd, Chicago, IL 60601",
-                delivery_address="789 Pine Rd, Chicago, IL 60601",
+                addresses=[CustomerAddress(address_type="billing", address_line1="789 Pine Rd", city="Chicago", address_line2="IL 60601")],
                 date_joined=datetime.now() - timedelta(days=90),
                 birthdate=date(1978, 3, 10),
                 id_card_number="456789123",
@@ -410,14 +405,13 @@ def seed_data():
                 civil_status="Married",
                 no_of_kids="3",
                 email="michael.brown@brownassoc.com",
-                home_contact_number="3125551234",
+                extra_contact_numbers=["3125551234"],
                 mobile_contact_number="3125559876",
                 credit_days=60,
                 max_credit_limit=20000,
                 left_credit_amount=20000,
                 active=True,
-                initial_credit_amount=20000,
-                is_customer_agent=False
+                initial_credit_amount=20000
             ),
             Customer(
                 title="Mrs",
@@ -425,8 +419,7 @@ def seed_data():
                 name_in_cheque_card="Emily Davis",
                 occupation="Architect",
                 company_name="Davis Design Studio",
-                payment_address="321 Elm St, Boston, MA 02101",
-                delivery_address="321 Elm St, Boston, MA 02101",
+                addresses=[CustomerAddress(address_type="billing", address_line1="321 Elm St", city="Boston", address_line2="MA 02101")],
                 date_joined=datetime.now() - timedelta(days=60),
                 birthdate=date(1988, 11, 5),
                 id_card_number="789123456",
@@ -434,14 +427,13 @@ def seed_data():
                 civil_status="Married",
                 no_of_kids="1",
                 email="emily.davis@davisdesign.com",
-                home_contact_number="6175551234",
+                extra_contact_numbers=["6175551234"],
                 mobile_contact_number="6175558765",
                 credit_days=30,
                 max_credit_limit=12000,
                 left_credit_amount=12000,
                 active=True,
-                initial_credit_amount=12000,
-                is_customer_agent=False
+                initial_credit_amount=12000
             ),
             Customer(
                 title="Mr",
@@ -449,8 +441,7 @@ def seed_data():
                 name_in_cheque_card="David Wilson",
                 occupation="Retail Manager",
                 company_name="Wilson Retail Group",
-                payment_address="555 Market St, San Francisco, CA 94102",
-                delivery_address="555 Market St, San Francisco, CA 94102",
+                addresses=[CustomerAddress(address_type="billing", address_line1="555 Market St", city="San Francisco", address_line2="CA 94102")],
                 date_joined=datetime.now() - timedelta(days=30),
                 birthdate=date(1982, 7, 18),
                 id_card_number="321654987",
@@ -458,14 +449,13 @@ def seed_data():
                 civil_status="Single",
                 no_of_kids="0",
                 email="david.wilson@wilsonretail.com",
-                home_contact_number="4155551234",
+                extra_contact_numbers=["4155551234"],
                 mobile_contact_number="4155556543",
                 credit_days=45,
                 max_credit_limit=18000,
                 left_credit_amount=18000,
                 active=True,
-                initial_credit_amount=18000,
-                is_customer_agent=False
+                initial_credit_amount=18000
             ),
         ]
         db.add_all(customers)

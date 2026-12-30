@@ -120,24 +120,6 @@ class TestPayables:
 
 
 # ═══════════════════════════════════ 3. branch account summary ═══════════════════════════════════
-class TestBranchSummary:
-    def test_cash_in_hand_is_gl_cash_and_gross_includes_the_advance(self, db, superclient, superuser, shop):  # noqa: F811
-        branch, customer, _product, _loc = shop
-        adv = _ok(superclient.post("/api/v1/finance/advance-payments", json={
-            "customer_id": customer.id, "payment_method": "cash", "branch_code": branch.branch_code,
-            "payment_amount": "40", "cheque_date": str(TODAY)}))
-        inv, _ = _place(superclient, db, shop, superuser[0].id, 1, 100.0, cash_amount=60.0,
-                        customer_advance_payments_id=adv["id"], customer_advance_amount=40.0)
-        from app.reporting import branch_summary_reports
-
-        row = branch_summary_reports.get_branch_daily_summary(db, TODAY, TODAY, [branch.branch_code])[0]
-        # gross = what the GL credits to revenue + tax for the sale (not grand_total, net of the advance)
-        gl_sale = -sum((_gl_balance(db, c, branch.branch_code) for c in ("4010", "4020", "2210")), D("0"))
-        assert D(str(row["sales"]["total_gross"])) == gl_sale == D(str(inv.subtotal)) + D(str(inv.tax_amount or 0))
-        assert D(str(row["sales"]["other"])) == D("40.00")
-        assert D(str(row["cash_banking"]["cash_in_hand_eod"])) == _gl_balance(db, "1010", branch.branch_code) == D("100.00")
-
-
 # ═══════════════════════════════════ 4. VAT summary ═══════════════════════════════════
 class TestVatSummary:
     def test_input_tax_matches_the_vat_return(self, db, superclient, credit_world):

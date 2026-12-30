@@ -28,6 +28,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 // open). Paths not listed fall back to the module-level check.
 const PAGE_PERMISSIONS: Record<string, { resource: string; action: string }> = {
   "/sales/customers": { resource: "customers", action: "view" },
+  "/sales/approvals/customer-approvals": { resource: "customer_approvals", action: "view" },
   "/sales/dashboard": { resource: "sales_dashboard", action: "view" },
   "/materials/item-catalog": { resource: "materials", action: "view" },
   "/materials/categories": { resource: "materials", action: "view" },
@@ -57,6 +58,7 @@ const PAGE_PERMISSIONS: Record<string, { resource: string; action: string }> = {
   "/warehouse/product-stock": { resource: "sales_stock", action: "view" },
   "/warehouse/movements": { resource: "sales_stock", action: "view" },
   "/warehouse/stock-counts": { resource: "stock_count", action: "view" },
+  "/warehouse/locations": { resource: "sales_stock", action: "view" },
 };
 
 interface IconNavProps {
@@ -77,6 +79,12 @@ const allPages = [
     text: "Customers",
     path: "/sales/customers",
     keywords: ["clients", "people"],
+    module: "/sales",
+  },
+  {
+    text: "Customer Approvals",
+    path: "/sales/approvals/customer-approvals",
+    keywords: ["approve", "authorize", "pending", "customer"],
     module: "/sales",
   },
   {
@@ -238,6 +246,12 @@ const allPages = [
     module: "/warehouse",
   },
   {
+    text: "Stock Locations",
+    path: "/warehouse/locations",
+    keywords: ["store", "warehouse location", "shelf", "bin"],
+    module: "/warehouse",
+  },
+  {
     text: "Support",
     path: "/support",
     keywords: ["help", "tickets"],
@@ -248,12 +262,6 @@ const allPages = [
     path: "/reporting",
     keywords: ["reports", "analytics"],
     module: "/reporting",
-  },
-  {
-    text: "Branches",
-    path: "/branches",
-    keywords: ["locations", "offices"],
-    module: "/branches",
   },
   {
     text: "Users",

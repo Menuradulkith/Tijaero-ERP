@@ -146,7 +146,7 @@ def run_low_stock_alerts(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    """Scan stock and notify each branch about products at/below ``threshold``.
+    """Scan stock and notify about products at/below ``threshold``.
 
     Aggregated, branch-scoped and superuser-only (ops/admin trigger; can be
     scheduled later).
@@ -157,7 +157,7 @@ def run_low_stock_alerts(
     summary = run_low_stock_digest(threshold)
     return schemas.MessageResponse(
         message=(
-            f"Low-stock alerts sent to {summary['branches']} branch(es) "
+            f"Low-stock alerts sent "
             f"for {summary['products']} product(s)."
         )
     )
@@ -168,15 +168,15 @@ def run_outstanding_payment_alerts(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    """Notify each branch about its unpaid customer invoices (receivables)."""
+    """Notify about unpaid customer invoices (receivables)."""
     _require_superuser(current_user)
     from .alerts import run_outstanding_payments_digest
 
     summary = run_outstanding_payments_digest()
     return schemas.MessageResponse(
         message=(
-            f"Outstanding-payment alerts sent to {summary['branches']} "
-            f"branch(es) for {summary['invoices']} invoice(s) "
+            f"Outstanding-payment alerts sent "
+            f"for {summary['invoices']} invoice(s) "
             f"(Rs. {summary['total_outstanding']:,.2f})."
         )
     )

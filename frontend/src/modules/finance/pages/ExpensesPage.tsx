@@ -12,7 +12,6 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
   Dialog,
@@ -27,7 +26,7 @@ import {
 } from "@mui/material";
 import type { GridRenderCellParams } from "@mui/x-data-grid";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 
 import {
@@ -41,7 +40,6 @@ import {
   fmtLKR,
   FormSection,
   MasterDetailLayout,
-  TBranchFilter,
   TConfirmDialog,
   TDataGrid,
   type TDataGridColumn,
@@ -61,8 +59,6 @@ import {
   TSearchBar,
 } from "@/components/tijaero";
 
-
-import { useReferenceData } from "@/hooks";
 import { usePermission } from "@/auth/permissions";
 import { bankReconciliationApi, expensesApi } from "@/modules/finance/api";
 import { bankOverdraftWarning } from "@/modules/finance/bankBalance";
@@ -103,16 +99,16 @@ const newPaymentForm = (): PaymentForm => ({
 });
 
 import CancelIcon from "@mui/icons-material/Cancel";
-// An expense row as shown in the browse table, with display-only lookup
-// fields precomputed so the grid's own column-header sort orders by the
+// An expense row as shown in the browse table, with the category label
+// precomputed so the grid's own column-header sort orders by the
 // displayed label rather than a raw code.
-type ExpenseRow = Expense & { branch_name: string; category_label: string };
+type ExpenseRow = Expense & { category_label: string };
 
 // ─── Configuration ───────────────────────────────────────────────────────────
 
 const STATUS_FILTER_OPTIONS = [
-  { value: "pending", label: "Pending", color: "default" as const },
-  { value: "submitted", label: "Submitted", color: "info" as const },
+  { value: "pending", label: "Draft", color: "default" as const },
+  { value: "submitted", label: "Pending Approval", color: "info" as const },
   { value: "approved", label: "Approved", color: "success" as const },
   { value: "rejected", label: "Rejected", color: "error" as const },
   { value: "paid", label: "Paid", color: "primary" as const },
@@ -125,7 +121,6 @@ const INITIAL_FORM_DATA: Partial<ExpenseCreate> = {
   expense_type: "operational",
   expense_category: "miscellaneous",
   expense_amount: 0,
-  branch_code: "",
   vendor_name: "",
   description: "",
   receipt_number: "",
@@ -138,7 +133,6 @@ const resetFormFromExpense = (expense: Expense): Partial<ExpenseCreate> => ({
   expense_category: expense.expense_category,
   expense_amount: expense.expense_amount,
   expense_date: expense.expense_date,
-  branch_code: expense.branch_code,
   vendor_name: expense.vendor_name,
   description: expense.description,
   receipt_number: expense.receipt_number,
@@ -155,7 +149,6 @@ export default function ExpensesPage() {
 
   // State
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState<string | null>(null);
 
   // Workflow dialogs (kept for submit, approve, reject, payment, record actions)
@@ -169,19 +162,6 @@ export default function ExpensesPage() {
   const deleteDialog = useTConfirmDialog();
   const submitDialog = useTConfirmDialog();
   const approveDialog = useTConfirmDialog();
-
-  // Ref data
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  // Auto-default branch filter for non-superuser users
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) {
-      setFilterBranch(defaultBranchCode);
-    }
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   // Master detail state
   const {
@@ -236,29 +216,25 @@ export default function ExpensesPage() {
     setFormData(prev => ({
       ...prev,
       expense_date: todayISO(),
-      ...(defaultBranchCode ? { branch_code: defaultBranchCode } : {}),
     }));
-  }, [handleNewExpenseBase, defaultBranchCode, setFormData]);
+  }, [handleNewExpenseBase, setFormData]);
 
   const handleClearFilters = useCallback(() => {
     setSearchQuery("");
     setFilterStatus(null);
-    setFilterBranch(null);
     setFilterCategory(null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ─── Data Fetching ─────────────────────────────────────────────────────────
 
   const { data: expensesData, isLoading } = useQuery({
-    queryKey: ["expenses", filterStatus, filterBranch, filterCategory],
+    queryKey: ["expenses", filterStatus, filterCategory],
     queryFn: () =>
       expensesApi.getAll({
         status: filterStatus ?? undefined,
-        branch_code: filterBranch ?? undefined,
         expense_category: filterCategory ?? undefined,
         limit: 500,
       }),
-    enabled: branchResolved,
     placeholderData: (prev) => prev,
   });
 
@@ -323,7 +299,10 @@ export default function ExpensesPage() {
     mutationFn: ({ id, data }: { id: number; data: Partial<ExpenseCreate> }) =>
       expensesApi.update(id, data),
     invalidateQueryKeys: [["expenses"], ["expense-detail"]],
-    successMessage: "Expense updated",
+    getSuccessMessage: (saved) =>
+      selectedExpense?.status === "rejected" && saved.status === "submitted"
+        ? "Expense updated and sent for approval again"
+        : "Expense updated",
     errorMessage: "Failed to update expense",
     onSuccess: (data) => {
       setIsEditing(false);
@@ -414,7 +393,6 @@ export default function ExpensesPage() {
       formData.expense_amount &&
       (!formData.expense_date || formData.expense_date <= todayISO()) &&
       formData.expense_amount > 0 &&
-      formData.branch_code &&
       formData.vendor_name
     );
   }, [isCreating, isEditing, formData]);
@@ -524,11 +502,8 @@ export default function ExpensesPage() {
     retry: false,
   });
   const bankAccounts = useMemo(
-    () =>
-      (bankAccountsData || []).filter(
-        (b) => b.is_active && (!b.branch_code || !selectedExpense || b.branch_code === selectedExpense.branch_code)
-      ),
-    [bankAccountsData, selectedExpense]
+    () => (bankAccountsData || []).filter((b) => b.is_active),
+    [bankAccountsData]
   );
   // Paying more than the account holds is allowed (overdraft), but say so.
   const payBankId = paymentForm.watch("bank_account_id");
@@ -560,7 +535,7 @@ export default function ExpensesPage() {
         : { ...common, payment_method: form.bank_method, bank_account_id: bank?.id };
     const message =
       form.pay_from === "cash"
-        ? `Paid ${amountText} in cash from ${selectedExpense.branch_code}`
+        ? `Paid ${amountText} in cash`
         : `Paid ${amountText} by ${form.bank_method === "cheque" ? "cheque" : "bank transfer"}${bank ? ` from ${bankLabel(bank)}` : ""}`;
     savingRef.current = true;
     paymentMutation.mutate(
@@ -575,24 +550,22 @@ export default function ExpensesPage() {
 
   // ─── Browse Table ──────────────────────────────────────────────────────────
 
-  // The table sorts by whichever column the user clicks; the Branch and
-  // Category columns display a looked-up label rather than the raw code, so
-  // they need that label as their own field for the grid to sort on correctly.
+  // The table sorts by whichever column the user clicks; the Category column
+  // displays a looked-up label rather than the raw code, so it needs that
+  // label as its own field for the grid to sort on correctly.
   const expenseRows: ExpenseRow[] = useMemo(
     () =>
       filteredExpenses.map((expense) => ({
         ...expense,
-        branch_name: branches.find((b) => b.branch_code === expense.branch_code)?.branch_name || expense.branch_code || "-",
         category_label: getCategoryLabel(expense.expense_category),
       })),
-    [filteredExpenses, branches] // eslint-disable-line react-hooks/exhaustive-deps
+    [filteredExpenses] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const expenseColumns: TDataGridColumn<ExpenseRow>[] = useMemo(
     () => [
       { field: "expenses_no", header: "Expense No", width: 150 },
       { field: "category_label", header: "Category", flex: 1, minWidth: 150 },
-      { field: "branch_name", header: "Branch", width: 150 },
       {
         field: "expense_date",
         header: "Bill Date",
@@ -729,18 +702,6 @@ export default function ExpensesPage() {
           Record in Accounting
         </Button>
       );
-    } else if (selectedExpense.status === "rejected" && canUpdateExpense) {
-      actions.push(
-        <Button
-          key="resubmit"
-          variant="contained"
-          size="small"
-          startIcon={<SendIcon />}
-          onClick={handleSubmitExpense}
-        >
-          Resubmit
-        </Button>
-      );
     }
 
     return actions.length > 0 ? <>{actions}</> : null;
@@ -872,18 +833,6 @@ export default function ExpensesPage() {
                     inputProps={{ step: 0.01, min: 0 }}
                   />
 
-                  <Autocomplete
-                    size="small"
-                    options={branches}
-                    getOptionLabel={(option) => `${option.branch_code} - ${option.branch_name}`}
-                    value={branches.find((b) => b.branch_code === formData.branch_code) || null}
-                    onChange={(_, newValue) =>
-                      setFormData({ ...formData, branch_code: newValue?.branch_code || "" })
-                    }
-                    disabled={!isEditing && !isCreating}
-                    renderInput={(params) => <TextField {...params} label="Branch" required />}
-                  />
-
                   <TextField
                     label="Vendor Name"
                     size="small"
@@ -917,7 +866,7 @@ export default function ExpensesPage() {
                     disabled={!isEditing && !isCreating}
                     multiline
                     rows={2}
-                    sx={{ gridColumn: "span 3" }}
+                    sx={{ gridColumn: { md: "span 2" } }}
                   />
                 </FormSection>
 
@@ -1079,9 +1028,8 @@ export default function ExpensesPage() {
             Back to Expenses
           </Button>
           ) : (
-            <TSearchBar canClear={!!(searchQuery || filterStatus || filterBranch || filterCategory)} onClear={handleClearFilters}>
+            <TSearchBar canClear={!!(searchQuery || filterStatus || filterCategory)} onClear={handleClearFilters}>
               <TSearchField label="Search expenses" value={searchQuery} onChange={setSearchQuery} />
-              <TBranchFilter label="Branch" branches={branches} value={filterBranch} onChange={setFilterBranch} />
               <TSearchableSelect
                 label="Status"
                 value={filterStatus}
@@ -1196,7 +1144,7 @@ export default function ExpensesPage() {
                 control={paymentForm.control}
                 render={({ field }) => (
                   <TextField {...field} select label="Pay from" required fullWidth>
-                    <MenuItem value="cash">Cash in till ({selectedExpense?.branch_code})</MenuItem>
+                    <MenuItem value="cash">Cash in till</MenuItem>
                     <MenuItem value="bank">Bank account</MenuItem>
                   </TextField>
                 )}

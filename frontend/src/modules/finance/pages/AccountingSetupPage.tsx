@@ -6,7 +6,7 @@
  * Posting rules: every automatic posting (a sale, a supplier payment, payroll…)
  * is made of "posting types" such as Cash, Bank, Inventory or Expenses. Each one
  * has a built-in default account; here Finance can point it at another account,
- * optionally a different one per branch or per expense category. Changes apply
+ * optionally a different one per expense category. Changes apply
  * to postings made from now on — posted entries are never rewritten.
  *
  * Same layout as the purchasing / sales pages: each tab is a full-height list
@@ -183,8 +183,8 @@ interface DetailRow {
 function ruleSummaryText(rule: PostingTypeRule, setup: PostingRuleSetup) {
   if (!rule.is_customized) return accountLabel(rule.default_account);
   const main = rule.account ? accountLabel(rule.account) : `${accountLabel(rule.default_account)} (default)`;
-  if (rule.control_type === "none" || rule.details.length === 0) return main;
-  const options = rule.control_type === "branch" ? setup.branches : setup.expense_categories;
+  if (rule.control_type !== "expense_category" || rule.details.length === 0) return main;
+  const options = setup.expense_categories;
   const names = rule.details.map(
     (d) => `${options.find((o) => o.value === d.control_value)?.label ?? d.control_value} → ${d.account?.account_code}`
   );
@@ -213,20 +213,18 @@ function PostingRuleDetail({
   resetting: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [controlType, setControlType] = useState<PostingControlType>(rule.control_type);
+  const byCategory = rule.control_type === "expense_category";
+  const [controlType, setControlType] = useState<PostingControlType>(byCategory ? "expense_category" : "none");
   const [accountId, setAccountId] = useState<number | null>(rule.account?.id ?? null);
   const [rows, setRows] = useState<DetailRow[]>(
-    rule.details.map((d, i) => ({ key: i, control_value: d.control_value, account_id: d.account?.id ?? null, account: d.account }))
+    byCategory
+      ? rule.details.map((d, i) => ({ key: i, control_value: d.control_value, account_id: d.account?.id ?? null, account: d.account }))
+      : []
   );
   const [notes, setNotes] = useState(rule.notes ?? "");
 
-  const valueOptions =
-    controlType === "branch"
-      ? setup.branches
-      : controlType === "expense_category"
-        ? setup.expense_categories
-        : [];
-  const valueLabel = controlType === "branch" ? "Branch" : "Expense category";
+  const canSplit = rule.control_types.includes("expense_category");
+  const controlOptions = setup.control_types.filter((c) => c.code === "none" || c.code === "expense_category");
 
   const save = useMutation({
     mutationFn: () =>
@@ -292,7 +290,7 @@ function PostingRuleDetail({
         <TextField label="Built-in default account" size="small" value={accountLabel(rule.default_account)} disabled sx={FULL} />
       </FormSection>
 
-      {rule.control_types.length > 1 && (
+      {canSplit && (
         <FormSection title="How should the account be chosen?" columns={1}>
           <RadioGroup
             value={controlType}
@@ -301,24 +299,22 @@ function PostingRuleDetail({
               setRows([]);
             }}
           >
-            {setup.control_types
-              .filter((c) => rule.control_types.includes(c.code))
-              .map((c) => (
-                <FormControlLabel
-                  key={c.code}
-                  value={c.code}
-                  disabled={ro}
-                  control={<Radio size="small" />}
-                  label={
-                    <Box>
-                      <Typography variant="body2">{c.name}</Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {c.description}
-                      </Typography>
-                    </Box>
-                  }
-                />
-              ))}
+            {controlOptions.map((c) => (
+              <FormControlLabel
+                key={c.code}
+                value={c.code}
+                disabled={ro}
+                control={<Radio size="small" />}
+                label={
+                  <Box>
+                    <Typography variant="body2">{c.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {c.description}
+                    </Typography>
+                  </Box>
+                }
+              />
+            ))}
           </RadioGroup>
         </FormSection>
       )}
@@ -337,9 +333,7 @@ function PostingRuleDetail({
             placeholder={
               controlType === "expense_category"
                 ? "Optional: used for categories without their own default"
-                : controlType === "branch"
-                  ? `Leave empty to use the default (${rule.default_account.account_code})`
-                  : "Choose an account"
+                : "Choose an account"
             }
           />
           <Typography variant="caption" color="text.secondary">
@@ -350,7 +344,7 @@ function PostingRuleDetail({
 
       {controlType !== "none" && (
         <FormSection
-          title={`Per ${valueLabel.toLowerCase()}`}
+          title="Per expense category"
           columns={1}
           titleAction={
             editing ? (
@@ -359,14 +353,14 @@ function PostingRuleDetail({
                 startIcon={<AddIcon />}
                 onClick={() => setRows((r) => [...r, { key: Date.now(), control_value: "", account_id: null }])}
               >
-                Add {valueLabel.toLowerCase()}
+                Add expense category
               </Button>
             ) : undefined
           }
         >
           {rows.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
-              No {valueLabel.toLowerCase()} has its own account yet.
+              No expense category has its own account yet.
             </Typography>
           ) : (
             <Stack spacing={1.5}>
@@ -375,7 +369,7 @@ function PostingRuleDetail({
                   <TextField
                     select
                     size="small"
-                    label={valueLabel}
+                    label="Expense category"
                     value={row.control_value}
                     disabled={ro}
                     required
@@ -384,7 +378,7 @@ function PostingRuleDetail({
                     }
                     sx={{ minWidth: 220 }}
                   >
-                    {valueOptions.map((o) => (
+                    {setup.expense_categories.map((o) => (
                       <MenuItem key={o.value} value={o.value} disabled={o.value !== row.control_value && usedValues.has(o.value)}>
                         {o.label}
                         {o.default_account ? ` (default ${o.default_account.account_code})` : ""}
@@ -420,7 +414,7 @@ function PostingRuleDetail({
           value={notes}
           disabled={ro}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="Why this account? e.g. separate bank account for the Kandy branch"
+          placeholder="Why this account? e.g. separate bank account for card sales"
           multiline
           minRows={1}
         />

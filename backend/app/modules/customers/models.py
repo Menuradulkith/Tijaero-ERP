@@ -1,8 +1,12 @@
-from sqlalchemy import Column, Integer, String, Text, Enum as SQLEnum, ForeignKey, Date, Boolean, TIMESTAMP, Numeric, BigInteger, Index, func, Table
+from typing import Optional
+
+from sqlalchemy import Column, Integer, String, Text, Enum as SQLEnum, ForeignKey, Date, Boolean, TIMESTAMP, Numeric, BigInteger, Index, func, text, Table, CheckConstraint, UniqueConstraint
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import relationship
 from app.db.base import Base
 from app.common.base_models import AuditMixin
-from app.modules.customers.enums import CustomerType
+from app.modules.customers.completeness import missing_tabs
+from app.modules.customers.enums import CustomerAddressType, CustomerType
 
 # Association table for coupon-product many-to-many relationship
 coupon_products = Table(
@@ -30,6 +34,10 @@ coupon_brands = Table(
 
 class Customer(Base, AuditMixin):
     __tablename__ = "customers"
+    __table_args__ = (
+        CheckConstraint("NOT (is_draft AND active)", name="ck_customers_draft_not_active"),
+        CheckConstraint("approval_id IS NULL OR is_draft", name="ck_customers_pending_is_draft"),
+    )
     
     id = Column(Integer, primary_key=True, index=True)
     # Sequential display number shown as the Customers grid's first column
@@ -52,25 +60,6 @@ class Customer(Base, AuditMixin):
     # customer / prospect / end_customer — app.modules.customers.enums.CustomerCategory.
     customer_category = Column(String(20), nullable=False, default="customer", server_default="customer")
     company_registration_number = Column(String(50))
-    # Payment (billing) address, structured like Supplier.billing_*. The
-    # legacy single-line `payment_address` / `delivery_address` below are kept
-    # in sync from these on save (see customers.repository) because reports,
-    # CSV export and credit-eligibility checks read them.
-    billing_address_line1 = Column(String(255))
-    billing_address_line2 = Column(String(255))
-    billing_city = Column(String(120))
-    billing_state = Column(String(120))
-    billing_postal_code = Column(String(20))
-    billing_country_id = Column(Integer, ForeignKey("country.id"))
-    # Delivery (shipping) address; empty means "same as payment address".
-    shipping_address_line1 = Column(String(255))
-    shipping_address_line2 = Column(String(255))
-    shipping_city = Column(String(120))
-    shipping_state = Column(String(120))
-    shipping_postal_code = Column(String(20))
-    shipping_country_id = Column(Integer, ForeignKey("country.id"))
-    payment_address = Column(Text)
-    delivery_address = Column(Text)
     bank_details = Column(Text)
     # Structured bank account (account name, bank name and account number
     # are required when a customer is created).
@@ -93,53 +82,163 @@ class Customer(Base, AuditMixin):
     passport_no = Column(String(50))
     no_of_kids = Column(String(30))
     email = Column(String(75), index=True)
-    home_contact_number = Column(String(20))
-    mobile_contact_number = Column(String(20))
+    mobile_contact_number = Column(String(20))  # the primary number
+    extra_contact_numbers = Column(ARRAY(String(20)), nullable=False, default=list, server_default="{}")
+    # The general contact person at the customer; each address can have its own (CustomerContactPerson).
+    contact_person_title = Column(String(30))
+    contact_person_name = Column(String(255))
+    contact_person_designation = Column(String(255))
+    contact_person_phone = Column(String(20))
+    contact_person_email = Column(String(75))
     credit_days = Column(Integer, nullable=False)
 
     max_credit_limit = Column(Integer, nullable=False)
     left_credit_amount = Column(Integer)
     active = Column(Boolean, nullable=False)
+    # Not approved: never active. A new customer is submitted for approval once its tabs are filled in; after
+    # that every edit sends it back for approval by itself. Rejecting leaves it here with the reason.
+    is_draft = Column(Boolean, nullable=False, default=False, server_default="false")
+    approval_id = Column(Integer, ForeignKey("approvals.id", ondelete="SET NULL"), index=True)  # only while waiting for it
+    submitted_by = Column(Integer)
+    submitted_at = Column(TIMESTAMP)
+    rejection_reason = Column(Text)
+    # What approving makes it: false when an inactive customer was edited
+    active_when_approved = Column(Boolean, nullable=False, default=True, server_default="true")
     country_id = Column(Integer, ForeignKey("country.id"))
     # 3-letter ISO 4217 code the customer is normally invoiced in (defaults to
     # the system currency in the UI); a plain string, not a FK, like Supplier.
     default_currency = Column(String(3))
     initial_credit_amount = Column(Integer)
-    is_customer_agent = Column(Boolean, nullable=False, default=False)
-    commission_rate = Column(Numeric(5, 2), nullable=True)  # Default commission rate for this agent
+    # The sales user who looks after this customer (CustomerService.sales_agents lists who can be picked).
+    agent_user_id = Column(Integer, ForeignKey("accounts_user.id", ondelete="SET NULL"), index=True)
+    # How goods are normally sent to this customer (app.common.enums.Incoterm / ShipmentMethod).
+    incoterm = Column(String(3))
+    shipment_method = Column(String(10))
+    # The freight company, not the sales agent above. One record can be used by many customers.
+    shipping_agent_id = Column(Integer, ForeignKey("shipping_agents.id", ondelete="SET NULL"), index=True)
 
     country = relationship("Country", back_populates="customers", foreign_keys=[country_id])
     invoices = relationship("Invoice", foreign_keys="Invoice.customer_id", back_populates="customer")
-    agent_invoices = relationship("Invoice", foreign_keys="Invoice.customer_agent_id", back_populates="customer_agent")
     advance_payments = relationship("CustomerAdvancePayments", back_populates="customer")
     credits_settle = relationship("CustomerCreditsSettle", back_populates="customer")
     support_tickets = relationship("CustomerSupport", back_populates="customer")
     credit_notes = relationship("CustomerCreditNotes", back_populates="customer")
-    contact_persons = relationship(
-        "CustomerContactPerson",
+    shipping_agent = relationship("ShippingAgent")
+    addresses = relationship(
+        "CustomerAddress",
         back_populates="customer",
         cascade="all, delete-orphan",
-        order_by="CustomerContactPerson.id",
+        order_by="CustomerAddress.address_type",  # billing, shipping, warehouse
     )
+
+    def address_for(self, kind: CustomerAddressType) -> Optional["CustomerAddress"]:
+        return next((a for a in self.addresses if a.address_type == kind.value), None)
+
+    @property
+    def primary_address(self) -> Optional["CustomerAddress"]:
+        return next((a for a in self.addresses if a.is_primary), self.addresses[0] if self.addresses else None)
+
+    @property
+    def billing_address(self) -> Optional["CustomerAddress"]:
+        """The primary address stands in when there is no billing address."""
+        return self.address_for(CustomerAddressType.BILLING) or self.primary_address
+
+    @property
+    def shipping_address(self) -> Optional["CustomerAddress"]:
+        """Where goods go: the primary address when there is no separate shipping address."""
+        return self.address_for(CustomerAddressType.SHIPPING) or self.primary_address
+
+    @property
+    def missing_tabs(self) -> list:
+        return missing_tabs(lambda field: getattr(self, field))
+
+    @property
+    def pending_approval(self) -> bool:
+        return self.approval_id is not None
+
+    def not_active_reason(self) -> str:
+        """Why it cannot be used, to finish "Customer 'X' ... before creating an invoice."."""
+        if self.pending_approval:
+            return "is waiting for approval. Please get the customer approved"
+        if self.is_draft:
+            if self.submitted_at:
+                return "was rejected. Please correct the customer and get it approved"
+            return "is still a draft. Please complete the customer's tabs and get it approved"
+        return "is inactive. Please reactivate the customer"
+
+
+class CustomerAddress(Base, AuditMixin):
+    """One address of a customer per address type (billing / shipping / warehouse); one of them is the primary address."""
+    __tablename__ = "customer_addresses"
+    __table_args__ = (
+        UniqueConstraint("customer_id", "address_type", name="uq_customer_addresses_type"),
+        CheckConstraint("address_type IN ('billing', 'shipping', 'warehouse')", name="ck_customer_addresses_type"),
+        Index("uq_customer_addresses_one_primary", "customer_id", unique=True, postgresql_where=text("is_primary")),
+    )
+
+    id = Column(Integer, primary_key=True)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="CASCADE"), nullable=False)
+    address_type = Column(String(20), nullable=False)
+    is_primary = Column(Boolean, nullable=False, default=False, server_default="false")
+    address_line1 = Column(String(1000))  # long enough for the old one-box addresses
+    address_line2 = Column(String(255))
+    city = Column(String(120))
+    state = Column(String(120))
+    postal_code = Column(String(20))
+    country_id = Column(Integer, ForeignKey("country.id"))
+
+    customer = relationship("Customer", back_populates="addresses")
+    country = relationship("Country")
+    contact = relationship(
+        "CustomerContactPerson",
+        back_populates="address",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
+
+    @property
+    def lines(self) -> list:
+        """The address as printed: line 1, line 2, "city, state, postal code"."""
+        clean = lambda *parts: [p.strip() for p in parts if p and p.strip()]  # noqa: E731
+        return clean(self.address_line1, self.address_line2, ", ".join(clean(self.city, self.state, self.postal_code)))
+
+    @property
+    def text(self) -> str:
+        return ", ".join(self.lines)
 
 
 class CustomerContactPerson(Base, AuditMixin):
-    """A person to reach at a business customer (buyer, accountant, ...).
-    Only business customers have these; an individual is their own contact."""
+    """The person to reach at one of the customer's addresses (one per address)."""
     __tablename__ = "customer_contact_person"
 
     id = Column(Integer, primary_key=True, index=True)
-    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="CASCADE"), nullable=False, index=True)
+    address_id = Column(Integer, ForeignKey("customer_addresses.id", ondelete="CASCADE"), nullable=False, unique=True)
     title = Column(String(30))
     full_name = Column(String(255), nullable=False)
     designation = Column(String(255))
     email = Column(String(75))
     phone = Column(String(20))
-    is_primary = Column(Boolean, nullable=False, default=False, server_default="false")
-    # Contact persons are never deleted, only deactivated.
-    active = Column(Boolean, nullable=False, default=True, server_default="true")
 
-    customer = relationship("Customer", back_populates="contact_persons")
+    address = relationship("CustomerAddress", back_populates="contact")
+
+
+class ShippingAgent(Base, AuditMixin):
+    """A freight / forwarding company. Any customer can be linked to it."""
+    __tablename__ = "shipping_agents"
+    __table_args__ = (
+        Index("uq_shipping_agents_name_company", func.lower(func.btrim(text("name"))), func.lower(func.btrim(func.coalesce(text("company"), text("''")))), unique=True),
+    )
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(255), nullable=False)
+    company = Column(String(255))
+    phone = Column(String(20))
+    email = Column(String(75))
+    address = Column(String(1000))
+
+    @property
+    def label(self) -> str:
+        return f"{self.name} ({self.company})" if self.company else self.name
 
 
 class CustomerAdvancePayments(Base, AuditMixin):

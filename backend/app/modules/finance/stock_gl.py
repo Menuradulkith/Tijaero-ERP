@@ -106,13 +106,13 @@ def post_transfer_receipt(db: Session, note, moves: Iterable[Tuple[object, Decim
         _post(
             db, reference_type="ItemTransferNote", reference_id=note.id, reference_no=no,
             lines=_pair(posting_ref("GOODS_IN_TRANSIT"), posting_ref("INVENTORY"), amount, f"Stock sent to {dest} - {no}"),
-            on=tz.today(), description=f"Auto GL - Branch transfer out | {no} | {src} -> {dest}",
+            on=tz.today(), description=f"Auto GL - Stock transfer out | {no}",
             branch_code=src, user_id=user_id, marker=f"TransferOut {note.id} {batch} {src}>{dest}",
         )
         _post(
             db, reference_type="ItemTransferNote", reference_id=note.id, reference_no=no,
             lines=_pair(posting_ref("INVENTORY"), posting_ref("GOODS_IN_TRANSIT"), amount, f"Stock received from {src} - {no}"),
-            on=tz.today(), description=f"Auto GL - Branch transfer in | {no} | {src} -> {dest}",
+            on=tz.today(), description=f"Auto GL - Stock transfer in | {no}",
             branch_code=dest, user_id=user_id, marker=f"TransferIn {note.id} {batch} {src}>{dest}",
         )
 

@@ -6,13 +6,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { Alert, Box, Button, FormControlLabel, IconButton, MenuItem, Switch, TextField, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, FormControlLabel, MenuItem, Switch, TextField, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import AutoFixHighIcon from "@mui/icons-material/AutoFixHigh";
 import EventAvailableIcon from "@mui/icons-material/EventAvailable";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import type { GridPaginationModel } from "@mui/x-data-grid";
 import {
+  TEditButton,
   FormSection, MasterDetailLayout, TDataGrid, type TDataGridColumn, TSidePanel, TStatusFilter, handleApiError, showErrorToast, showSuccessToast,
   TFilterDraft,
   TSearchBar,
@@ -125,7 +125,7 @@ export default function LeaveBalancesPage() {
     ...(canUpdate ? [{
       field: "view", header: "", width: 56, sortable: false, align: "center", headerAlign: "center",
       renderCell: (p) => (
-        <Tooltip title="Edit"><IconButton size="small" onClick={(e) => { e.stopPropagation(); openEdit(p.row); }}><OpenInNewIcon fontSize="small" color="action" /></IconButton></Tooltip>
+        <TEditButton onClick={(e) => { e.stopPropagation(); openEdit(p.row); }} />
       ),
     } as TDataGridColumn<LeaveAllocation>] : []),
   ], [canUpdate, openEdit]);

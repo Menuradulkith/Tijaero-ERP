@@ -366,7 +366,7 @@ export function useProductDesignBrief(
               editing
                 ? 'Click "Add Item" to add the tags, stickers, bags, ... this product needs.'
                 : canChange
-                  ? 'Click "Edit" to list the tags, stickers, bags and other items this product needs.'
+                  ? 'Click the edit icon to list the tags, stickers, bags and other items this product needs.'
                   : "Nothing has been added to this design brief."
             }
           />

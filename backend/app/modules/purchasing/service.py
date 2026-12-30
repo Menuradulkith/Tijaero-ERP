@@ -15,7 +15,7 @@ from app.modules.inventory.ledger import set_stock_reference
 from app.modules.common.approval_service import approval_service, ApprovalType, ApprovalStatus
 from app.modules.finance.gl_posting_service import record_gl_commit_failure
 
-DAILY_PO_LIMIT_PER_BRANCH = 5
+DAILY_PO_LIMIT = 5
 
 
 from app.common.concurrency import ensure_not_stale, integrity_error_detail, is_unique_violation
@@ -289,6 +289,7 @@ class SupplierService:
             (models.PurchasingOrder.first_suppliers_id == supplier.id) |
             (models.PurchasingOrder.second_suppliers_id == supplier.id),
             models.PurchasingOrder.status.in_([
+                PurchaseOrderStatus.DRAFT,
                 PurchaseOrderStatus.PENDING,
                 PurchaseOrderStatus.APPROVED,
                 PurchaseOrderStatus.PENDING_APPROVAL,
@@ -669,19 +670,19 @@ class PurchasingOrderService:
             target_date = tz.today()
         
         count = self.repo.count_daily_orders_by_branch(branch_code, target_date)
-        remaining = max(0, DAILY_PO_LIMIT_PER_BRANCH - count)
-        can_create = count < DAILY_PO_LIMIT_PER_BRANCH
+        remaining = max(0, DAILY_PO_LIMIT - count)
+        can_create = count < DAILY_PO_LIMIT
         
         if can_create:
-            message = f"Branch {branch_code} has created {count} PO(s) today. {remaining} remaining."
+            message = f"{count} PO(s) created today. {remaining} remaining."
         else:
-            message = f"Daily limit of {DAILY_PO_LIMIT_PER_BRANCH} POs reached for branch {branch_code}. Cannot create more POs today."
+            message = f"Daily limit of {DAILY_PO_LIMIT} POs reached. Cannot create more POs today."
         
         return schemas.DailyPOLimitCheck(
             branch_code=branch_code,
             date=target_date,
             count=count,
-            limit=DAILY_PO_LIMIT_PER_BRANCH,
+            limit=DAILY_PO_LIMIT,
             remaining=remaining,
             can_create=can_create,
             message=message
@@ -720,12 +721,10 @@ class PurchasingOrderService:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Quotation with id {order.sales_quote_id} not found"
                 )
-            if not quote.approval or quote.status in (
-                QuoteStatus.REJECTED.value, QuoteStatus.CANCELLED.value, QuoteStatus.REVISED.value
-            ):
+            if not quote.approval or quote.status in (QuoteStatus.REJECTED.value, QuoteStatus.EXPIRED.value):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Cannot create a purchase order from quotation {quote.quote_no} — it has not been approved."
+                    detail=f"Cannot create a purchase order from quotation {quote.quote_no} — it has not been sent to the customer yet."
                 )
             if order.branch_code != quote.branch_code:
                 raise HTTPException(
@@ -927,8 +926,8 @@ class PurchasingOrderService:
             for item in order.items
         ) if order.items else Decimal("0")
 
-        # All orders start with pending_approval status (both credit and non-credit)
-        initial_status = PurchaseOrderStatus.PENDING_APPROVAL
+        # Every order starts as a draft; submit_order sends it for approval
+        initial_status = PurchaseOrderStatus.DRAFT
 
         # For credit purchases, perform credit check to warn about limit
         if order.payment_method.lower() == "credit":
@@ -937,28 +936,15 @@ class PurchasingOrderService:
             credit_check = credit_service.check_po_credit(
                 self.repo.db, order.first_suppliers_id, po_total, order.payment_method
             )
-            # Note: Credit check is informational; status remains pending_approval
+            # Note: the credit check is informational
 
-        # Create the order with pending_approval status. Everything below —
-        # approval record, audit log, and (if sourced from a quotation) the
+        # Everything below — audit log and (if sourced from a quotation) the
         # quote link/item-fulfillment/status-recompute — is committed together
         # in one final transaction (mirrors create_order_batch) so a failure
         # linking the quote can't leave an orphaned PO with a quote item
         # that's still stuck "unfulfilled" in the procurement queue.
         created_order = self.repo.create(order, initial_status=initial_status, commit=False)
 
-        # Create approval record for the new PO
-        approval_record = approval_service.create_approval_request(
-            db=self.db,
-            approval_type=ApprovalType.PURCHASE_ORDER,
-            reference_id=created_order.id,
-            reference_no=created_order.purchasing_order_no,
-            branch_code=order.branch_code,
-            requested_by=created_by,
-            remarks=f"Purchase order pending approval.",
-            approval_group="purchasing_approvers"
-        )
-        created_order.approval_id = approval_record.id
         log_audit(self.db, user_id=created_by, action="create", entity_type="purchase_order", entity_id=created_order.id, changes={"status": initial_status, "po_no": created_order.purchasing_order_no})
 
         # If PO was created from a quotation, record the PO link on
@@ -987,10 +973,10 @@ class PurchasingOrderService:
     ) -> tuple[str, List[models.PurchasingOrder]]:
         """
         Product-first, multi-supplier checkout: create one PurchasingOrder
-        per supplier group, all sharing a single freshly-generated
+        (draft) per supplier group, all sharing a single freshly-generated
         purchase_batch_id, as one all-or-nothing transaction. Mirrors
-        create_order's per-group validation and side effects (approval
-        record, audit log, credit check, quote link) but commits once at
+        create_order's per-group validation and side effects (audit log,
+        credit check, quote link) but commits once at
         the end so a failure partway through leaves no orphan POs.
         """
         import uuid
@@ -1014,8 +1000,8 @@ class PurchasingOrderService:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
-                        f"This purchase would create {wanted} purchase orders for branch "
-                        f"{branch_code}, but only {limit_check.remaining} remain today. {limit_check.message}"
+                        f"This purchase would create {wanted} purchase orders, "
+                        f"but only {limit_check.remaining} remain today. {limit_check.message}"
                     ),
                 )
 
@@ -1039,22 +1025,10 @@ class PurchasingOrderService:
 
                 created_order = self.repo.create(
                     group,
-                    initial_status=PurchaseOrderStatus.PENDING_APPROVAL,
+                    initial_status=PurchaseOrderStatus.DRAFT,
                     batch_id=batch_id,
                     commit=False,
                 )
-
-                approval_record = approval_service.create_approval_request(
-                    db=self.db,
-                    approval_type=ApprovalType.PURCHASE_ORDER,
-                    reference_id=created_order.id,
-                    reference_no=created_order.purchasing_order_no,
-                    branch_code=group.branch_code,
-                    requested_by=created_by,
-                    remarks="Purchase order pending approval.",
-                    approval_group="purchasing_approvers",
-                )
-                created_order.approval_id = approval_record.id
 
                 log_audit(
                     self.db,
@@ -1063,7 +1037,7 @@ class PurchasingOrderService:
                     entity_type="purchase_order",
                     entity_id=created_order.id,
                     changes={
-                        "status": PurchaseOrderStatus.PENDING_APPROVAL,
+                        "status": PurchaseOrderStatus.DRAFT,
                         "po_no": created_order.purchasing_order_no,
                         "purchase_batch_id": batch_id,
                     },
@@ -1420,6 +1394,34 @@ class PurchasingOrderService:
         
         return order
 
+    def submit_order(self, order_id: int, user_id: int) -> models.PurchasingOrder:
+        """Send a draft for approval. From here on it is never a draft again: editing it later sends it back
+        for approval by itself (see update_order)."""
+        order = self.db.query(models.PurchasingOrder).filter(models.PurchasingOrder.id == order_id).with_for_update().first()
+        if not order:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Purchase order with id {order_id} not found")
+        if order.status != PurchaseOrderStatus.DRAFT:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Only a draft can be submitted for approval (this order is '{order.status}').")
+        if not order.items:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Add at least one item before submitting the purchase order.")
+        order.approval_id = approval_service.create_approval_request(
+            db=self.db,
+            approval_type=ApprovalType.PURCHASE_ORDER,
+            reference_id=order.id,
+            reference_no=order.purchasing_order_no,
+            branch_code=order.branch_code,
+            requested_by=user_id,
+            remarks="Purchase order pending approval.",
+            approval_group="purchasing_approvers",
+        ).id
+        order.status = PurchaseOrderStatus.PENDING_APPROVAL
+        log_audit(self.db, user_id=user_id, action="submit", entity_type="purchase_order", entity_id=order.id,
+                  changes={"status": PurchaseOrderStatus.PENDING_APPROVAL})
+        self.db.commit()
+        self.db.refresh(order)
+        return order
+
     def cancel_order(self, order_id: int, reason: str, user_id: int = 0) -> models.PurchasingOrder:
         """Cancel a PO that hasn't received any goods yet. Once anything has
         been received, the order must be short-closed instead (see
@@ -1702,7 +1704,7 @@ class ProcurementQueueService:
                     detail="Access denied to this quotation's branch",
                 )
             if not quote or not quote.approval or quote.status in (
-                QuoteStatus.REJECTED.value, QuoteStatus.CANCELLED.value, QuoteStatus.REVISED.value,
+                QuoteStatus.REJECTED.value,
                 QuoteStatus.EXPIRED.value, QuoteStatus.COMPLETED.value,
             ):
                 raise HTTPException(
@@ -1772,7 +1774,7 @@ class ProcurementQueueService:
         # Only lines of an approved, still-open quotation belong in the queue.
         query = query.filter(
             SalesQuote.approval.is_(True),
-            SalesQuote.status.notin_(["rejected", "cancelled", "revised", "expired", "completed"]),
+            SalesQuote.status.notin_(["rejected", "expired", "completed"]),
             SalesQuoteItem.item_status != "cancelled",
         )
 
@@ -2096,7 +2098,7 @@ class PurchasingReturnService:
             .join(models.PurchasingReturnItems, models.PurchasingReturnItems.purchasingreturn_id == models.PurchasingReturn.id)
             .filter(
                 models.PurchasingReturnItems.sales_stock_id == sales_stock_id,
-                models.PurchasingReturn.status.in_([DocumentStatus.PENDING, DocumentStatus.APPROVED]),
+                models.PurchasingReturn.status.in_([DocumentStatus.DRAFT, DocumentStatus.PENDING, DocumentStatus.APPROVED]),
             )
         )
         if exclude_return_id is not None:
@@ -2126,7 +2128,7 @@ class PurchasingReturnService:
             .join(SalesStock, SalesStock.id == models.PurchasingReturnItems.sales_stock_id)
             .filter(
                 models.PurchasingReturn.goodreceivednote_id == grn.id,
-                models.PurchasingReturn.status.in_([DocumentStatus.PENDING, DocumentStatus.APPROVED]),
+                models.PurchasingReturn.status.in_([DocumentStatus.DRAFT, DocumentStatus.PENDING, DocumentStatus.APPROVED]),
                 SalesStock.purchasing_order_items_id == po_item_id,
             )
             .scalar()
@@ -2260,7 +2262,7 @@ class PurchasingReturnService:
         if not return_no:
             return_no = f"PR-{uuid.uuid4().hex[:8].upper()}"
 
-        initial_status = DocumentStatus.PENDING if return_data.require_approval else DocumentStatus.APPROVED
+        initial_status = DocumentStatus.DRAFT if return_data.require_approval else DocumentStatus.APPROVED
         stock_status = "return_pending" if return_data.require_approval else "returned_to_supplier"
 
         now = tz.now()
@@ -2306,20 +2308,6 @@ class PurchasingReturnService:
                     stock_item.is_active = False
                     stock_item.returned_date = now
         
-        # Create approval record for purchase returns that require approval
-        if return_data.require_approval:
-            approval_record = approval_service.create_approval_request(
-                db=self.db,
-                approval_type=ApprovalType.PURCHASE_RETURN,
-                reference_id=db_return.id,
-                reference_no=return_no,
-                branch_code=return_data.branch_code,
-                requested_by=user_id or 0,  # 0 = system / unauthenticated context
-                remarks=f"Purchase return pending approval.",
-                approval_group="purchasing_approvers"
-            )
-            db_return.approval_id = approval_record.id
-        
         log_audit(
             self.db,
             user_id=user_id or 0,
@@ -2345,6 +2333,31 @@ class PurchasingReturnService:
 
         return db_return
     
+    def submit_return(self, return_id: int, user_id: int) -> models.PurchasingReturn:
+        """Send a draft return for approval. Its units are held for it since it was saved."""
+        record = self.db.query(models.PurchasingReturn).filter(models.PurchasingReturn.id == return_id).with_for_update().first()
+        if not record:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Purchase return with id {return_id} not found")
+        if record.status != DocumentStatus.DRAFT:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Only a draft can be submitted for approval (this return is '{record.status}').")
+        record.approval_id = approval_service.create_approval_request(
+            db=self.db,
+            approval_type=ApprovalType.PURCHASE_RETURN,
+            reference_id=record.id,
+            reference_no=record.purchasing_return_no,
+            branch_code=record.branch_code,
+            requested_by=user_id,
+            remarks="Purchase return pending approval.",
+            approval_group="purchasing_approvers",
+        ).id
+        record.status = DocumentStatus.PENDING
+        log_audit(self.db, user_id=user_id, action="submit", entity_type="purchase_return", entity_id=record.id,
+                  changes={"status": DocumentStatus.PENDING})
+        self.db.commit()
+        self.db.refresh(record)
+        return record
+
     def approve_return(self, return_id: int, approve: bool, remarks: Optional[str] = None, user_id: int = 0) -> models.PurchasingReturn:
         """
         Approve or reject a purchase return through the centralized approval system.

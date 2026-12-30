@@ -106,9 +106,9 @@ def export_bank_deposits_csv(
     rows = query.limit(100000).all()
     return build_csv_response(
         filename="bank_deposits",
-        headers=["Deposit No", "Date", "Amount", "Bank", "Reference", "Verified", "Branch"],
+        headers=["Deposit No", "Date", "Amount", "Bank", "Reference", "Verified"],
         rows=[
-            [r.id, r.created_date, r.deposits_amount, r.bank_name, r.invoice_no, r.verified, r.branch_code]
+            [r.id, r.created_date, r.deposits_amount, r.bank_name, r.invoice_no, r.verified]
             for r in rows
         ],
     )
@@ -421,9 +421,9 @@ def export_expenses_csv(
     rows = query.limit(100000).all()
     return build_csv_response(
         filename="expenses",
-        headers=["Expense No", "Category", "Amount", "Method", "Status", "Date", "Remarks", "Branch"],
+        headers=["Expense No", "Category", "Amount", "Method", "Status", "Date", "Remarks"],
         rows=[
-            [r.expenses_no, r.expense_category, r.expense_amount, r.expenses_method, r.status, r.created_date, r.remarks, r.branch_code]
+            [r.expenses_no, r.expense_category, r.expense_amount, r.expenses_method, r.status, r.created_date, r.remarks]
             for r in rows
         ],
     )
@@ -1000,9 +1000,9 @@ def export_cashbook_csv(
     report = cashbook_svc.get_cashbook_report(filters)
     return build_csv_response(
         filename="cashbook",
-        headers=["Date", "Type", "Reference", "Description", "Party", "Payment Method", "Money In", "Money Out", "Balance", "Branch"],
+        headers=["Date", "Type", "Reference", "Description", "Party", "Payment Method", "Money In", "Money Out", "Balance"],
         rows=[
-            [e.transaction_date, e.entry_type, e.reference_no, e.description, e.party_name, e.payment_method, e.money_in, e.money_out, e.running_balance, e.branch_code]
+            [e.transaction_date, e.entry_type, e.reference_no, e.description, e.party_name, e.payment_method, e.money_in, e.money_out, e.running_balance]
             for e in report.entries
         ],
     )

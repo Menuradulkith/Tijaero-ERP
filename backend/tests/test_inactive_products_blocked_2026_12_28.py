@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.test_qa_audit_fixes_2026_11_03_sales import C, Q, S, _approved_quote, _order, shop  # noqa: F401
+from tests.test_qa_audit_fixes_2026_11_03_sales import C, Q, S, _sent_quote, _order, shop  # noqa: F401
 
 P = "/api/v1/purchasing"
 M = "/api/v1/manufacturing"
@@ -57,19 +57,21 @@ def test_quotation_edit(db, superclient, shop, make_product):  # noqa: F811
     assert [i["product_id"] for i in superclient.get(url).json()["items"]] == [shop[2].id]
 
 
-def test_revision_cannot_be_submitted_until_the_product_is_removed(db, superclient, shop, make_product):  # noqa: F811
-    q = _approved_quote(superclient, shop)
+def test_quotation_cannot_be_sent_until_the_product_is_removed(db, superclient, shop, make_product):  # noqa: F811
+    r = superclient.post(f"{Q}/", json={
+        "branch_code": shop[0].branch_code, "customer_id": shop[1].id,
+        "valid_until": (date.today() + timedelta(days=14)).isoformat(), "items": [_quote_line(shop[2])],
+    })
+    assert r.status_code == 201, r.text
+    url = f"{Q}/{r.json()['id']}"
     _off(db, shop[2])
-    r = superclient.post(f"{Q}/{q['id']}/revise")
-    assert r.status_code in (200, 201), r.text
-    url = f"{Q}/{r.json()['new_quote_id']}"
-    _refused(superclient.post(f"{url}/submit"))
+    _refused(superclient.post(f"{url}/send"))
     assert superclient.put(url, json={"items": [_quote_line(make_product())]}).status_code == 200
-    assert superclient.post(f"{url}/submit").status_code == 200
+    assert superclient.post(f"{url}/send").status_code == 200
 
 
 def test_quotation_to_order(db, superclient, shop):  # noqa: F811
-    q = _approved_quote(superclient, shop)
+    q = _sent_quote(superclient, shop)
     item_id = superclient.get(f"{Q}/{q['id']}").json()["items"][0]["id"]
     _off(db, shop[2])
     _refused(superclient.post(f"{Q}/{q['id']}/convert", json={"payment_method": "cash", "cash_amount": 100}))

@@ -9,8 +9,6 @@ export interface CostCenter {
   id: number;
   code: string;
   name: string;
-  branch_code?: string | null;
-  is_branch_default: boolean;
   is_active: boolean;
   description?: string | null;
 }
@@ -29,7 +27,6 @@ export interface CostCenterProfitLine {
 export interface CostCenterProfitReport {
   date_from: string;
   date_to: string;
-  branch_code?: string | null;
   lines: CostCenterProfitLine[];
   income: number;
   costs: number;
@@ -43,6 +40,6 @@ export const costCentersApi = {
   update: async (id: number, data: CostCenterInput) =>
     (await apiClient.put<CostCenter>(`${ACCT_BASE}/cost-centers/${id}`, data)).data,
 
-  profitReport: async (params: { date_from: string; date_to: string; branch_code?: string }) =>
+  profitReport: async (params: { date_from: string; date_to: string }) =>
     (await apiClient.get<CostCenterProfitReport>(`${ACCT_BASE}/reports/profit-by-cost-center`, { params })).data,
 };

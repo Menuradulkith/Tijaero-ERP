@@ -44,6 +44,10 @@ class BomStepIn(BaseModel):
     materials: List[BomMaterialIn] = Field(default_factory=list, max_length=MAX_MATERIALS_PER_STEP)
 
 
+class BomStructureSubmit(_Versioned):
+    pass
+
+
 class BomStructureSave(_Versioned):
     notes: Optional[_Notes] = None
     # The tree, parents before their children

@@ -128,7 +128,7 @@ export default function BatchTracePage() {
             </Paper>
 
             {data.orders.length === 0 ? (
-              <EmptyState message={`No production order made or used batch "${data.batch_no}" in your branches.`} />
+              <EmptyState message={`No production order made or used batch "${data.batch_no}".`} />
             ) : (
               data.orders.map((o, idx) => (
                 <FormSection
@@ -138,7 +138,6 @@ export default function BatchTracePage() {
                   isLast={idx === data.orders.length - 1}
                   titleAction={
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                      <Typography variant="caption" color="text.secondary">{o.branch_code}</Typography>
                       <TStatusChip status={o.status} statusMap="productionOrder" size="small" />
                       <Tooltip title="Open production order">
                         <IconButton size="small" onClick={() => openOrder(o)}>

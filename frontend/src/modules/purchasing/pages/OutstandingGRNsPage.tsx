@@ -42,7 +42,6 @@ import {
   handleApiError,
   showErrorToast,
   TSearchBar,
-  TBranchFilter,
   TSupplierFilter,
 } from "@/components/tijaero";
 
@@ -51,7 +50,6 @@ import {
   OutstandingGRNItem,
 } from "@/modules/purchasing/purchaseInvoiceApi";
 import { suppliersApi } from "@/modules/purchasing/api";
-import { useReferenceData } from "@/hooks";
 import type { Supplier } from "@/modules/purchasing/types";
 import { escapeHtml } from "@/utils/escapeHtml";
 import { todayISO } from "@/utils/formatters";
@@ -63,8 +61,7 @@ type SortField =
   | "grn_no"
   | "po_no"
   | "remaining_amount"
-  | "days_since_grn"
-  | "branch_code";
+  | "days_since_grn";
 
 export default function OutstandingGRNsPage() {
   const currencySymbol = useCurrencyStore((s) => s.symbol);
@@ -72,7 +69,6 @@ export default function OutstandingGRNsPage() {
 
   // Filters
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
-  const [selectedBranch, setSelectedBranch] = useState("all");
 
   // Data
   const [items, setItems] = useState<OutstandingGRNItem[]>([]);
@@ -82,8 +78,6 @@ export default function OutstandingGRNsPage() {
   // Sort
   const [sortField, setSortField] = useState<SortField>("days_since_grn");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
-
-  const { filteredBranches: branches = [] } = useReferenceData(["branches"]);
 
   // Load suppliers for filter dropdown
   useEffect(() => {
@@ -99,7 +93,6 @@ export default function OutstandingGRNsPage() {
     try {
       const params: Record<string, string | number> = {};
       if (selectedSupplier) params.supplier_id = selectedSupplier.id;
-      if (selectedBranch !== "all") params.branch_code = selectedBranch;
       const data = await purchaseInvoicesApi.getOutstandingGRNs(params as any);
       setItems(data);
     } catch (err) {
@@ -108,7 +101,7 @@ export default function OutstandingGRNsPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSupplier, selectedBranch]);
+  }, [selectedSupplier]);
 
   useEffect(() => {
     fetchData();
@@ -143,8 +136,6 @@ export default function OutstandingGRNsPage() {
         cmp = a.remaining_amount - b.remaining_amount;
       else if (sortField === "days_since_grn")
         cmp = a.days_since_grn - b.days_since_grn;
-      else if (sortField === "branch_code")
-        cmp = (a.branch_code || "").localeCompare(b.branch_code || "");
       return sortDir === "asc" ? cmp : -cmp;
     });
   }, [items, sortField, sortDir]);
@@ -178,7 +169,6 @@ export default function OutstandingGRNsPage() {
   // Reset
   const handleReset = () => {
     setSelectedSupplier(null);
-    setSelectedBranch("all");
   };
 
   // CSV Export
@@ -192,7 +182,6 @@ export default function OutstandingGRNsPage() {
       "Qty Received",
       `Amount (${currencySymbol})`,
       "Days Since GRN",
-      "Branch",
     ];
     const rows = filteredItems.map((i) => [
       i.grn_no,
@@ -203,7 +192,6 @@ export default function OutstandingGRNsPage() {
       i.total_received_qty.toString(),
       i.remaining_amount.toFixed(2),
       i.days_since_grn.toString(),
-      i.branch_code,
     ]);
     exportToCSV({
       filename: `outstanding_grns_${todayISO()}`,
@@ -222,11 +210,6 @@ export default function OutstandingGRNsPage() {
     const supplierLabel = selectedSupplier
       ? selectedSupplier.company_name
       : "All Suppliers";
-    const branchLabel =
-      selectedBranch !== "all"
-        ? branches.find((b) => b.branch_code === selectedBranch)?.branch_name ||
-          selectedBranch
-        : "All Branches";
 
     const rowsHtml = filteredItems
       .map(
@@ -240,7 +223,6 @@ export default function OutstandingGRNsPage() {
         <td style="text-align:right">${escapeHtml(i.total_received_qty)}</td>
         <td style="text-align:right;font-weight:bold">${fmtLKR(i.remaining_amount)}</td>
         <td style="text-align:center;color:${i.days_since_grn > 30 ? "#c62828" : "#2e7d32"}">${escapeHtml(i.days_since_grn)}d</td>
-        <td>${escapeHtml(i.branch_code)}</td>
       </tr>`,
       )
       .join("");
@@ -252,7 +234,7 @@ export default function OutstandingGRNsPage() {
 .sc .val{font-size:18px;font-weight:bold;margin-top:4px}table{width:100%;border-collapse:collapse;font-size:11px}th,td{border:1px solid #ddd;padding:6px 8px}
 th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-child(even){background:#f9f9f9}@media print{body{padding:10px}}</style></head>
 <body><h1>Outstanding GRNs (Not Yet Vouchered)</h1>
-<div class="meta">${escapeHtml(supplierLabel)} | ${escapeHtml(branchLabel)} | Generated ${new Date().toLocaleString()}</div>
+<div class="meta">${escapeHtml(supplierLabel)} | Generated ${new Date().toLocaleString()}</div>
 <div class="summary">
   <div class="sc"><div class="lbl">Total GRNs</div><div class="val" style="color:#1976d2">${summary.totalGRNs}</div></div>
   <div class="sc"><div class="lbl">Total Outstanding</div><div class="val" style="color:#ed6c02">${currencySymbol} ${fmtLKR(summary.totalAmount)}</div></div>
@@ -260,11 +242,11 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
   <div class="sc"><div class="lbl">&gt;30 Days Old</div><div class="val" style="color:#c62828">${summary.oldCount}</div></div>
 </div>
 <table><thead><tr><th>GRN No</th><th>GRN Date</th><th>PO No</th><th>Supplier</th><th>Supplier Invoice</th>
-<th>Qty</th><th>Amount</th><th>Age</th><th>Branch</th></tr></thead>
+<th>Qty</th><th>Amount</th><th>Age</th></tr></thead>
 <tbody>${rowsHtml}
 <tr style="background:#f5f5f5;font-weight:bold"><td colspan="5" style="text-align:right">TOTAL:</td>
 <td style="text-align:right">${summary.totalQty}</td><td style="text-align:right">${currencySymbol} ${fmtLKR(summary.totalAmount)}</td>
-<td colspan="2"></td></tr>
+<td></td></tr>
 </tbody></table>
 <script>window.onload=function(){window.print()}</script></body></html>`);
     win.document.close();
@@ -336,16 +318,11 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
       <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
         {/* Filters */}
         <Box sx={{ mb: 2 }}>
-          <TSearchBar canClear={!!selectedSupplier || selectedBranch !== "all"} onClear={handleReset}>
+          <TSearchBar canClear={!!selectedSupplier} onClear={handleReset}>
             <TSupplierFilter
               suppliers={suppliers}
               value={selectedSupplier?.id ?? null}
               onChange={(id) => setSelectedSupplier(suppliers.find((s) => s.id === id) || null)}
-            />
-            <TBranchFilter
-              branches={branches}
-              value={selectedBranch === "all" ? null : selectedBranch}
-              onChange={(v) => setSelectedBranch(v ?? "all")}
             />
           </TSearchBar>
         </Box>
@@ -499,17 +476,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
                         Age
                       </TableSortLabel>
                     </TableCell>
-                    <TableCell>
-                      <TableSortLabel
-                        active={sortField === "branch_code"}
-                        direction={
-                          sortField === "branch_code" ? sortDir : "asc"
-                        }
-                        onClick={() => handleSort("branch_code")}
-                      >
-                        Branch
-                      </TableSortLabel>
-                    </TableCell>
                     <TableCell align="center">Action</TableCell>
                   </TableRow>
                 </TableHead>
@@ -573,7 +539,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
                           />
                         )}
                       </TableCell>
-                      <TableCell>{grn.branch_code}</TableCell>
                       <TableCell align="center">
                         <Button
                           size="small"
@@ -583,7 +548,6 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
                             navigate("/purchasing/invoices", {
                               state: {
                                 supplier_id: grn.supplier_id,
-                                branch_code: grn.branch_code,
                                 grn_id: grn.grn_id,
                               },
                             })
@@ -608,7 +572,7 @@ th{background:#1976d2;color:#fff;font-size:10px;text-transform:uppercase}tr:nth-
                         {currencySymbol} {fmtLKR(summary.totalAmount)}
                       </Typography>
                     </TableCell>
-                    <TableCell colSpan={3} />
+                    <TableCell colSpan={2} />
                   </TableRow>
                 </TableBody>
               </Table>

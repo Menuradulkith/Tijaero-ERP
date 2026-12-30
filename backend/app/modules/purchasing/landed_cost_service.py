@@ -16,6 +16,7 @@ from app.modules.finance.gl_posting_service import record_gl_commit_failure
 from app.modules.inventory.costing import apply_landed_cost
 from app.modules.products.models import Product
 from . import models, schemas
+from app.common.site import MAIN_SITE, doc_prefix
 
 logger = logging.getLogger(__name__)
 CENT = Decimal("0.01")
@@ -31,7 +32,7 @@ class LandedCostService:
 
     # ---- numbering ------------------------------------------------------------------------
     def _next_voucher_no(self, branch_code: str) -> str:
-        prefix = f"LCV-{branch_code or 'HQ'}-{str(tz.year())[-2:]}"
+        prefix = f"{doc_prefix('LCV', branch_code or MAIN_SITE)}-{str(tz.year())[-2:]}"
         self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:p))"), {"p": prefix})
         last = (
             self.db.query(models.LandedCostVoucher.voucher_no)

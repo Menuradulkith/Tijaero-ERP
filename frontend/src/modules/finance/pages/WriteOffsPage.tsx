@@ -39,7 +39,6 @@ import {
   handleApiError,
   MasterDetailLayout,
   showSuccessToast,
-  TBranchFilter,
   TDataGrid,
   type TDataGridColumn,
   TRemarkField,
@@ -49,7 +48,6 @@ import {
   TSearchField,
   TSearchBar,
 } from "@/components/tijaero";
-import { useReferenceData } from "@/hooks";
 import { customersApi, type OutstandingDocumentItem } from "@/modules/customers/api";
 import { writeOffsApi, type WriteOff } from "@/modules/finance/api/receivables";
 import { submitOnce } from "@/modules/finance/submitOnce";
@@ -111,10 +109,8 @@ function ReverseDialog({ wo, onClose, onDone }: { wo: WriteOff; onClose: () => v
 export default function WriteOffsPage() {
   const queryClient = useQueryClient();
   const canWrite = usePermission("journal_entries", "create");
-  const { filteredBranches } = useReferenceData();
 
   const [search, setSearch] = useState("");
-  const [branch, setBranch] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [selected, setSelected] = useState<WriteOff | null>(null);
   const [creating, setCreating] = useState(false);
@@ -138,18 +134,16 @@ export default function WriteOffsPage() {
     const q = search.trim().toLowerCase();
     return (rows ?? []).filter(
       (w) =>
-        (!branch || w.branch_code === branch) &&
         (!status || w.status === status) &&
         (!q || [w.write_off_no, w.customer_name, w.invoice_no].some((v) => v?.toLowerCase().includes(q))),
     );
-  }, [rows, search, branch, status]);
+  }, [rows, search, status]);
 
   const columns: TDataGridColumn<WriteOff>[] = [
     { field: "write_off_no", header: "Write-off No", minWidth: 150, flex: 1 },
     { field: "write_off_date", header: "Date", width: 120, type: "date" },
     { field: "customer_name", header: "Customer", minWidth: 180, flex: 1.4 },
     { field: "invoice_no", header: "Invoice", minWidth: 170, flex: 1 },
-    { field: "branch_code", header: "Branch", width: 120 },
     { field: "reason_label", header: "Reason", minWidth: 160, flex: 1 },
     { field: "amount", header: "Amount", width: 130, type: "currency", align: "right", headerAlign: "right" },
     {
@@ -283,13 +277,12 @@ export default function WriteOffsPage() {
       <FormSection title="Write-off Information" columns={3}>
         <TextField label="Write-off No" size="small" value={selected.write_off_no} disabled />
         <TextField label="Date" size="small" value={selected.write_off_date} disabled />
-        <TextField label="Branch" size="small" value={selected.branch_code ?? ""} disabled />
         <TextField label="Customer" size="small" value={selected.customer_name ?? ""} disabled />
         <TextField label="Invoice" size="small" value={selected.invoice_no ?? ""} disabled />
         <TextField label="Amount" size="small" value={fmt(selected.amount)} disabled />
-      </FormSection>
-      <FormSection title="Reason" columns={1}>
         <TextField label="Reason" size="small" value={selected.reason_label} disabled />
+      </FormSection>
+      <FormSection title="Note" columns={1}>
         <TRemarkField label="Note" size="small" value={selected.notes ?? ""} onChange={() => undefined} disabled multiline rows={2} />
       </FormSection>
       {selected.status === "reversed" && (
@@ -357,13 +350,11 @@ export default function WriteOffsPage() {
               Back to Write-offs
             </Button>
           ) : (
-            <TSearchBar canClear={!!(search || branch || status)} onClear={() => {
+            <TSearchBar canClear={!!(search || status)} onClear={() => {
               setSearch("");
-              setBranch(null);
               setStatus(null);
             }}>
               <TSearchField label="Search write-offs" value={search} onChange={setSearch} />
-              <TBranchFilter label="Branch" branches={filteredBranches} value={branch} onChange={setBranch} />
               <TSearchableSelect
                 label="Status"
                 value={status}

@@ -20,6 +20,8 @@ from decimal import Decimal
 
 import pytest
 
+from tests.conftest import item_id_for, product_master_ids
+
 
 def _uid(prefix=""):
     return f"{prefix}{uuid.uuid4().hex[:8]}"
@@ -103,6 +105,7 @@ class TestProductsAPI:
             f"{self.PREFIX}/categories/",
             json={"name": "ProdCat"},
         ).json()
+        masters = product_master_ids(superclient)
         brand = superclient.post(
             f"{self.PREFIX}/brands/",
             json={"brand_name": "ProdBrand"},
@@ -115,6 +118,7 @@ class TestProductsAPI:
                 "cost_price": 100,
                 "category_id": cat["id"],
                 "items_brand_id": brand["id"],
+                **masters,
             },
         )
         assert r.status_code == 201
@@ -126,6 +130,7 @@ class TestProductsAPI:
             f"{self.PREFIX}/categories/",
             json={"name": "DupCat"},
         ).json()
+        masters = product_master_ids(superclient)
         brand = superclient.post(
             f"{self.PREFIX}/brands/",
             json={"brand_name": "DupBr"},
@@ -138,6 +143,7 @@ class TestProductsAPI:
                 "cost_price": 100,
                 "category_id": cat["id"],
                 "items_brand_id": brand["id"],
+                **masters,
             },
         )
         r = superclient.post(
@@ -148,15 +154,17 @@ class TestProductsAPI:
                 "cost_price": 100,
                 "category_id": cat["id"],
                 "items_brand_id": brand["id"],
+                **masters,
             },
         )
-        assert r.status_code == 400
+        assert r.status_code == 409
 
     def test_update_product_price_below_cost_rejected(self, superclient):
         cat = superclient.post(
             f"{self.PREFIX}/categories/",
             json={"name": "PCat"},
         ).json()
+        masters = product_master_ids(superclient)
         brand = superclient.post(
             f"{self.PREFIX}/brands/",
             json={"brand_name": "PBr"},
@@ -169,6 +177,7 @@ class TestProductsAPI:
                 "cost_price": 500,
                 "category_id": cat["id"],
                 "items_brand_id": brand["id"],
+                **masters,
             },
         ).json()
         r = superclient.put(
@@ -226,7 +235,7 @@ class TestPurchasingAPI:
                 "second_suppliers_id": None,
                 "items": [
                     {
-                        "product_id": product.id,
+                        "material_id": item_id_for(product, supplier["id"], 200),
                         "quantity": 5,
                         "unit_price": "200.00",
                         "warrenty_month": "12",

@@ -25,6 +25,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
+from app.common.site import MAIN_SITE
 
 ZERO = Decimal("0")
 CENTS = Decimal("0.01")
@@ -156,7 +157,10 @@ def company_profile(db: Session) -> dict:
 def branch_profile(db: Session, branch_code: Optional[str]) -> dict:
     from app.auth.models import Branch
 
-    b = db.query(Branch).filter(Branch.branch_code == branch_code).first() if branch_code else None
+    if not branch_code or branch_code == MAIN_SITE:
+        c = company_profile(db)
+        return {"code": "", "name": c["name"], "address_lines": c["address_lines"], "phone": c.get("phone", ""), "email": c.get("email", "")}
+    b = db.query(Branch).filter(Branch.branch_code == branch_code).first()
     if b is None:
         return {"code": branch_code or "", "name": branch_code or "", "address_lines": [], "phone": "", "email": ""}
     return {
@@ -171,33 +175,31 @@ def branch_profile(db: Session, branch_code: Optional[str]) -> dict:
 def customer_party(customer, title: str = "Bill to", shipping: bool = False) -> Optional[dict]:
     if customer is None:
         return None
-    if shipping:
-        addr = lines(customer.shipping_address_line1, customer.shipping_address_line2,
-                     ", ".join(lines(customer.shipping_city, customer.shipping_state, customer.shipping_postal_code))) \
-            or lines(customer.delivery_address)
-    else:
-        addr = lines(customer.billing_address_line1, customer.billing_address_line2,
-                     ", ".join(lines(customer.billing_city, customer.billing_state, customer.billing_postal_code))) \
-            or lines(customer.payment_address)
+    address = customer.shipping_address if shipping else customer.billing_address
+    contact = address.contact if shipping and address else None  # who receives the goods there
+    contact_name = contact.full_name if contact else customer.contact_person_name if shipping else None
+    contact_phone = contact.phone if contact else customer.contact_person_phone if shipping else None
     name = customer.company_name or customer.customer_name
     attention = customer.customer_name if customer.company_name and customer.customer_name != customer.company_name else None
+    if contact_name:
+        attention = contact_name
     return {
         "title": title,
         "name": name,
         "attention": attention,
         "code": customer.customer_no or "",
-        "lines": addr,
-        "phone": " / ".join(lines(customer.mobile_contact_number, customer.home_contact_number)),
+        "lines": address.lines if address else [],
+        "phone": contact_phone or " / ".join(lines(customer.mobile_contact_number, *customer.extra_contact_numbers)),
         "email": customer.email or "",
         "tax_no": customer.tax_registration_number or "",
     }
 
 
 def _shipping_differs(customer) -> bool:
-    return bool(customer and (customer.shipping_address_line1 or customer.delivery_address)) and (
-        (customer.shipping_address_line1 or customer.delivery_address or "").strip()
-        != (customer.billing_address_line1 or customer.payment_address or "").strip()
-    )
+    if customer is None or customer.shipping_address is customer.billing_address:
+        return False
+    billing = customer.billing_address
+    return bool(customer.shipping_address.lines) and customer.shipping_address.lines != (billing.lines if billing else [])
 
 
 def supplier_party(supplier, title: str = "Supplier") -> Optional[dict]:
@@ -410,6 +412,13 @@ def build_invoice(db: Session, invoice, customer, company: dict, show_discount: 
     )
 
 
+def _payment_terms(days: Optional[int]) -> Optional[str]:
+    """Same wording as the payment terms dropdowns."""
+    if days is None:
+        return None
+    return f"Net {days}" if days else "Due on receipt"
+
+
 def build_quotation(db: Session, quote, customer, company: dict, show_discount: bool = True) -> dict:
     rows = []
     lines_total = ZERO
@@ -458,12 +467,14 @@ def build_quotation(db: Session, quote, customer, company: dict, show_discount: 
     title = "ESTIMATE" if quote.is_estimate else "QUOTATION"
     return _doc(
         key="quotation", title=title, number=quote.quote_no, currency=company["currency_code"],
-        status=label(quote.status) if quote.status in ("draft", "cancelled", "revised") else None,
+        status=label(quote.status) if quote.status in ("rejected", "expired") else None,
         meta=[
             ("Quotation no.", quote.quote_no),
             ("Date", _date(quote.created_date)),
-            ("Valid until", _date(quote.valid_until)),
-            ("Expected delivery", _date(quote.expected_delivery_date)),
+            ("Expiry date", _date(quote.valid_until)),
+            ("Requested delivery", _date(quote.expected_delivery_date)),
+            ("Payment terms", _payment_terms(quote.payment_term_days)),
+            ("Shipment method", {"air": "Air Freight", "sea": "Sea Freight"}.get(quote.shipment_method)),
             ("Revision", f"Rev. {quote.revision_number}" if quote.revision_number else None),
             ("Customer code", customer.customer_no if customer else None),
         ],
@@ -692,7 +703,7 @@ def build_expense(db: Session, expense, branch: dict, company: dict) -> dict:
             ("Payment ref.", expense.payment_reference),
         ],
         parties=[{"title": "Pay to", "name": expense.vendor_name or "-", "attention": None, "code": "", "lines": [],
-                  "phone": "", "email": "", "tax_no": ""}, branch_party(branch, "Branch")],
+                  "phone": "", "email": "", "tax_no": ""}],
         columns=[{"key": "no", "label": "#", "type": "int", "align": "center"},
                  {"key": "description", "label": "Description", "type": "text", "wide": True},
                  {"key": "amount", "label": "Amount", "type": "money", "align": "right"}],
@@ -742,7 +753,6 @@ def build_journal_entry(db: Session, je, branch: dict, company: dict) -> dict:
         status=label(je.status) + (" (reversed)" if je.is_reversed else ""),
         meta=[("Entry no.", je.journal_entry_no), ("Entry date", _date(je.entry_date)), ("Posting date", _date(je.posting_date)),
               ("Type", label(je.entry_type)), ("Period", f"{je.fiscal_year} / {int(je.fiscal_period):02d}" if je.fiscal_year else None),
-              ("Branch", branch["name"] if je.branch_code else None),
               ("Prepared by", user_name(db, je.created_by)), ("Approved by", user_name(db, je.approved_by))],
         parties=[],
         columns=[{"key": "no", "label": "#", "type": "int", "align": "center"},
@@ -766,7 +776,7 @@ def build_voucher(db: Session, voucher, usages: list[dict], expiry: Optional[dat
         meta=[("Voucher no.", voucher.barcode_no), ("Issued on", _date(voucher.date)), ("Valid until", expiry),
               ("Issued with invoice", voucher.purchased_invoice_no), ("Payment method", label(voucher.payment_method))],
         parties=[{"title": "Issued to", "name": voucher.customer_name or "Bearer", "attention": None, "code": "", "lines": [],
-                  "phone": "", "email": "", "tax_no": ""}, branch_party(branch, "Issued at") if voucher.branch_code else None],
+                  "phone": "", "email": "", "tax_no": ""}],
         columns=[{"key": "description", "label": "Description", "type": "text", "wide": True},
                  {"key": "amount", "label": "Value", "type": "money", "align": "right"}],
         lines=[{"description": "Gift voucher", "details": [], "amount": value}],

@@ -3,6 +3,8 @@ from datetime import date, timedelta
 
 import pytest
 
+from tests.conftest import allow_orders
+
 Q = "/api/v1/sales/quotes"
 S = "/api/v1/sales"
 A = "/api/v1/common/approvals"
@@ -27,12 +29,13 @@ def _body(world, qty=2, price=100, branch=None, **kw):
     return b
 
 
-def _quote(c, world, approve=True, **kw):
+def _quote(c, world, sent=True, **kw):
     r = c.post(f"{Q}/", json=_body(world, **kw))
     assert r.status_code == 201, r.text
     j = r.json()
-    if approve:
-        assert c.post(f"{A}/{j['approval_id']}/approve", json={}).status_code == 200
+    if sent:
+        assert c.post(f"{Q}/{j['id']}/send").status_code == 200
+        allow_orders(j["id"])  # an older quotation: orders can still be made from it
     return c.get(f"{Q}/{j['id']}").json()
 
 
@@ -46,21 +49,21 @@ def _cash(q):
 
 
 class TestConvertGate:
-    def test_unapproved_quote_cannot_be_converted(self, superclient, world):
-        q = _quote(superclient, world, approve=False)
+    def test_unsent_quote_cannot_be_converted(self, superclient, world):
+        q = _quote(superclient, world, sent=False)
         r = superclient.post(f"{Q}/{q['id']}/convert", json=CONV)
         assert r.status_code == 400, r.text
-        assert superclient.get(f"{Q}/{q['id']}").json()["status"] == "pending_approval"
+        assert superclient.get(f"{Q}/{q['id']}").json()["status"] == "created"
 
-    def test_mark_so_created_needs_approved_quote_and_has_a_body_schema(self, superclient, world):
-        q = _quote(superclient, world, approve=False)
+    def test_mark_so_created_needs_sent_quote_and_has_a_body_schema(self, superclient, world):
+        q = _quote(superclient, world, sent=False)
         pid = world["product"].id
         assert superclient.post(f"{Q}/{q['id']}/mark-so-created", json={"product_ids": [pid]}).status_code == 400
         assert superclient.post(f"{Q}/{q['id']}/mark-so-created", json={"product_ids": []}).status_code == 422
         assert superclient.post(f"{Q}/{q['id']}/mark-so-created", json={"product_ids": [2 ** 40]}).status_code == 422
-        assert superclient.get(f"{Q}/{q['id']}").json()["status"] == "pending_approval"
+        assert superclient.get(f"{Q}/{q['id']}").json()["status"] == "created"
 
-    def test_mark_so_created_on_approved_quote(self, superclient, world):
+    def test_mark_so_created_on_sent_quote(self, superclient, world):
         q = _quote(superclient, world)
         r = superclient.post(f"{Q}/{q['id']}/mark-so-created", json={"product_ids": [world["product"].id]})
         assert r.status_code == 200, r.text
@@ -118,19 +121,6 @@ class TestQuoteNumbers:
             nos.append(r.json()["quote_no"])
         assert len(set(nos)) == 3, nos
 
-    def test_revision_numbering_still_works(self, superclient, world):
-        q = _quote(superclient, world, approve=False)
-        r = superclient.post(f"{Q}/{q['id']}/revise", json={})
-        if r.status_code == 404:
-            pytest.skip("no revise endpoint")
-        assert r.status_code in (200, 201), r.text
-        assert r.json()["new_quote_no"] == q["quote_no"] + "-R2"
-        r2 = superclient.post(f"{Q}/{r.json()['new_quote_id']}/revise", json={})
-        assert r2.status_code in (200, 201), r2.text
-        assert r2.json()["new_quote_no"] == q["quote_no"] + "-R3"
-        nxt = superclient.post(f"{Q}/", json=_body(world))
-        assert nxt.status_code == 201 and nxt.json()["quote_no"] not in (q["quote_no"], r.json()["new_quote_no"])
-
 
 class TestHeaderDiscount:
     @pytest.mark.parametrize("dtype,val,expected", [("percentage", 10, 180.0), ("fixed", 20, 180.0), ("none", 0, 200.0)])
@@ -143,7 +133,7 @@ class TestHeaderDiscount:
         assert g["discount_value"] == val
 
     def test_update_applies_discount(self, superclient, world):
-        q = _quote(superclient, world, approve=False)
+        q = _quote(superclient, world, sent=False)
         r = superclient.put(f"{Q}/{q['id']}", json={"discount_type": "percentage", "discount_value": 25})
         assert r.status_code == 200, r.text
         assert r.json()["total_amount"] == pytest.approx(150.0) and r.json()["discount_value"] == 25

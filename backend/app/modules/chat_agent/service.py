@@ -151,19 +151,13 @@ class ChatAgentService:
 
     # ─── system prompt ─────────────────────────────────────────────────
     def _system_prompt(self, specs: List[ToolSpec]) -> str:
-        branches = (
-            "ALL branches (superuser)"
-            if self.user.is_superuser
-            else ", ".join(b.branch_code for b in self.user.branches) or "NONE"
-        )
         write_tools = [s.name for s in specs if s.is_write]
         return (
             "You are Tijaero Assistant, the built-in AI for TijaeroERP — an ERP used in Sri Lanka "
             "(currency: Sri Lankan Rupees, format amounts as `Rs. 1,234.56`).\n"
             f"Today's date: {tz.today().isoformat()}.\n"
             f"Current user: {self.user.first_name} {self.user.last_name} (username: {self.user.username}).\n"
-            f"User's branch access: {branches}. All data you see is already filtered to these branches — "
-            "never claim to show data outside them.\n\n"
+            "The tools only return data this user may see. The company has no branches; stock is kept by location.\n\n"
             "RULES:\n"
             "1. NEVER invent ERP data. Always call tools to answer data questions. If a tool returns nothing, say so.\n"
             "2. Answer in English only. Be concise. Use markdown tables for lists of records.\n"

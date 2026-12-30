@@ -37,7 +37,6 @@ import {
   SupplierCreditsSettle,
   SupplierCreditsSettleCreate,
   SupplierCreditsSettleWithTransactions,
-  DailyPOLimitCheck,
   PurchasingStats,
   SupplierPaymentAccount,
   SupplierPaymentAccountCreate,
@@ -109,10 +108,8 @@ const cleanPaymentMethodData = <
 
 // ── Statistics API ─────────────────────────────────────────────────────
 export const purchasingStatsApi = {
-  getStatistics: async (branchCode?: string) => {
-    const params: Record<string, string> = {};
-    if (branchCode) params.branch_code = branchCode;
-    const response = await apiClient.get<PurchasingStats>("/purchasing/statistics", { params });
+  getStatistics: async () => {
+    const response = await apiClient.get<PurchasingStats>("/purchasing/statistics");
     return response.data;
   },
 };
@@ -311,7 +308,6 @@ export interface PurchaseOrderPageQuery {
   q?: string;
   status?: string;
   supplier_id?: number;
-  branch_code?: string;
   date_from?: string;
   date_to?: string;
   batch_id?: string;
@@ -335,7 +331,6 @@ export const purchaseOrdersApi = {
   getAll: async (params?: {
     status?: string;
     supplier_id?: number;
-    branch_code?: string;
     date_from?: string;
     date_to?: string;
     for_grn?: boolean;
@@ -382,6 +377,11 @@ export const purchaseOrdersApi = {
     return response.data;
   },
 
+  submit: async (id: number) => {
+    const response = await apiClient.post<PurchasingOrder>(`/purchasing/orders/${id}/submit`);
+    return response.data;
+  },
+
   /** Only allowed before any GRN has been received — see backend
    * PurchasingOrderService.cancel_order. */
   cancel: async (id: number, reason: string) => {
@@ -412,21 +412,14 @@ export const purchaseOrdersApi = {
     return response.data;
   },
 
-  getDailyLimit: async (branchCode: string) => {
-    const response = await apiClient.get<DailyPOLimitCheck>(
-      `/purchasing/orders/daily-limit/${branchCode}`
-    );
-    return response.data;
-  },
-
   /** Currently-available stock per Item Catalog item, keyed by material id
    * (items with none are simply absent). Lets the PO creation wizard show
    * what's already in stock before the user orders more. */
-  getAvailableStock: async (materialIds: number[], branchCode: string): Promise<Record<number, number>> => {
+  getAvailableStock: async (materialIds: number[]): Promise<Record<number, number>> => {
     if (materialIds.length === 0) return {};
     const response = await apiClient.get<Record<string, number>>(
       "/purchasing/orders/available-stock",
-      { params: { material_ids: materialIds.join(","), branch_code: branchCode } }
+      { params: { material_ids: materialIds.join(",") } }
     );
     return Object.fromEntries(
       Object.entries(response.data).map(([id, qty]) => [Number(id), qty])
@@ -435,11 +428,11 @@ export const purchaseOrdersApi = {
 
   /** Units per item still on their way (ordered on approved POs, not yet
    * received), keyed by material id. */
-  getInTransit: async (materialIds: number[], branchCode: string): Promise<Record<number, number>> => {
+  getInTransit: async (materialIds: number[]): Promise<Record<number, number>> => {
     if (materialIds.length === 0) return {};
     const response = await apiClient.get<Record<string, number>>(
       "/purchasing/orders/in-transit",
-      { params: { material_ids: materialIds.join(","), branch_code: branchCode } }
+      { params: { material_ids: materialIds.join(",") } }
     );
     return Object.fromEntries(
       Object.entries(response.data).map(([id, qty]) => [Number(id), qty])
@@ -511,6 +504,11 @@ export const purchaseReturnsApi = {
     return response.data;
   },
 
+  submit: async (id: number) => {
+    const response = await apiClient.post<PurchasingReturn>(`/purchasing/returns/${id}/submit`);
+    return response.data;
+  },
+
   validateLot: async (data: LotReturnValidationRequest) => {
     const response = await apiClient.post<LotReturnValidationResponse>(
       "/purchasing/returns/validate-lot",
@@ -555,7 +553,6 @@ export const purchaseReturnsApi = {
 // Good Received Notes API
 export const goodReceivedNotesApi = {
   getAll: async (params?: {
-    branch_code?: string;
     date_from?: string;
     date_to?: string;
     skip?: number;
@@ -781,7 +778,6 @@ export interface SupplierCreditStatus {
     due_date: string;
     days_overdue: number;
     is_overdue: boolean;
-    branch_code: string;
   }[];
   non_credit_purchase_orders?: {
     po_id: number;
@@ -800,7 +796,6 @@ export interface SupplierCreditStatus {
     due_date: string;
     days_overdue: number;
     is_overdue: boolean;
-    branch_code: string;
   }[];
 }
 
@@ -835,7 +830,6 @@ export interface SupplierPaymentStatusData {
     due_date: string;
     days_overdue: number;
     is_overdue: boolean;
-    branch_code: string;
   }[];
   non_credit_purchase_orders: {
     po_id: number;
@@ -858,7 +852,6 @@ export interface SupplierPaymentStatusData {
     due_date: string;
     days_overdue: number;
     is_overdue: boolean;
-    branch_code: string;
   }[];
   all_purchase_orders: {
     po_id: number;
@@ -882,7 +875,6 @@ export interface SupplierPaymentStatusData {
     due_date: string;
     days_overdue: number;
     is_overdue: boolean;
-    branch_code: string;
   }[];
 }
 
@@ -1086,7 +1078,6 @@ import {
 export const supplierPaymentsApi = {
   getAll: async (params?: {
     supplier_id?: number;
-    branch_code?: string;
     payment_method?: string;
     payment_for?: string;
     status?: string;
@@ -1156,7 +1147,6 @@ export const supplierPaymentsApi = {
     date_from?: string;
     date_to?: string;
     supplier_id?: number;
-    branch_code?: string;
   }) => {
     const response = await apiClient.get<{
       items: PaymentReportItem[];
@@ -1167,7 +1157,6 @@ export const supplierPaymentsApi = {
 
   getOutstandingDocuments: async (params?: {
     supplier_id?: number;
-    branch_code?: string;
   }) => {
     const response = await apiClient.get<SupplierOutstandingDocsReport>(
       "/purchasing/outstanding-documents",
@@ -1190,7 +1179,6 @@ export interface PaymentReportItem {
   payment_method: string | null;
   amount: number;
   status: string;
-  branch_code: string | null;
   remarks: string | null;
 }
 
@@ -1225,7 +1213,6 @@ export interface SupplierOutstandingDocItem {
   due_date: string;
   days_overdue: number;
   is_overdue: boolean;
-  branch_code: string;
 }
 
 export interface SupplierOutstandingDocSummary {
@@ -1337,7 +1324,6 @@ export const supplierAdvancePaymentsApi = {
       po_no: string;
       supplier_id: number;
       supplier_name: string;
-      branch_code: string;
       remaining_amount: number;
     }[]>("/purchasing/eligible-advance-pos");
     return response.data;

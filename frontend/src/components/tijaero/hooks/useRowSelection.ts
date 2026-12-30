@@ -47,7 +47,7 @@ export interface UseRowSelectionReturn {
    * `getId` defaults to `row.id` — pass one when the row's key field differs.
    *
    * Generic per call (not fixed to one row shape at the hook instance level):
-   * the grid is usually fed a display row (e.g. with a joined branch_name),
+   * the grid is usually fed a display row (e.g. with a joined supplier name),
    * while the CSV export often maps over the plain API entity instead — both
    * just need an `id` field, so one selection works for either array.
    */

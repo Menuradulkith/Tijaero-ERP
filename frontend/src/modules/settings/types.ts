@@ -26,7 +26,6 @@ export interface UserPreferences {
   notifications_enabled: boolean;
   email_notifications: boolean;
   desktop_notifications: boolean;
-  default_branch?: string;
   items_per_page: number;
   date_format: string;
   currency_format: string;
@@ -40,7 +39,6 @@ export interface UserPreferencesUpdate {
   notifications_enabled?: boolean;
   email_notifications?: boolean;
   desktop_notifications?: boolean;
-  default_branch?: string;
   items_per_page?: number;
   date_format?: string;
   currency_format?: string;
@@ -169,7 +167,6 @@ export interface PrintTemplateSummary {
   id: number;
   document_type: string;
   name: string;
-  branch_code: string | null;
   paper_size: PaperSize | null;
   orientation: Orientation;
   is_default: boolean;
@@ -187,7 +184,6 @@ export interface PrintTemplateDetail extends PrintTemplateSummary {
 
 export interface PrintTemplatePayload {
   name: string;
-  branch_code: string | null;
   paper_size: PaperSize | null;
   orientation: Orientation;
   settings: PrintLayoutSettings;
@@ -205,5 +201,4 @@ export interface PrintTemplateVersion {
 export interface PrintSampleDocument {
   id: number;
   number: string;
-  branch_code: string | null;
 }

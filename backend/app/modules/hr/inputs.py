@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, List, Literal, Optional
 
+from app.common.site import MAIN_SITE
 from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, field_validator, model_validator
 
 INT4_MAX = 2_147_483_647
@@ -106,7 +107,7 @@ class ReimbursementItemCreate(BaseModel):
 
 class ReimbursementCreate(BaseModel):
     employee_id: EmpCode
-    branch_code: ReqStr(20)
+    branch_code: ReqStr(20) = MAIN_SITE
     claim_date: date
     description: OptStr(1000) = None
     reimbursement_type: Literal[REIMBURSEMENT_TYPES] = "general"
@@ -122,9 +123,13 @@ class ReimbursementCreate(BaseModel):
 
 
 class ReimbursementUpdate(BaseModel):
+    claim_date: Optional[date] = None
     description: OptStr(1000) = None
     reimbursement_type: Optional[Literal[REIMBURSEMENT_TYPES]] = None
     remark: OptStr(1000) = None
+    items: Optional[List[ReimbursementItemCreate]] = Field(None, min_length=1, max_length=50)
+
+    _cd = field_validator("claim_date")(lambda cls, v: v if v is None else ReimbursementCreate._cd(v))
 
 
 class ReimbursementApprove(BaseModel):

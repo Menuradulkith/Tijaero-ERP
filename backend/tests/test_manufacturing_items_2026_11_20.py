@@ -18,7 +18,7 @@ from app.modules.manufacturing import models as m
 from app.modules.manufacturing import schemas as s
 from app.modules.manufacturing.planning import MrpService, ReorderRuleService
 from app.modules.manufacturing.service import BOMService, ProductionOrderService
-from tests.conftest import mfg_item, purchasable_item
+from tests.conftest import allow_orders, mfg_item, purchasable_item
 from tests.test_purchasing_items_2026_11_20 import _create_po, _receive
 
 M = "/api/v1/manufacturing"
@@ -218,7 +218,8 @@ class TestMakeToOrder:
                        "minimum_selling_price": 60, "warrenty_month": "0"}]})
         assert r.status_code == 201, r.text
         q = r.json()
-        assert superclient.post(f"{A}/{q['approval_id']}/approve", json={}).status_code == 200
+        assert superclient.post(f"{Q}/{q['id']}/send").status_code == 200
+        allow_orders(q["id"])  # an older quotation: orders can still be made from it
         qi_id = superclient.get(f"{Q}/{q['id']}").json()["items"][0]["id"]
         demand = superclient.get(f"{M}/quote-demand", params={"branch_code": shop["branch"].branch_code}).json()
         line = next(d for d in demand if d["quote_item_id"] == qi_id)

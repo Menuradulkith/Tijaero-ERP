@@ -2,7 +2,7 @@
  * Sales Dashboard — modernized.
  *
  * Inspired by Odoo, Zoho Books and NetSuite sales overviews:
- * - Header with title, branch filter and refresh
+ * - Header with title and refresh
  * - KPI cards with inline sparklines and trend deltas
  * - Combined revenue / orders chart (last 7 days)
  * - Payment-method donut + Order status donut
@@ -13,7 +13,7 @@
  * All data sourced from `/sales/statistics` (no UI-side mocking).
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -65,8 +65,7 @@ import {
   KpiSparkCard,
   type BreakdownSlice,
 } from "@/components/dashboard";
-import { TChip, fmtLKR, TPageSkeleton, TStatusChip, TSearchBar, TBranchFilter } from "@/components/tijaero";
-import { useReferenceData } from "@/hooks";
+import { TChip, fmtLKR, TPageSkeleton, TStatusChip } from "@/components/tijaero";
 import { useCurrencyStore } from "@/state/currencyStore";
 import { salesApi } from "../api";
 
@@ -74,21 +73,10 @@ export default function SalesDashboard() {
   const navigate = useNavigate();
   const theme = useTheme();
   const currencySymbol = useCurrencyStore((s) => s.symbol);
-  const [filterBranch, setFilterBranch] = useState<string | null>(null);
-
-  const { filteredBranches, defaultBranchCode } = useReferenceData(["branches"]);
-  const branches = filteredBranches || [];
-
-  useEffect(() => {
-    if (defaultBranchCode && filterBranch === null) setFilterBranch(defaultBranchCode);
-  }, [defaultBranchCode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const branchResolved = defaultBranchCode === undefined || filterBranch !== null;
 
   const { data: stats, isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey: ["sales-statistics", filterBranch],
-    queryFn: () => salesApi.getStatistics(filterBranch || undefined),
-    enabled: branchResolved,
+    queryKey: ["sales-statistics"],
+    queryFn: () => salesApi.getStatistics(),
     placeholderData: (prev) => prev,
   });
 
@@ -155,9 +143,6 @@ export default function SalesDashboard() {
 
   if (isLoading || !stats) return <TPageSkeleton variant="dashboard" />;
 
-  const branchName =
-    filterBranch && branches.find((b) => b.branch_code === filterBranch)?.branch_name;
-
   return (
     <Box
       sx={{
@@ -177,18 +162,8 @@ export default function SalesDashboard() {
         spacing={1.5}
         sx={{ mb: 2.5 }}
       >
-        <Box>
-          <Typography variant="h5" fontWeight={700}>Sales Dashboard</Typography>
-          {branchName && (
-            <Typography variant="caption" color="text.secondary">{branchName}</Typography>
-          )}
-        </Box>
+        <Typography variant="h5" fontWeight={700}>Sales Dashboard</Typography>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-          <Box sx={{ width: 260 }}>
-            <TSearchBar>
-              <TBranchFilter branches={branches} value={filterBranch} onChange={setFilterBranch} />
-            </TSearchBar>
-          </Box>
           <Tooltip title="Refresh">
             <IconButton size="small" onClick={() => refetch()} disabled={isFetching}
               sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}>

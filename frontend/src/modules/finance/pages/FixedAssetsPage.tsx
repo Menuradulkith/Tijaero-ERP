@@ -48,7 +48,6 @@ import {
   handleApiError,
   MasterDetailLayout,
   showSuccessToast,
-  TBranchFilter,
   TConfirmDialog,
   TDataGrid,
   type TDataGridColumn,
@@ -62,7 +61,6 @@ import {
   TSearchBar,
   TSearchField,
 } from "@/components/tijaero";
-import { useReferenceData } from "@/hooks";
 import { chartOfAccountsApi } from "@/modules/finance/api";
 import {
   FUNDING_LABEL,
@@ -221,7 +219,6 @@ function AssetCreatePanel({
   onSaved: (a: FixedAsset) => void;
 }) {
   const queryClient = useQueryClient();
-  const { filteredBranches } = useReferenceData(["branches"]);
   const { data: costCenters } = useQuery({
     queryKey: ["cost-centers", "active-options"],
     queryFn: assetCostCentersApi.getActive,
@@ -229,7 +226,6 @@ function AssetCreatePanel({
 
   const [name, setName] = useState("");
   const [classId, setClassId] = useState<number | "">("");
-  const [branchCode, setBranchCode] = useState("");
   const [costCenterId, setCostCenterId] = useState<number | "">("");
   const [serialNo, setSerialNo] = useState("");
   const [location, setLocation] = useState("");
@@ -271,7 +267,6 @@ function AssetCreatePanel({
       fixedAssetsApi.create({
         name: name.trim(),
         asset_class_id: Number(classId),
-        branch_code: branchCode || undefined,
         cost_center_id: costCenterId === "" ? undefined : costCenterId,
         serial_no: serialNo.trim() || undefined,
         location: location.trim() || undefined,
@@ -353,16 +348,6 @@ function AssetCreatePanel({
           {activeClasses.map((c) => (
             <MenuItem key={c.id} value={c.id}>
               {c.name}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField select label="Branch" size="small" value={branchCode} onChange={(e) => setBranchCode(e.target.value)}>
-          <MenuItem value="">
-            <em>None</em>
-          </MenuItem>
-          {filteredBranches.map((b) => (
-            <MenuItem key={b.branch_code} value={b.branch_code}>
-              {b.branch_name}
             </MenuItem>
           ))}
         </TextField>
@@ -681,7 +666,6 @@ function AssetViewPanel({ asset, onDispose }: { asset: FixedAsset; onDispose: (k
         {ro("Asset No", asset.asset_no)}
         {ro("Name", asset.name)}
         {ro("Kind of asset", asset.asset_class_name ?? "")}
-        {ro("Branch", asset.branch_code ?? "")}
         {ro("Cost center", ccText)}
         {ro("Bought on", asset.acquisition_date)}
         {ro("Serial no.", asset.serial_no ?? "")}
@@ -721,12 +705,10 @@ function AssetViewPanel({ asset, onDispose }: { asset: FixedAsset; onDispose: (k
 
 function RegisterTab({ nav }: { nav: TabNav }) {
   const canCreate = usePermission("journal_entries", "create");
-  const { filteredBranches } = useReferenceData();
   const { data: assets, isLoading, refetch } = useQuery({ queryKey: ["fixed-assets"], queryFn: () => fixedAssetsApi.getAll() });
   const { data: classes } = useQuery({ queryKey: ["asset-classes"], queryFn: assetClassesApi.getAll });
 
   const [search, setSearch] = useState("");
-  const [branch, setBranch] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>("in_use");
   const [selected, setSelected] = useState<FixedAsset | null>(null);
   const [creating, setCreating] = useState(false);
@@ -737,16 +719,14 @@ function RegisterTab({ nav }: { nav: TabNav }) {
     return (assets ?? []).filter(
       (a) =>
         (!status || (status === "in_use" ? IN_USE.includes(a.status) : a.status === status)) &&
-        (!branch || a.branch_code === branch) &&
         (!q || [a.asset_no, a.name, a.asset_class_name, a.serial_no, a.location].some((v) => v?.toLowerCase().includes(q))),
     );
-  }, [assets, search, branch, status]);
+  }, [assets, search, status]);
 
   const columns: TDataGridColumn<FixedAsset>[] = [
     { field: "asset_no", header: "Asset No", minWidth: 120, flex: 0.8 },
     { field: "name", header: "Name", minWidth: 180, flex: 1.4 },
     { field: "asset_class_name", header: "Class", minWidth: 130, flex: 1 },
-    { field: "branch_code", header: "Branch", width: 110 },
     { field: "acquisition_date", header: "Bought", width: 120, type: "date" },
     { field: "cost", header: "Cost", width: 130, type: "currency", align: "right", headerAlign: "right" },
     {
@@ -840,15 +820,13 @@ function RegisterTab({ nav }: { nav: TabNav }) {
             <BackButton label="Back to Register" onClick={back} />
           ) : (
             <TSearchBar
-              canClear={!!search || !!branch || status !== "in_use"}
+              canClear={!!search || status !== "in_use"}
               onClear={() => {
                 setSearch("");
-                setBranch(null);
                 setStatus("in_use");
               }}
             >
               <TSearchField label="Search assets" value={search} onChange={setSearch} />
-              <TBranchFilter branches={filteredBranches} value={branch} onChange={setBranch} />
               <StatusSelect value={status} onChange={setStatus} options={REGISTER_STATUS_OPTIONS} />
             </TSearchBar>
           )
@@ -928,7 +906,6 @@ function DepreciationCreatePanel({
   const previewColumns: TDataGridColumn<(typeof previewRows)[number]>[] = [
     { field: "asset_no", header: "Asset No", minWidth: 120, flex: 0.8 },
     { field: "name", header: "Name", minWidth: 180, flex: 1.5 },
-    { field: "branch_code", header: "Branch", width: 120 },
     { field: "amount", header: "Amount", width: 140, type: "currency", align: "right", headerAlign: "right" },
   ];
 

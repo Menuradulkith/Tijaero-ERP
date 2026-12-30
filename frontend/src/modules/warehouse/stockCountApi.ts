@@ -1,6 +1,6 @@
 /**
  * Stock count API (base /inventory/stock-counts).
- * A stock count snapshots the system quantity of every stock line in a branch
+ * A stock count snapshots the system quantity of every stock line
  * (optionally one location / item category); the user enters counted quantities,
  * then posting writes count adjustments to the stock ledger and a journal entry.
  */
@@ -47,8 +47,6 @@ export interface StockCountLine {
 export interface StockCount {
   id: number;
   count_no: string;
-  branch_code: string;
-  branch_name: string | null;
   location_id: number | null;
   location_name: string | null;
   category_id: number | null;
@@ -73,7 +71,6 @@ export interface StockCount {
 }
 
 export interface StockCountListParams {
-  branch_code?: string;
   status?: string;
   search?: string;
   skip?: number;
@@ -81,7 +78,6 @@ export interface StockCountListParams {
 }
 
 export interface StockCountCreate {
-  branch_code: string;
   location_id?: number | null;
   category_id?: number | null;
   remark?: string | null;

@@ -11,11 +11,11 @@ import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import AddIcon from "@mui/icons-material/Add";
 import BadgeIcon from "@mui/icons-material/Badge";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import EditIcon from "@mui/icons-material/Edit";
 import EventAvailableIcon from "@mui/icons-material/EventAvailable";
 import ScheduleIcon from "@mui/icons-material/Schedule";
 import WorkOutlineIcon from "@mui/icons-material/WorkOutline";
 import {
+  TEditButton,
   MasterDetailLayout, TDataGrid, type TDataGridColumn, handleApiError, showErrorToast, showSuccessToast, TConfirmDialog, useTConfirmDialog, TStatusChip,
   TSidePanel, TStatusFilter, TTabs,
   TSearchField,
@@ -298,12 +298,6 @@ function HolidaysTab({ canCreate, canUpdate, tabsSlot }: TabProps) {
         }
         headerActions={
           <>
-            {canUpdate && current && (
-              <Button size="small" startIcon={<EditIcon />} sx={{ textTransform: "none" }}
-                onClick={() => { setListForm({ name: current.name, year: current.year, is_default: current.is_default, active: current.active }); setListPanel({ edit: current }); }}>
-                Edit calendar
-              </Button>
-            )}
             {canCreate && (
               <Button size="small" variant="outlined" startIcon={<AddIcon />} sx={{ textTransform: "none" }}
                 onClick={() => { setListForm({ name: "", year: new Date().getFullYear() + 1, is_default: false, active: true }); setListPanel({ edit: null }); }}>
@@ -315,6 +309,10 @@ function HolidaysTab({ canCreate, canUpdate, tabsSlot }: TabProps) {
                 onClick={() => { setHForm({ holiday_date: "", name: "", holiday_type: "public" }); setHolidayPanel({ edit: null }); }}>
                 Add Holiday
               </Button>
+            )}
+            {canUpdate && current && (
+              <TEditButton tooltip="Edit calendar"
+                onClick={() => { setListForm({ name: current.name, year: current.year, is_default: current.is_default, active: current.active }); setListPanel({ edit: current }); }} />
             )}
           </>
         }

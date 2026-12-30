@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.common.site import MAIN_SITE
 from app.common.base_schemas import VersionedSchema
 
 INT4_MAX = 2_147_483_647
@@ -680,8 +681,7 @@ class EmployeeCreate(EmployeeProfileFields):
             return self
         if not self.first_name or not self.last_name:
             raise ValueError("First name and last name are required")
-        if not self.branch_code:
-            raise ValueError("Branch is required")
+        self.branch_code = self.branch_code or MAIN_SITE
         return self
 
 

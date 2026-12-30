@@ -16,13 +16,27 @@ from typing import Iterable, List, Optional, Sequence
 logger = logging.getLogger(__name__)
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, desc, func
+from sqlalchemy import and_, desc, func, or_
 from sqlalchemy.orm import Session
 
-from app.auth.models import Branch, User, user_branches
+from app.auth.models import Branch, Group, Permission, User, user_branches
+from app.common.site import MAIN_SITE
 from app.core import timezone as tz
 
 from . import models, schemas
+
+
+# notification category -> what someone who works in that module may open
+MODULE_RESOURCES = {
+    "sales": ("sales_dashboard", "sales_orders", "quotations", "sales_returns", "so_approvals"),
+    "purchasing": ("purchasing_dashboard", "purchase_orders", "po_approvals", "grn", "purchase_returns"),
+    "inventory": ("sales_stock", "stock_count", "item_transfer_notes", "purchase_orders", "products"),
+    "warehouse": ("sales_stock", "stock_count", "item_transfer_notes", "itn_approvals", "receive_notes"),
+    "manufacturing": ("manufacturing_dashboard", "work_centers", "production_orders", "shop_floor", "mrp"),
+    "finance": ("finance_dashboard", "cashbook", "expenses", "journal_entries", "general_ledger", "payment_approvals"),
+    "hr": ("hr_dashboard", "employees", "payroll", "hr_setup"),
+    "support": ("support_dashboard", "support_tickets", "job_items", "warranty_claims"),
+}
 
 
 class NotificationService:
@@ -136,7 +150,7 @@ class NotificationService:
         # An explicit recipient list is not widened by the branch tag. Branch
         # fan-out is only for calls that name a branch and nobody else.
         if branch_code and not user_ids:
-            recipient_ids.update(self._branch_user_ids(branch_code))
+            recipient_ids.update(self._branch_user_ids(branch_code, category))
         if broadcast:
             recipient_ids.update(self._all_active_user_ids())
         if exclude_user_id is not None:
@@ -244,12 +258,35 @@ class NotificationService:
         except Exception:
             logger.exception("Notification email failed (title=%r)", title)
 
-    def _branch_user_ids(self, branch_code: str) -> Sequence[int]:
+    def _branch_user_ids(self, branch_code: str, category: str = "system") -> Sequence[int]:
+        if branch_code == MAIN_SITE:
+            return self._module_user_ids(category)
         rows = (
             self.db.query(User.id)
             .join(user_branches, user_branches.c.user_id == User.id)
             .join(Branch, Branch.id == user_branches.c.branches_id)
             .filter(Branch.branch_code == branch_code, User.is_active.is_(True))
+            .all()
+        )
+        return [r[0] for r in rows]
+
+    def _module_user_ids(self, category: str) -> Sequence[int]:
+        """Company news goes to the people who work in that module (they can open one of its
+        pages), so sales is not told about petty cash."""
+        resources = MODULE_RESOURCES.get(category)
+        if not resources:
+            return self._all_active_user_ids()
+        works_there = Permission.resource.in_(resources)
+        rows = (
+            self.db.query(User.id)
+            .filter(
+                User.is_active.is_(True),
+                or_(
+                    User.is_superuser.is_(True),
+                    User.permissions.any(works_there),
+                    User.groups.any(Group.permissions.any(works_there)),
+                ),
+            )
             .all()
         )
         return [r[0] for r in rows]

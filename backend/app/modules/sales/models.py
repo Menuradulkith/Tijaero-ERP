@@ -27,7 +27,6 @@ class Invoice(Base, AuditMixin):
     due_date = Column(Date, nullable=True, index=True)  # credit sales: from the customer's payment term
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
     sale_rep_id = Column(Integer, ForeignKey("accounts_user.id"), nullable=True)
-    customer_agent_id = Column(Integer, ForeignKey("customers.id"))
     approval = Column(Boolean, nullable=False)
     approval_status = Column(String(30), nullable=False, default="pending_approval", index=True)  # pending_approval, approved, completed
     customer_advance_payments_id = Column(
@@ -97,9 +96,6 @@ class Invoice(Base, AuditMixin):
     # Relationships
     customer = relationship(
         "Customer", foreign_keys=[customer_id], back_populates="invoices"
-    )
-    customer_agent = relationship(
-        "Customer", foreign_keys=[customer_agent_id], back_populates="agent_invoices"
     )
     sale_rep = relationship("User", foreign_keys=[sale_rep_id])
     creator = relationship("User", foreign_keys=[created_by])

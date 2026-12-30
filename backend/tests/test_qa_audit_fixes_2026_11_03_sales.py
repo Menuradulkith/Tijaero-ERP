@@ -4,6 +4,8 @@ from decimal import Decimal
 
 import pytest
 
+from tests.conftest import allow_orders
+
 S = "/api/v1/sales"
 C = "/api/v1/customers"
 Q = "/api/v1/sales/quotes"
@@ -106,7 +108,7 @@ class TestBankTransferMustCoverOrder:
 
 
 # ---------------------------------------------------------------- SAL-04
-def _approved_quote(c, shop, customer=None, qty=1, price=100):
+def _sent_quote(c, shop, customer=None, qty=1, price=100):
     b, cust, p = shop
     r = c.post(f"{Q}/", json={
         "branch_code": b.branch_code, "customer_id": (customer or cust).id,
@@ -114,24 +116,25 @@ def _approved_quote(c, shop, customer=None, qty=1, price=100):
         "items": [{"product_id": p.id, "quantity": qty, "selling_price": price, "minimum_selling_price": 10, "warrenty_month": "12"}],
     })
     assert r.status_code == 201, r.text
-    assert c.post(f"{A}/{r.json()['approval_id']}/approve", json={}).status_code == 200
+    assert c.post(f"{Q}/{r.json()['id']}/send").status_code == 200
+    allow_orders(r.json()["id"])  # an older quotation: orders can still be made from it
     return r.json()
 
 
 class TestQuoteConversionUsesOrderRules:
     def test_underpaid_cash_conversion_refused(self, superclient, shop):
-        q = _approved_quote(superclient, shop)
+        q = _sent_quote(superclient, shop)
         r = superclient.post(f"{Q}/{q['id']}/convert", json={"payment_method": "cash", "cash_amount": 10})
         assert r.status_code == 400 and "Insufficient payment" in r.json()["detail"]
         assert superclient.get(f"{Q}/{q['id']}").json()["status"] != "completed"
 
     def test_credit_conversion_checks_customer_eligibility(self, superclient, shop):
-        q = _approved_quote(superclient, shop)  # make_customer has no e-mail: not eligible for credit
+        q = _sent_quote(superclient, shop)  # make_customer has no e-mail: not eligible for credit
         r = superclient.post(f"{Q}/{q['id']}/convert", json={"payment_method": "credit"})
         assert r.status_code == 400, r.text
 
     def test_paid_conversion_posts_revenue(self, db, superclient, shop):
-        q = _approved_quote(superclient, shop)
+        q = _sent_quote(superclient, shop)
         r = superclient.post(f"{Q}/{q['id']}/convert", json={"payment_method": "cash", "cash_amount": 100})
         assert r.status_code == 200, r.text
         inv = superclient.get(f"{S}/{r.json()['invoice_id']}").json()
@@ -235,47 +238,6 @@ class TestSaleReturns:
         _u, tok = make_user(permissions=[("sales_returns", "view")], branches=[b])
         r = api(tok).get(f"{S}/returns/statistics")
         assert r.status_code == 200 and r.json()["total_returns"] == 0
-
-
-# ---------------------------------------------------------------- SAL-08 / SAL-19 / SAL-20 / SAL-27
-class TestCommissions:
-    def _comm(self, superclient, inv, agent, customer_id, amount=5):
-        return superclient.post(f"{C}/commissions/", json={
-            "invoice_id": inv["id"], "customer_agent_id": agent.id, "represented_customer_id": customer_id,
-            "invoice_amount": inv["grand_total"], "commission_type": "AMOUNT", "commission_amount": amount})
-
-    def test_status_is_not_editable(self, superclient, shop, make_customer):
-        agent = make_customer(is_customer_agent=True)
-        inv = superclient.post(S + "/", json=_order(shop)).json()
-        c = self._comm(superclient, inv, agent, shop[1].id)
-        assert c.status_code == 201, c.text
-        r = superclient.put(f"{C}/commissions/{c.json()['id']}", json={"status": "paid"})
-        assert r.status_code == 400
-        assert superclient.get(f"{C}/commissions/{c.json()['id']}").json()["status"] == "pending"
-
-    def test_represented_customer_must_be_invoice_customer(self, superclient, shop, make_customer):
-        agent = make_customer(is_customer_agent=True)
-        inv = superclient.post(S + "/", json=_order(shop)).json()
-        assert self._comm(superclient, inv, agent, make_customer().id).status_code == 400
-
-    def test_other_branch_invoice_not_found(self, api, superclient, shop, make_customer, make_user, make_branch):
-        agent = make_customer(is_customer_agent=True)
-        inv = superclient.post(S + "/", json=_order(shop)).json()
-        _u, tok = make_user(permissions=[("agent_commissions", "create")], branches=[make_branch()])
-        assert self._comm(api(tok), inv, agent, shop[1].id).status_code == 404
-
-    def test_payment_response_has_a_body(self, superclient, shop, make_customer):
-        agent = make_customer(is_customer_agent=True)
-        inv = superclient.post(S + "/", json=_order(shop)).json()
-        cid = self._comm(superclient, inv, agent, shop[1].id).json()["id"]
-        assert superclient.post(f"{C}/commissions/{cid}/approve").status_code == 200
-        r = superclient.post(f"{C}/commissions/payments/", json={
-            "customer_agent_id": agent.id, "payment_date": date.today().isoformat(), "payment_method": "Cash",
-            "payment_amount": 5, "branch_code": shop[0].branch_code, "items": [{"commission_id": cid, "paid_amount": 5}]})
-        assert r.status_code == 201, r.text
-        assert r.json()["id"] and r.json()["status"] == "pending"
-        v = superclient.post(f"{C}/commissions/payments/{r.json()['id']}/verify")
-        assert v.status_code == 200 and v.json()["status"] == "verified"
 
 
 # ---------------------------------------------------------------- SAL-09 / SAL-17

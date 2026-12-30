@@ -108,7 +108,7 @@ export function MaterialMovePanel({ open, mode, order, saving, onClose, onSubmit
     >
       <Typography variant="body2" color="text.secondary">
         {isIssue
-          ? `Components are taken from free stock in branch ${order?.branch_code} (first-expiry-first-out) and moved into work in progress.`
+          ? "Components are taken from free stock (first-expiry-first-out) and moved into work in progress."
           : "Unused components go back to available stock and leave work in progress."}
       </Typography>
       {rows.length === 0 ? (
@@ -168,7 +168,7 @@ export function MaterialMovePanel({ open, mode, order, saving, onClose, onSubmit
             ? "A quantity is more than was issued."
             : overCap
             ? "A quantity is more than this order may hold (the requirement for its largest allowed output; set by the BOM's over-production tolerance)."
-            : "A quantity is more than the free stock in the branch."}
+            : "A quantity is more than the free stock."}
         </Alert>
       )}
       <TextField label="Remark" size="small" fullWidth value={remark}
@@ -181,7 +181,7 @@ export function MaterialMovePanel({ open, mode, order, saving, onClose, onSubmit
 interface OutputPanelProps {
   open: boolean;
   order: ProductionOrder | null;
-  locations: { id: number; name: string; branch_code: string }[];
+  locations: { id: number; name: string }[];
   /** The item is held for a quality check when output is recorded */
   requiresQc: boolean;
   saving: boolean;
@@ -232,7 +232,6 @@ export function OutputPanel({ open, order, locations, requiresQc, saving, onClos
   }, [open, byProducts, goodQty, byTouched]);
 
   const serialList = serials.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-  const branchLocations = locations.filter((l) => l.branch_code === order?.branch_code);
   const backflush = (order?.materials || []).filter((m) => m.issue_method === "backflush");
   const tolerance = Number(order?.overproduction_pct || 0);
 
@@ -306,7 +305,7 @@ export function OutputPanel({ open, order, locations, requiresQc, saving, onClos
         )}
         <TextField select label="Receive To Location" size="small" value={locationId} sx={full}
           onChange={(e) => setLocationId(e.target.value === "" ? "" : Number(e.target.value))}>
-          {branchLocations.map((l) => (
+          {locations.map((l) => (
             <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>
           ))}
         </TextField>

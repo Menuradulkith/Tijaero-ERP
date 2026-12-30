@@ -276,14 +276,14 @@ class TestUniquenessAndReferences:
 
     def test_inactive_branch_cannot_be_assigned(self, superclient, role, make_branch):
         inactive = make_branch()
-        superclient.put(f"/api/v1/branches/{inactive.id}", json={"active": False})
+        inactive.active = False
         r = superclient.post(URL, json=_body(inactive, role))
         assert r.status_code == 400 and "inactive" in r.json()["detail"].lower()
 
     def test_already_assigned_inactive_branch_can_stay(self, superclient, role, make_branch, branch):
         later_inactive = make_branch()
         user = _create(superclient, branch, role, branch_ids=[branch.id, later_inactive.id])
-        superclient.put(f"/api/v1/branches/{later_inactive.id}", json={"active": False})
+        later_inactive.active = False
         r = superclient.put(f"{URL}{user['id']}", json={"branch_ids": [branch.id, later_inactive.id]})
         assert r.status_code == 200
 
